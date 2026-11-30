@@ -37,8 +37,8 @@
 // commit-msg hook, and `commit-tree` runs no hook at all. A non-fast-forward
 // `merge` runs it, so a session's merge commit is refused. `--no-verify` skips
 // the hook; the guard denies it. The guard reads a push in the command text
-// only: `sh -c "git push"` passes it, as a push from a script run by file name
-// does. A subagent shares the session id, so its push passes inside the main
+// only: `sh -c "git push"`, a quoted `"git" push`, `git subtree push`, npm's
+// `rum` alias and a push from a script run by file name all pass it. A subagent shares the session id, so its push passes inside the main
 // thread's /ship window. A headless session gets no next prompt, so its window
 // lasts until the session ends or the mint's day-old sweep removes the token.
 
@@ -74,6 +74,9 @@ const GRANTS = [
   { names: new Set(['commit', 'commit-skill:commit']), kinds: ['commit'] },
   { names: new Set(['ship', 'commit-skill:ship']), kinds: ['ship-docs', 'ship'] },
 ];
+
+// The token kinds a prompt deletes.
+const PROMPT_ENDS = ['commit', 'ship-docs', 'ship'];
 
 function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -192,13 +195,19 @@ function mint(p) {
       try { if (Date.now() - fs.statSync(f).mtimeMs > DAY_MS) fs.unlinkSync(f); } catch { /* gone already */ }
     }
     for (const kind of grant.kinds) fs.writeFileSync(path.join(dir, `${sid}.${kind}`), '');
+    // A typed command is a prompt too, so it ends the other kinds' window.
+    if (event === 'UserPromptSubmit') {
+      for (const k of PROMPT_ENDS.filter((k) => !grant.kinds.includes(k))) {
+        try { fs.unlinkSync(path.join(dir, `${sid}.${k}`)); } catch { /* none to delete */ }
+      }
+    }
     return;
   }
   // A background task's completion reaches the session as a prompt. It wakes
   // the call that minted the token, which has not committed yet, so it deletes
   // nothing.
   if (event === 'UserPromptSubmit' && (p.prompt || '').startsWith('<task-notification>')) return;
-  for (const k of event === 'UserPromptSubmit' ? ['commit', 'ship-docs', 'ship'] : ['commit']) {
+  for (const k of event === 'UserPromptSubmit' ? PROMPT_ENDS : ['commit']) {
     try { fs.unlinkSync(path.join(dir, `${sid}.${k}`)); } catch { /* none to delete */ }
   }
 }
@@ -220,7 +229,8 @@ function mint(p) {
 //   deploys;
 // - a push outside a /ship call: `git push` behind any path to git and any of
 //   git's own options (`/usr/bin/git push`, `git -C <dir> push`,
-//   `git -c <key>=<value> push`, `rtk git push`), and `npm run push:checked`.
+//   `git -c <key>=<value> push`, `rtk git push`), `npm run push:checked`, and
+//   `ship-run` at a command position, whose pushes run as its children.
 //   Inside a /ship call it denies a push with `--no-verify`, which skips the
 //   pre-push hook. `git stash push` is no push: the verb is `stash`.
 //
@@ -253,18 +263,25 @@ function readable(command) {
     .replace(/"[^"]*"|'[^']*'/g, (q) => (/\s/.test(q) ? q[0] + q[0] : q));
 }
 
+// Where a word ends: a blank, a separator, a redirect, or the end.
+const WORD_END = `(?=${SP}|[;&|)<>]|$)`;
 // A push is git's `push` verb: `git`, then git's own options, then `push`.
 // These options take the next word as their value, so `git -C push status`
 // names a directory, not the verb.
-const GIT_OPTION = `(?:(?:-C|-c|--git-dir|--work-tree|--namespace)${SP}+\\S+|-\\S*)`;
+const GIT_VALUED = '(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env)';
+const GIT_OPTION = `(?:${GIT_VALUED}${SP}+\\S+|(?!${GIT_VALUED}(?:\\s|$))-\\S*)`;
 const PUSHES = new RegExp(
-  `(^|[^A-Za-z0-9_-])git(?:${SP}+${GIT_OPTION})*${SP}+push(?=${SP}|[;&|)]|$)[^|;&\\n]*`, 'gm');
+  `(^|[^A-Za-z0-9_-])git(?:${SP}+${GIT_OPTION})*${SP}+push${WORD_END}[^|;&\\n]*`, 'gm');
+// `ship-run` pushes in its own child processes, which no hook sees, so the
+// call is the push: a word that ends in `ship-run` behind any path, at a
+// command position, so `cat bin/ship-run` is no push.
+const SHIP_RUNS = new RegExp(`(?:^|[;&|(\`\\n])${SP}*(?:\\S*/)?ship-run${WORD_END}[^|;&\\n]*`, 'gm');
 // An npm script run: `npm`, its options, `run` or `run-script`, their options,
 // then the script name, which ends at a blank or a separator, so
 // `deploy:staging` is another script. An option may take the next word.
 const NPM_OPTION = `-\\S*(?:${SP}+[^-\\s;&|]\\S*)?`;
 const npmRun = (script) => new RegExp(`(^|[^A-Za-z0-9_-])npm(?:${SP}+${NPM_OPTION})*${SP}+run(?:-script)?`
-  + `(?:${SP}+${NPM_OPTION})*${SP}+${script}(?=${SP}|[;&|)]|$)[^|;&\\n]*`, 'gm');
+  + `(?:${SP}+${NPM_OPTION})*${SP}+${script}${WORD_END}[^|;&\\n]*`, 'gm');
 const CHECKED_PUSHES = npmRun('push:checked');
 const DEPLOYS = npmRun('deploy');
 const PUSH_SKIP = /(^|\s)["']?--no-ve[a-z]*["']?(\s|=|$)/m;
@@ -298,7 +315,7 @@ function denial(command, room) {
     return deny('a PATH set on a git commit line can stand in for commit-gate');
   }
   if (shell.match(DEPLOYS)) return deny('a Claude Code session does not run npm run deploy', VIA_TERMINAL);
-  const pushes = [...(shell.match(PUSHES) || []), ...(shell.match(CHECKED_PUSHES) || [])].join('\n');
+  const pushes = [PUSHES, CHECKED_PUSHES, SHIP_RUNS].flatMap((re) => shell.match(re) || []).join('\n');
   if (!pushes) return null;
   if (PUSH_SKIP.test(pushes)) return deny('--no-verify skips the pre-push hook', VIA_SHIP);
   if (!room()) return deny('no /ship call made room for this push', VIA_SHIP);
@@ -317,7 +334,7 @@ function guard(p) {
   const command = (p.tool_input && p.tool_input.command) || '';
   // Every denied form contains one of these, so a command with none is let
   // through without starting git.
-  if (!/commit|CLAUDE|env|hookspath|PATH|push|deploy/i.test(command)) return;
+  if (!/commit|CLAUDE|env|hookspath|PATH|push|deploy|ship-run/i.test(command)) return;
   // Gated when the project or the cwd is: a session that cd-ed into an ungated
   // directory still commits in the project with `git -C`.
   if (!isGated(process.env.CLAUDE_PROJECT_DIR) && !isGated(p.cwd)) return;

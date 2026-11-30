@@ -409,6 +409,13 @@ describe('the guard denies a push outside /ship and every deploy', () => {
     'npm run push:checked -- origin HEAD:main',
     'npm run -s push:checked',
     'npm run-script push:checked',
+    'git push>/tmp/o 2>&1',
+    'git --config-env k=V push',
+    // ship-run pushes in its own child processes, so the call itself is the push.
+    'ship-run --to-default',
+    '~/x/bin/ship-run --finish',
+    'cd x && ship-run',
+    'set -o pipefail; ship-run 2>&1 | tail -20',
   ];
 
   for (const command of PUSHES) {
@@ -421,7 +428,7 @@ describe('the guard denies a push outside /ship and every deploy', () => {
     });
   }
 
-  for (const command of ['npm run deploy', 'npm run-script deploy', 'npm --prefix x run deploy']) {
+  for (const command of ['npm run deploy', 'npm run-script deploy', 'npm --prefix x run deploy', 'npm run deploy>deploy.log']) {
     test(`denies the deploy ${JSON.stringify(command)}, naming neither /ship nor /commit`, (t) => {
       const r = guarded(t).run(command);
 
@@ -433,7 +440,9 @@ describe('the guard denies a push outside /ship and every deploy', () => {
   const NOT_PUSHES = [
     'git stash push -u -m x',
     'git remote set-url --push origin u',
-    'ship-run --to-default',
+    'cat bin/ship-run',
+    'grep -n ship-run skills/ship/SKILL.md',
+    'git -C push status',
     'npm run check:push',
     'npm run deploy:staging',
     "git commit -q -F - <<'EOF'\nSay git push\n\nRecipe: commit -m \"say git push\"\nEOF",
@@ -457,6 +466,7 @@ describe('the guard denies a push outside /ship and every deploy', () => {
 
     assert.equal(skill('commit-skill:ship').status, 0);
     assert.equal(push(), 'allow');
+    assert.equal(verdict(run('ship-run --to-default')), 'allow');
     assert.equal(skill('commit-skill:commit').status, 0);
     assert.equal(push(), 'allow');
     assert.equal(skill('code-review').status, 0);
@@ -471,6 +481,17 @@ describe('the guard denies a push outside /ship and every deploy', () => {
 
     assert.equal(skill('commit-skill:ship', { agent_id: 'a48967d575704bd01', agent_type: 'general-purpose' }).status, 0);
     assert.equal(push(), 'deny');
+  });
+
+  test('a typed /commit ends the /ship window, as any other prompt does', (t) => {
+    const { sb, repo, run } = guarded(t);
+    const typed = (text) => sb.hook('UserPromptSubmit', '', prompt(repo, text), { CLAUDE_PROJECT_DIR: repo });
+
+    assert.equal(typed('/ship').status, 0);
+    assert.equal(verdict(run('git push')), 'allow');
+
+    assert.equal(typed('/commit fix the typo').status, 0);
+    assert.equal(verdict(run('git push')), 'deny');
   });
 
   test('only this session\'s ship token admits a push', (t) => {
