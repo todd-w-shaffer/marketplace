@@ -378,6 +378,155 @@ describe('the guard denies the commands that skip the git hook', () => {
   });
 });
 
+describe('the guard denies a push outside /ship and every deploy', () => {
+  // Run in a gated repository that is both the project and the cwd.
+  const guarded = (t) => {
+    const sb = sandbox(t);
+    const repo = sb.repo();
+    const run = (command, payload = {}, extra = {}) => sb.hook('PreToolUse', 'Bash',
+      { ...bash(repo, command), ...payload }, { CLAUDE_PROJECT_DIR: repo, ...extra });
+    return { sb, repo, run };
+  };
+  const reason = (r) => JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
+
+  const PUSHES = [
+    'git push',
+    'git push origin HEAD:main',
+    '/usr/bin/git push',
+    'git -C sub push',
+    'git -C "a b" push',
+    'git -c http.postBuffer=1 push',
+    'git --no-pager push',
+    'git --git-dir .git push',
+    'rtk git push',
+    'env A=1 git push',
+    'command git push',
+    'true;git push',
+    'git status\ngit push',
+    "cat > /tmp/m <<'EOF'\nx\nEOF\ngit push",
+    'cd x && git push -u origin HEAD',
+    'git push origin --delete b',
+    'npm run push:checked -- origin HEAD:main',
+    'npm run -s push:checked',
+    'npm run-script push:checked',
+  ];
+
+  for (const command of PUSHES) {
+    test(`denies the push ${JSON.stringify(command)}, naming /ship`, (t) => {
+      const r = guarded(t).run(command);
+
+      assert.equal(verdict(r), 'deny');
+      assert.match(reason(r), /\/ship/);
+      assert.doesNotMatch(reason(r), /Commit through \/commit/);
+    });
+  }
+
+  for (const command of ['npm run deploy', 'npm run-script deploy', 'npm --prefix x run deploy']) {
+    test(`denies the deploy ${JSON.stringify(command)}, naming neither /ship nor /commit`, (t) => {
+      const r = guarded(t).run(command);
+
+      assert.equal(verdict(r), 'deny');
+      assert.doesNotMatch(reason(r), /\/ship|\/commit/);
+    });
+  }
+
+  const NOT_PUSHES = [
+    'git stash push -u -m x',
+    'git remote set-url --push origin u',
+    'ship-run --to-default',
+    'npm run check:push',
+    'npm run deploy:staging',
+    "git commit -q -F - <<'EOF'\nSay git push\n\nRecipe: commit -m \"say git push\"\nEOF",
+    'git commit -m "say git push"',
+  ];
+
+  for (const command of NOT_PUSHES) {
+    test(`allows ${JSON.stringify(command)}`, (t) => {
+      assert.equal(verdict(guarded(t).run(command)), 'allow');
+    });
+  }
+
+  test('a /ship call makes room for pushes until the next plain prompt, and never for a deploy', (t) => {
+    const { sb, repo, run } = guarded(t);
+    const skill = (name, payload = {}) => sb.hook('PreToolUse', 'Skill', { ...skillCall(repo, name), ...payload },
+      { CLAUDE_PROJECT_DIR: repo });
+    const typed = (text) => sb.hook('UserPromptSubmit', '', prompt(repo, text), { CLAUDE_PROJECT_DIR: repo });
+    const push = () => verdict(run('git push origin HEAD:main'));
+
+    assert.equal(push(), 'deny');
+
+    assert.equal(skill('commit-skill:ship').status, 0);
+    assert.equal(push(), 'allow');
+    assert.equal(skill('commit-skill:commit').status, 0);
+    assert.equal(push(), 'allow');
+    assert.equal(skill('code-review').status, 0);
+    assert.equal(push(), 'allow');
+    assert.equal(typed('<task-notification>\n<task-id>b1</task-id>\n</task-notification>').status, 0);
+    assert.equal(push(), 'allow');
+    assert.equal(verdict(run('npm run deploy')), 'deny');
+    assert.equal(verdict(run('git push --no-verify')), 'deny');
+
+    assert.equal(typed('now fix the docs').status, 0);
+    assert.equal(push(), 'deny');
+
+    assert.equal(skill('commit-skill:ship', { agent_id: 'a48967d575704bd01', agent_type: 'general-purpose' }).status, 0);
+    assert.equal(push(), 'deny');
+  });
+
+  test('only this session\'s ship token admits a push', (t) => {
+    const { sb, repo, run } = guarded(t);
+
+    sb.mint(repo, 'ship-docs');
+    sb.mint(repo, 'commit');
+    assert.equal(verdict(run('git push')), 'deny');
+
+    sb.mint(repo, 'ship', OTHER);
+    assert.equal(verdict(run('git push')), 'deny');
+
+    sb.mint(repo, 'ship');
+    assert.equal(verdict(run('git push')), 'allow');
+  });
+
+  test('reads the session id from the environment before the payload, as the mint does', (t) => {
+    const { sb, repo, run } = guarded(t);
+    sb.mint(repo, 'ship');
+
+    assert.equal(verdict(run('git push', { session_id: OTHER })), 'allow');
+  });
+
+  test('reads the token in the project, wherever the cwd is', (t) => {
+    const { sb, repo } = guarded(t);
+    const open = sb.repo('open', { gated: false });
+    sb.mint(repo, 'ship');
+
+    const r = sb.hook('PreToolUse', 'Bash', bash(open, 'git push'), { CLAUDE_PROJECT_DIR: repo });
+
+    assert.equal(verdict(r), 'allow');
+  });
+});
+
+describe('the mint writes the ship token for /ship alone', () => {
+  test('writes it on a commit-skill:ship call and a typed /ship or /commit-skill:ship', (t) => {
+    const { has, skill, typed, clear } = minting(t);
+
+    assert.equal(skill('commit-skill:ship').status, 0);
+    assert.equal(has('ship'), true);
+    for (const text of ['/ship', '/commit-skill:ship']) {
+      clear();
+      assert.equal(typed(text).status, 0);
+      assert.equal(has('ship'), true, text);
+    }
+  });
+
+  test('writes none on /commit, typed or called', (t) => {
+    const { has, skill, typed } = minting(t);
+
+    assert.equal(skill('commit-skill:commit').status, 0);
+    assert.equal(typed('/commit').status, 0);
+    assert.equal(has('ship'), false);
+  });
+});
+
 describe('in a repository without the gate the hooks do nothing', () => {
   test('the mint writes no token directory on /commit, typed or called', (t) => {
     const sb = sandbox(t);
@@ -406,7 +555,7 @@ describe('in a repository without the gate the hooks do nothing', () => {
     const sb = sandbox(t);
     const open = sb.repo('open', { gated: false });
 
-    for (const command of ['git commit -n -m x', 'env -i git commit -m x', 'commit-gate install']) {
+    for (const command of ['git commit -n -m x', 'env -i git commit -m x', 'commit-gate install', 'git push origin HEAD:main', 'npm run deploy']) {
       const r = sb.hook('PreToolUse', 'Bash', bash(open, command), { CLAUDE_PROJECT_DIR: open });
       assert.equal(verdict(r), 'allow', command);
     }

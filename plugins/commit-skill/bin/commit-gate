@@ -28,11 +28,19 @@
 //   subject (lib/commit-format.js), the one commit /ship makes itself.
 // - A message that matches neither is refused, and the token stays, so the
 //   session can fix the message and commit again under the same call.
+// - A `ship` token, written beside `ship-docs`, admits the session's pushes
+//   until the next prompt that is not a task notification. No push spends it,
+//   so a ship's code push and docs push both pass. The guard reads it; git
+//   does not.
 //
 // **What it does not see.** `git revert`, `cherry-pick` and `rebase` run no
 // commit-msg hook, and `commit-tree` runs no hook at all. A non-fast-forward
 // `merge` runs it, so a session's merge commit is refused. `--no-verify` skips
-// the hook; the guard denies it.
+// the hook; the guard denies it. The guard reads a push in the command text
+// only: `sh -c "git push"` passes it, as a push from a script run by file name
+// does. A subagent shares the session id, so its push passes inside the main
+// thread's /ship window. A headless session gets no next prompt, so its window
+// lasts until the session ends or the mint's day-old sweep removes the token.
 
 const fs = require('fs');
 const path = require('path');
@@ -59,12 +67,13 @@ const STUB = [
 const SESSION_ID = /^[A-Za-z0-9-]+$/;
 const DAY_MS = 24 * 3600 * 1000;
 
-// Exact names only: a skill name carries no marketplace, so another plugin's
+// Each entry: the skill names that mint, and the token kinds it writes. Exact
+// names only: a skill name carries no marketplace, so another plugin's
 // `foo:ship` must not mint. A typed `/commit` gives `commit`.
-const GRANTS = {
-  commit: new Set(['commit', 'commit-skill:commit']),
-  'ship-docs': new Set(['ship', 'commit-skill:ship']),
-};
+const GRANTS = [
+  { names: new Set(['commit', 'commit-skill:commit']), kinds: ['commit'] },
+  { names: new Set(['ship', 'commit-skill:ship']), kinds: ['ship-docs', 'ship'] },
+];
 
 function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -145,10 +154,10 @@ function check(msgfile) {
 // ---------- mint ----------
 
 // Writes the token on a /commit or /ship Skill call, and on a typed /commit or
-// /ship, which loads its skill with no Skill call. Any other Skill call deletes
-// the commit token and keeps ship-docs, because /ship calls /commit before its
-// docs step; any other prompt deletes both, except a task notification, which
-// deletes nothing. A subagent's call does nothing: it
+// /ship, which loads its skill with no Skill call; /ship writes ship-docs and
+// ship. Any other Skill call deletes the commit token and keeps the other two,
+// because /ship calls /commit before its docs step; any other prompt deletes
+// all three, except a task notification, which deletes nothing. A subagent's call does nothing: it
 // shares the session id, so it would act on the main thread's token.
 //
 // - The session id is CLAUDE_CODE_SESSION_ID from the environment, not the
@@ -174,22 +183,22 @@ function mint(p) {
   const skill = event === 'UserPromptSubmit'
     ? (/^\/(\S+)(\s|$)/.exec(p.prompt || '') || [])[1] || ''
     : (p.tool_input && p.tool_input.skill) || '';
-  const kind = Object.keys(GRANTS).find((k) => GRANTS[k].has(skill));
-  if (kind) {
+  const grant = GRANTS.find((g) => g.names.has(skill));
+  if (grant) {
     fs.mkdirSync(dir, { recursive: true });
     // Sessions that ended leave tokens behind.
     for (const name of fs.readdirSync(dir)) {
       const f = path.join(dir, name);
       try { if (Date.now() - fs.statSync(f).mtimeMs > DAY_MS) fs.unlinkSync(f); } catch { /* gone already */ }
     }
-    fs.writeFileSync(path.join(dir, `${sid}.${kind}`), '');
+    for (const kind of grant.kinds) fs.writeFileSync(path.join(dir, `${sid}.${kind}`), '');
     return;
   }
   // A background task's completion reaches the session as a prompt. It wakes
   // the call that minted the token, which has not committed yet, so it deletes
   // nothing.
   if (event === 'UserPromptSubmit' && (p.prompt || '').startsWith('<task-notification>')) return;
-  for (const k of event === 'UserPromptSubmit' ? ['commit', 'ship-docs'] : ['commit']) {
+  for (const k of event === 'UserPromptSubmit' ? ['commit', 'ship-docs', 'ship'] : ['commit']) {
     try { fs.unlinkSync(path.join(dir, `${sid}.${k}`)); } catch { /* none to delete */ }
   }
 }
@@ -206,7 +215,17 @@ function mint(p) {
 // - this script's mint, guard, install and uninstall, which are on the
 //   session's PATH;
 // - a PATH assignment on a line with a `git commit`, which would put a fake
-//   commit-gate ahead of this one for the stub to find.
+//   commit-gate ahead of this one for the stub to find;
+// - `npm run deploy`, with or without a /ship call, because /ship never
+//   deploys;
+// - a push outside a /ship call: `git push` behind any path to git and any of
+//   git's own options (`/usr/bin/git push`, `git -C <dir> push`,
+//   `git -c <key>=<value> push`, `rtk git push`), and `npm run push:checked`.
+//   Inside a /ship call it denies a push with `--no-verify`, which skips the
+//   pre-push hook. `git stash push` is no push: the verb is `stash`.
+//
+// The push and deploy checks run after the others, so a held `ship` token
+// skips none of them.
 //
 // **The guard is defence in depth, not the gate.** A script file, an alias or a
 // flag spelled at run time passes it. It reads the command without heredoc
@@ -234,42 +253,81 @@ function readable(command) {
     .replace(/"[^"]*"|'[^']*'/g, (q) => (/\s/.test(q) ? q[0] + q[0] : q));
 }
 
-function denial(command) {
+// A push is git's `push` verb: `git`, then git's own options, then `push`.
+// These options take the next word as their value, so `git -C push status`
+// names a directory, not the verb.
+const GIT_OPTION = `(?:(?:-C|-c|--git-dir|--work-tree|--namespace)${SP}+\\S+|-\\S*)`;
+const PUSHES = new RegExp(
+  `(^|[^A-Za-z0-9_-])git(?:${SP}+${GIT_OPTION})*${SP}+push(?=${SP}|[;&|)]|$)[^|;&\\n]*`, 'gm');
+// An npm script run: `npm`, its options, `run` or `run-script`, their options,
+// then the script name, which ends at a blank or a separator, so
+// `deploy:staging` is another script. An option may take the next word.
+const NPM_OPTION = `-\\S*(?:${SP}+[^-\\s;&|]\\S*)?`;
+const npmRun = (script) => new RegExp(`(^|[^A-Za-z0-9_-])npm(?:${SP}+${NPM_OPTION})*${SP}+run(?:-script)?`
+  + `(?:${SP}+${NPM_OPTION})*${SP}+${script}(?=${SP}|[;&|)]|$)[^|;&\\n]*`, 'gm');
+const CHECKED_PUSHES = npmRun('push:checked');
+const DEPLOYS = npmRun('deploy');
+const PUSH_SKIP = /(^|\s)["']?--no-ve[a-z]*["']?(\s|=|$)/m;
+
+const VIA_COMMIT = 'Commit through /commit (the Skill tool, commit-skill:commit).';
+const VIA_SHIP = 'A Claude Code session pushes through /ship (the Skill tool, commit-skill:ship).';
+const VIA_TERMINAL = 'A deploy runs from a terminal or the CI pipeline.';
+
+/**
+ * Why `command` is denied, as `{ reason, via }`, or null when it is not.
+ * `room()` answers whether the session holds a `ship` token; it runs only
+ * for a push, so a command that pushes nothing reads no token.
+ */
+function denial(command, room) {
   const shell = readable(command);
+  const deny = (reason, via = VIA_COMMIT) => ({ reason, via });
   // Each `git … commit` up to the next `|`, `;` or `&`, so another command's
   // flag on the same line is not read as the commit's.
   const commits = (shell.match(COMMITS) || []).join('\n');
-  if (commits && SKIP_FLAG.test(commits)) return '--no-verify and -n skip the git hook';
-  if (/core\.hookspath/i.test(shell)) return 'core.hooksPath moves the git hooks';
-  if (/(^|[^A-Za-z0-9_.-])commit-gate\//m.test(shell)) return "the token directory is the hooks' alone";
+  if (commits && SKIP_FLAG.test(commits)) return deny('--no-verify and -n skip the git hook');
+  if (/core\.hookspath/i.test(shell)) return deny('core.hooksPath moves the git hooks');
+  if (/(^|[^A-Za-z0-9_.-])commit-gate\//m.test(shell)) return deny("the token directory is the hooks' alone");
   if (/(^|[^A-Za-z0-9_])(CLAUDECODE|CLAUDE_CODE_SESSION_ID)([^A-Za-z0-9_]|$)/m.test(shell)) {
-    return 'the git hook reads CLAUDECODE and CLAUDE_CODE_SESSION_ID';
+    return deny('the git hook reads CLAUDECODE and CLAUDE_CODE_SESSION_ID');
   }
-  if (ENV_CLEAR.test(shell)) return 'env -i clears CLAUDECODE, which the git hook reads';
+  if (ENV_CLEAR.test(shell)) return deny('env -i clears CLAUDECODE, which the git hook reads');
   if (new RegExp(`(^|[^A-Za-z0-9_.-])commit-gate${SP}+(mint|guard|install|uninstall)(${SP}|$)`, 'm').test(shell)) {
-    return "commit-gate's mint and guard are Claude Code's, and install and uninstall run from a terminal";
+    return deny("commit-gate's mint and guard are Claude Code's, and install and uninstall run from a terminal");
   }
   if (commits && new RegExp(`(^|[^A-Za-z0-9_])(PATH\\+?=|export${SP}+PATH([^A-Za-z0-9_]|$))`, 'm').test(shell)) {
-    return 'a PATH set on a git commit line can stand in for commit-gate';
+    return deny('a PATH set on a git commit line can stand in for commit-gate');
   }
+  if (shell.match(DEPLOYS)) return deny('a Claude Code session does not run npm run deploy', VIA_TERMINAL);
+  const pushes = [...(shell.match(PUSHES) || []), ...(shell.match(CHECKED_PUSHES) || [])].join('\n');
+  if (!pushes) return null;
+  if (PUSH_SKIP.test(pushes)) return deny('--no-verify skips the pre-push hook', VIA_SHIP);
+  if (!room()) return deny('no /ship call made room for this push', VIA_SHIP);
   return null;
+}
+
+/** Whether the session holds a `ship` token, read where the mint writes it. */
+function holdsShip(p) {
+  const sid = process.env.CLAUDE_CODE_SESSION_ID || p.session_id || '';
+  if (!SESSION_ID.test(sid)) return false;
+  const dir = tokenDir(process.env.CLAUDE_PROJECT_DIR || p.cwd);
+  return Boolean(dir) && fs.existsSync(path.join(dir, `${sid}.ship`));
 }
 
 function guard(p) {
   const command = (p.tool_input && p.tool_input.command) || '';
   // Every denied form contains one of these, so a command with none is let
   // through without starting git.
-  if (!/commit|CLAUDE|env|hookspath|PATH/i.test(command)) return;
+  if (!/commit|CLAUDE|env|hookspath|PATH|push|deploy/i.test(command)) return;
   // Gated when the project or the cwd is: a session that cd-ed into an ungated
   // directory still commits in the project with `git -C`.
   if (!isGated(process.env.CLAUDE_PROJECT_DIR) && !isGated(p.cwd)) return;
-  const reason = denial(command);
-  if (!reason) return;
+  const found = denial(command, () => holdsShip(p));
+  if (!found) return;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
-      permissionDecisionReason: `commit-gate: ${reason}. Commit through /commit (the Skill tool, commit-skill:commit).`,
+      permissionDecisionReason: `commit-gate: ${found.reason}. ${found.via}`,
     },
   }) + '\n');
 }
