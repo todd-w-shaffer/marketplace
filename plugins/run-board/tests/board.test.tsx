@@ -34,7 +34,11 @@ import {
   phaseGlyphs,
   phaseFill,
   LOG_MARKS,
+  LOG_MARK_LINES,
+  emptyLogMarks,
   logEventsOf,
+  logMarksChunk,
+  logMarksText,
   phaseLine,
   phaseName,
   splitCells,
@@ -539,6 +543,38 @@ test('logEventsOf reads tool calls, their inputs, nesting, task events and resul
     { kind: 'use', id: 'B1', name: 'Bash', detail: 'git diff --stat', skill: '', args: '', nested: true },
     { kind: 'task', step: 'notification', id: 'A1', agent: false },
   ])
+})
+
+test('a log read in chunks yields the marks grep -noE prints over the whole log, wherever a chunk ends', async () => {
+  const lines = [
+    '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"T1","name":"Bash","input":{"command":"npm run check"}}]}}',
+    '{"type":"user","message":{"content":[{"tool_use_id":"T1","type":"tool_result","content":"ok"}]}}',
+    '{"type":"system","subtype":"task_started","task_id":"K1","tool_use_id":"A1","task_type":"local_agent"}',
+    'no mark on this line',
+    '{"type":"tool_use","id":"R1","name":"Skill","input":{"skill":"code-review","args":"low abc..def"}}',
+  ]
+  const text = lines.join('\n') + '\n'
+  // What `grep -noE LOG_MARKS` prints: each match on its own line, after its 1-based line number.
+  const grep = lines.flatMap((line, i) => [...line.matchAll(new RegExp(LOG_MARKS, 'g'))].map(m => `${i + 1}:${m[0]}`)).join('\n')
+  expect(logMarksText(logMarksChunk(emptyLogMarks(), text, text.length))).toBe(grep)
+  for (let cut = 0; cut <= text.length; cut++) {
+    const first = logMarksChunk(emptyLogMarks(), text.slice(0, cut), cut)
+    const both = logMarksChunk(first, text.slice(cut), text.length - cut)
+    expect(logMarksText(both)).toBe(grep)
+    expect(both.offset).toBe(text.length)
+  }
+})
+
+test('a log read in chunks keeps the newest LOG_MARK_LINES marks, and holds back a line still being written', async () => {
+  const line = '{"type":"tool_use","id":"T1","name":"Bash"}\n'
+  const many = line.repeat(LOG_MARK_LINES + 5)
+  const read = logMarksChunk(emptyLogMarks(), many, many.length)
+  expect(read.marks.length).toBe(LOG_MARK_LINES)
+  expect(read.marks[0]).toBe(`6:"type":"tool_use","id":"T1","name":"Bash"`)
+  const cut = logMarksChunk(read, '{"type":"tool_use","id":"T2"', 28)
+  expect(logMarksText(cut)).toBe(logMarksText(read))
+  const done = logMarksChunk(cut, ',"name":"Edit"}\n', 16)
+  expect(done.marks.at(-1)).toBe(`${LOG_MARK_LINES + 6}:"type":"tool_use","id":"T2","name":"Edit"`)
 })
 
 test("LOG_MARKS reads a Skill call's name and args from a real log line", async () => {

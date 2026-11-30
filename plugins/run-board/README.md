@@ -22,8 +22,11 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call, read from the last 256 KiB of the run's
   stream-json `.log` with `tail -c`, because the log can pass the 4 MiB read cap.
 - **Phase fill.** The block in flight fills left to right, each cell climbing `⣀⣤⣶⣿`, from the run's stream-json `.log`:
-  one `grep -noE` pulls a few short marks per event (tool calls and their first input field, Skill args, `task_started`,
+  `LOG_MARKS` pulls a few short marks per event (tool calls and their first input field, Skill args, `task_started`,
   `task_progress` and `task_notification`, tool results, the parent id that nests an agent's calls), the newest `LOG_MARK_LINES` of them.
+  The board reads each log once, in 3 MiB chunks, then only the bytes past where it stopped, and matches in JS, so a
+  poll over a log that has not grown reads nothing. A line still being written waits for the next poll. A log that shrank, or a
+  run with a new pid, is read again from the start.
   Each phase opens at its skill call and passes checkpoints: a cycle its first edit, a build and its commit; the savor and
   simplify first fill by how many of their agents are back; the xhigh review at its forked task's end, then a fix and its commit;
   the ship at its `/ship`'s end; the archive at its commit and its push. Between checkpoints the fill creeps toward the next one
