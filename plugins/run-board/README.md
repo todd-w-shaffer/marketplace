@@ -62,7 +62,9 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   the raw `Epic:` value. Each sitting is a cell: a green `■` shipped (each claim in `docs/briefs/sittings.json`
   whose record's `epic` names the epic), a peach `■` running and a faint `□` to come (each brief on `origin/main`
   whose `Epic:` line names it, a running one kept after its archive), a sitting in both counting once, as shipped.
-  Labels pad to the widest label and cells to the widest epic, ending in `…` past the room. Then `shipped/total`,
+  Labels pad to the widest label up to a cap, and give way first on a narrow pane so the cells and the state keep
+  their room; a cut label ends in `…`, and a cut row of cells starts with one, its shipped cells giving way
+  first so every running and to-come cell shows. Then `shipped/total`,
   and where the next sitting stands: `● S693 running` in peach, `blocked at S684` in red, `‖ held` in yellow,
   `queued` or `on deck` (a brief nothing queues). Epics go by their lowest sitting still to come. Below them comes the queue as a tree of who waits on whom: each
   running run that something waits on is a root, and each node hangs under the running sitting or node

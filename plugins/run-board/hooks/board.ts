@@ -1687,6 +1687,44 @@ export function epicRows(
   })
 }
 
+/** The most columns an epic label takes, however wide the pane. */
+export const EPIC_LABEL_CAP = 24
+/** The fewest columns an epic label gives way to. */
+export const EPIC_LABEL_FLOOR = 10
+/** The cells an epic row keeps before its label gives way. */
+export const EPIC_CELL_FLOOR = 6
+
+/**
+ * The epics card's label and cell widths. `fixed` is every other column of a
+ * row: the card's padding, the gaps, the count and the widest state. The label
+ * takes the widest label up to `EPIC_LABEL_CAP`, and gives way down to
+ * `EPIC_LABEL_FLOOR` so the cells keep `EPIC_CELL_FLOOR` of their own. The
+ * cells take what is left, up to the widest epic and never under two.
+ */
+export function epicColumns(row: { labels: readonly string[]; maxCells: number; fixed: number }, bodyColumns: number): { label: number; cells: number } {
+  const room = bodyColumns - row.fixed
+  const cellFloor = Math.min(row.maxCells, EPIC_CELL_FLOOR)
+  const widestLabel = Math.max(0, ...row.labels.map(l => l.length))
+  const label = Math.min(widestLabel, EPIC_LABEL_CAP, Math.max(EPIC_LABEL_FLOOR, room - cellFloor))
+  return { label, cells: Math.max(2, Math.min(row.maxCells, room - label)) }
+}
+
+/** A label in exactly `width` columns: padded when it fits, else cut to end in `…`. */
+export function clipLabel(label: string, width: number): string {
+  if (label.length <= width) return label.padEnd(width)
+  return `${label.slice(0, Math.max(0, width - 1)).trimEnd()}…`.padEnd(width)
+}
+
+/**
+ * The cells an epic row draws in `width` columns. A row past the width keeps
+ * its last `width - 1` cells behind a leading `…`, so the shipped cells give
+ * way and every running and to-come cell stays.
+ */
+export function epicCellsShown(cells: readonly EpicCell[], width: number): { cut: boolean; shown: EpicCell[] } {
+  if (cells.length <= width) return { cut: false, shown: [...cells] }
+  return { cut: true, shown: cells.slice(cells.length - Math.max(0, width - 1)) }
+}
+
 /** How many of an epic's sittings have shipped. */
 export const shippedCount = (row: EpicRow): number => row.cells.filter(c => c === 'shipped').length
 

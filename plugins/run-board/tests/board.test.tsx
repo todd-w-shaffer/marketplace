@@ -2,6 +2,9 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import {
   afterSittings,
+  clipLabel,
+  epicCellsShown,
+  epicColumns,
   ago,
   agoShort,
   briefFiles,
@@ -3475,4 +3478,28 @@ test('a stopped node counts in no waiting figure, and is Todd\'s with no next', 
   expect(statusLine(buildBoard(nextStatus([NODE]), new Set([1]), NOW, { afters: NEXT_AFTERS }))).toBe('◇ 1')
   expect(foldSummary('queued', b)).toBe('')
   expect(queueTree(b.running, b.queued, b.blocked, b.onDeck).map(r => [r.sitting, r.kind, r.isTodds])).toEqual([['S769', 'block', true]])
+})
+
+test('epicColumns caps a long epic label and cuts it to leave the cells and the state their room', () => {
+  const wide = epicColumns({ labels: ['nav', 'design system'], maxCells: 6, fixed: 20 }, 120)
+  expect(wide).toEqual({ label: 13, cells: 6 })
+  const capped = epicColumns({ labels: ['the strictness flags, then retire the guard layer'], maxCells: 4, fixed: 20 }, 120)
+  expect(capped.label).toBe(24)
+  const narrow = epicColumns({ labels: ['arranging by panels', 'the launcher and the dispatcher in parts'], maxCells: 44, fixed: 25 }, 48)
+  expect(narrow).toEqual({ label: 17, cells: 6 })
+  expect(narrow.label + narrow.cells + 25).toBeLessThanOrEqual(48)
+  const cramped = epicColumns({ labels: ['the launcher and the dispatcher in parts'], maxCells: 2, fixed: 30 }, 40)
+  expect(cramped).toEqual({ label: 10, cells: 2 })
+})
+
+test('clipLabel pads a short label and ends a long one in an ellipsis inside the width', () => {
+  expect(clipLabel('nav', 6)).toBe('nav   ')
+  expect(clipLabel('arranging by panels', 17)).toBe('arranging by pan…')
+  expect(clipLabel('the launcher and the dispatcher', 17)).toBe('the launcher and…')
+})
+
+test('epicCellsShown cuts shipped cells first and keeps every running and to-come cell', () => {
+  const cells = [...Array<'shipped'>(42).fill('shipped'), 'running' as const, 'todo' as const]
+  expect(epicCellsShown(cells, 6)).toEqual({ cut: true, shown: ['shipped', 'shipped', 'shipped', 'running', 'todo'] })
+  expect(epicCellsShown(['shipped', 'todo'], 6)).toEqual({ cut: false, shown: ['shipped', 'todo'] })
 })

@@ -3,6 +3,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { BlockKind, Board, BriefCost, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
 import {
+  clipLabel,
+  epicCellsShown,
+  epicColumns,
   FOLD_KEY,
   KIND_TAG,
   DEPLOY_LIVE,
@@ -1111,18 +1114,20 @@ export const register: Register = on => {
       </Box>
     )
 
-    // The epics card's columns: the label padded to the widest label, the
-    // cells to the widest epic, cut with `…` past the room the label, the
-    // count and the widest state leave, then `shipped/total` and the state.
+    // The epics card's columns: the label and the cells as `epicColumns`
+    // sizes them, a label past its width ending in `…` and a row of cells
+    // past its width starting with one, its shipped cells cut first,
+    // then `shipped/total` and the state.
     const stateParts = (x: EpicRow) => (x.next === null ? [] : EPIC_STATE[x.next.kind].parts(x.next.sitting))
     const stateText = (x: EpicRow): string => stateParts(x).map(p => p.text).join('')
     const countText = (x: EpicRow): string => `${shippedCount(x)}/${x.cells.length}`
-    const epicLabelCells = widest(b.epics.map(e => e.label))
     const epicCountCells = widest(b.epics.map(countText))
-    const epicCellRoom = Math.max(2, e.props.bodyColumns - 4 - epicLabelCells - 2 - 2 - epicCountCells - 2 - widest(b.epics.map(stateText)))
-    const epicCells = Math.min(epicCellRoom, Math.max(0, ...b.epics.map(x => x.cells.length)))
+    const { label: epicLabelCells, cells: epicCells } = epicColumns(
+      { labels: b.epics.map(x => x.label), maxCells: Math.max(0, ...b.epics.map(x => x.cells.length)), fixed: 4 + 2 + 2 + epicCountCells + 2 + widest(b.epics.map(stateText)) },
+      e.props.bodyColumns,
+    )
     const epicRow = (x: EpicRow) => {
-      const shown = x.cells.length > epicCells ? x.cells.slice(0, epicCells - 1) : x.cells
+      const { cut, shown } = epicCellsShown(x.cells, epicCells)
       const runs: { cell: EpicCell; count: number }[] = []
       for (const c of shown) {
         const last = runs[runs.length - 1]
@@ -1131,12 +1136,12 @@ export const register: Register = on => {
       }
       return (
         <Text wrap="truncate-end">
-          <Text color={F.text}>{x.label.padEnd(epicLabelCells)}</Text>
+          <Text color={F.text}>{clipLabel(x.label, epicLabelCells)}</Text>
           {'  '}
+          {cut && <Text color={F.overlay0}>…</Text>}
           {runs.map(r => (
             <Text color={EPIC_CELL[r.cell].color}>{EPIC_CELL[r.cell].glyph.repeat(r.count)}</Text>
           ))}
-          {shown.length < x.cells.length && <Text color={F.overlay0}>…</Text>}
           {' '.repeat(Math.max(0, epicCells - x.cells.length))}
           {'  '}
           <Text color={F.overlay2}>{countText(x).padStart(epicCountCells)}</Text>
