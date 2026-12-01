@@ -1,3 +1,5 @@
+import type { Cause } from '../hooks/board'
+
 export type Run = {
   entry: number
   sitting: string
@@ -38,6 +40,8 @@ export type Waiting = {
   slug: string
   lane: string
   reason: string
+  /** The dispatcher's cause: absent when the record has no such key, null when nothing holds the entry. */
+  cause?: Cause | null
   /** The sittings on the brief's `After:` line on `origin/main`, shipped or not. */
   after: string[]
   /** Who moves the entry next, as the dispatcher writes it: `machine`, `waiting`, `soon`, `you`, or a value the board does not know. */

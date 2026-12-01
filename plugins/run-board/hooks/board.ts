@@ -41,15 +41,18 @@ function parseSlot(r: Record<string, unknown>): SlotFields {
  * `needs` cause is a Worker secret Todd sets, named by `missing`; it holds
  * nothing on the board. An `after` cause names the sitting the entry waits on
  * as `waits_on`; whether that wait holds it is read through the `After:` lines.
+ * A `paths` cause names the run that touches the same paths as `peer`; it
+ * holds nothing on the board, and the queue tree draws the entry under it.
  */
 export type Cause =
   | { kind: 'deploy-red'; run: number }
   | { kind: 'needs'; missing: string }
   | { kind: 'after'; waitsOn: string }
+  | { kind: 'paths'; peer: string }
   | { kind: string; sitting: string }
 
-/** Whether a cause by itself holds its entry on the board: a `needs` cause holds nothing, and an `after` cause holds through the `After:` lines. */
-export const holdsEntry = (c: Cause): boolean => c.kind !== 'needs' && c.kind !== 'after'
+/** Whether a cause by itself holds its entry on the board: a `needs` or `paths` cause holds nothing, and an `after` cause holds through the `After:` lines. */
+export const holdsEntry = (c: Cause): boolean => c.kind !== 'needs' && c.kind !== 'after' && c.kind !== 'paths'
 
 /**
  * A queued entry's `cause`: undefined when the record has no such key, as a
@@ -65,6 +68,7 @@ function parseCause(q: Record<string, unknown>): Cause | null | undefined {
   if (r.kind === 'deploy-red' && run !== null) return { kind: 'deploy-red', run }
   if (r.kind === 'needs') return typeof r.missing === 'string' && r.missing !== '' ? { kind: 'needs', missing: r.missing } : null
   if (r.kind === 'after' && typeof r.waits_on === 'string' && r.waits_on !== '') return { kind: 'after', waitsOn: r.waits_on }
+  if (r.kind === 'paths') return typeof r.peer === 'string' && r.peer !== '' ? { kind: 'paths', peer: r.peer } : null
   if (typeof r.kind === 'string' && typeof r.sitting === 'string' && r.sitting !== '') return { kind: r.kind, sitting: r.sitting }
   return null
 }
@@ -954,6 +958,7 @@ export function buildBoard(
     ...sittingOf(q.brief),
     lane: q.lane,
     reason: q.reason,
+    ...(q.cause === undefined ? {} : { cause: q.cause }),
     after: afters[briefKey(q.brief)] ?? [],
     next: q.next ?? MACHINE_NEXT,
     mode: q.mode ?? '',
@@ -1806,17 +1811,27 @@ export const afterSittings = (after: string): string[] => [...after.matchAll(/\b
 
 /**
  * `S518` for a dispatcher reason that holds an entry off a run touching the
- * same paths, or null for any other reason. If dispatch.sh changes its
- * `<brief> <where>: both touch <paths>` reason, update this pattern.
+ * same paths, or null for any other reason. `pathsPeer` reads it only for a
+ * record with no `cause` key, which a dispatcher older than the field writes.
  */
 export function heldPeer(reason: string): string | null {
   const m = /\bs(\d+)-[\w-]*.*?: both touch .+$/i.exec(reason)
   return m === null ? null : `S${m[1] ?? ''}`
 }
 
-/** `held · S518` for a reason `heldPeer` reads, or null for any other reason. */
-export function heldNote(reason: string): string | null {
-  const peer = heldPeer(reason)
+/**
+ * The sitting of the run that holds an entry off the same paths, or null when
+ * no run does. It reads the entry's `cause`, and reads `reason` through
+ * `heldPeer` only when the record has no `cause` key.
+ */
+export function pathsPeer(entry: { reason: string; cause?: Cause | null }): string | null {
+  if (entry.cause === undefined) return heldPeer(entry.reason)
+  return entry.cause?.kind === 'paths' && 'peer' in entry.cause ? sittingOf(entry.cause.peer).sitting : null
+}
+
+/** `held · S518` for an entry `pathsPeer` finds held, or null for any other entry. */
+export function heldNote(entry: { reason: string; cause?: Cause | null }): string | null {
+  const peer = pathsPeer(entry)
   return peer === null ? null : `held · ${peer}`
 }
 
@@ -1903,11 +1918,11 @@ export function queueTree(
   const held = new Set(blocks.flatMap(k => k.holds.map(h => h.sitting)))
   // A stopped node is queued and a block root, and draws once, as its block.
   const roots = new Set(blocks.map(k => k.sitting))
-  type TreeNode = { sitting: string; slug: string; lane: string; reason: string; after: readonly string[]; next: string; isUnqueued: boolean; mode?: DeckMode }
+  type TreeNode = { sitting: string; slug: string; lane: string; reason: string; cause?: Cause | null; after: readonly string[]; next: string; isUnqueued: boolean; mode?: DeckMode }
   const entries: TreeNode[] = [...queued]
     .sort((a, b) => a.entry - b.entry)
     // A board stored by an older version of the mod has no `after`.
-    .map(q => ({ sitting: q.sitting, slug: q.slug, lane: q.lane, reason: q.reason, after: q.after ?? [], next: q.next, isUnqueued: false }))
+    .map(q => ({ sitting: q.sitting, slug: q.slug, lane: q.lane, reason: q.reason, ...(q.cause === undefined ? {} : { cause: q.cause }), after: q.after ?? [], next: q.next, isUnqueued: false }))
   const briefs: TreeNode[] = [...unqueued]
     .sort((a, b) => sittingNumber(a.sitting) - sittingNumber(b.sitting))
     .map(d => ({ sitting: d.sitting, slug: d.slug, lane: d.lane, reason: '', after: afterSittings(d.after), next: MACHINE_NEXT, isUnqueued: true, mode: d.mode }))
@@ -1937,7 +1952,7 @@ export function queueTree(
     const n = waiting.get(s)
     if (n === undefined || seen.has(s)) return 0
     seen.add(s)
-    const peer = heldPeer(n.reason)
+    const peer = pathsPeer(n)
     if (peer !== null && runs.has(peer)) {
       parent.set(s, peer)
       depth.set(s, 1)
@@ -1965,7 +1980,7 @@ export function queueTree(
   const walk = (n: TreeNode, rails: string, isLast: boolean) => {
     if (drawn.has(n.sitting)) return
     drawn.add(n.sitting)
-    const isHeld = heldPeer(n.reason) === parent.get(n.sitting)
+    const isHeld = pathsPeer(n) === parent.get(n.sitting)
     rows.push({
       rails,
       joint: `${isLast ? '└' : '├'}${isHeld ? '┄' : '─'}`,
@@ -1980,7 +1995,7 @@ export function queueTree(
   const root = (n: TreeNode) => {
     if (drawn.has(n.sitting)) return
     drawn.add(n.sitting)
-    const tag = heldNote(n.reason)
+    const tag = heldNote(n)
     const kind = n.isUnqueued ? 'unqueued' : tag === null ? 'free' : 'held'
     const note = n.isUnqueued ? others(n.after, n.sitting, null, tailOf(n)) : (tag ?? n.reason)
     rows.push({ rails: '', joint: '', kind, sitting: n.sitting, slug: n.slug, lane: n.lane, ...whose(n.next, n.isUnqueued, note) })

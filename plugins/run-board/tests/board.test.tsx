@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import {
   afterSittings,
+  holdsEntry,
   clipLabel,
   epicCellsShown,
   epicColumns,
@@ -982,6 +983,39 @@ test('an entry held off a run the board does not show running is a root tagged h
   const rows = queueTree([], queued, [])
   expect(drawn(rows)).toEqual(['S522 held · S518'])
   expect(rows.map(r => r.kind)).toEqual(['held'])
+})
+
+test("a paths cause reads as the peer run that holds the entry, and holds nothing by itself", async () => {
+  const raw = parseStatus(
+    JSON.stringify({
+      dispatcher: 1,
+      running: [],
+      queued: [{ entry: 1, brief: `${BRIEFS}s522-x.md`, lane: '', reason: 'r', cause: { kind: 'paths', peer: 'kickoff-sitting-s518-device-lab-webkit', path: 'CLAUDE.md' } }],
+      finished: [],
+    }),
+  )
+  const cause = raw?.queued[0]?.cause
+  expect(cause).toEqual({ kind: 'paths', peer: 'kickoff-sitting-s518-device-lab-webkit' })
+  expect(cause == null ? null : holdsEntry(cause)).toBe(false)
+})
+
+test("an entry's paths cause hangs it under its peer run, and tags it held at a root, whatever its reason says", async () => {
+  const paths = (peer: string) => ({ cause: { kind: 'paths' as const, peer } })
+  const running = [{ sitting: 'S518', slug: 'device-lab-webkit', lane: 'epic' }]
+  const queued = [
+    { ...waits(10, 'S522', 'epic', [], 'held off a peer'), ...paths('kickoff-sitting-s518-device-lab-webkit') },
+    { ...waits(11, 'S523', 'epic', [], 'held off a peer'), ...paths('kickoff-sitting-s519-device-lab-simulator') },
+  ]
+  const rows = queueTree(running, queued, [])
+  expect(drawn(rows)).toEqual(['S518', '└┄S522', 'S523 held · S519'])
+  expect(rows.map(r => r.kind)).toEqual(['run', 'held', 'held'])
+})
+
+test("a cause that holds nothing draws the reason as written, even a reason that reads like a paths hold", async () => {
+  const queued = [{ ...waits(10, 'S522', 'epic', [], 'kickoff-sitting-s518-device-lab-webkit in slot 1: both touch CLAUDE.md'), cause: null }]
+  const rows = queueTree([{ sitting: 'S518', slug: 'device-lab-webkit', lane: 'epic' }], queued, [])
+  expect(drawn(rows)).toEqual(['S522 kickoff-sitting-s518-device-lab-webkit in slot 1: both touch CLAUDE.md'])
+  expect(rows.map(r => r.kind)).toEqual(['free'])
 })
 
 test('the unqueued briefs are the unheld briefs on main by sitting, epic lane from the Epic line', async () => {
