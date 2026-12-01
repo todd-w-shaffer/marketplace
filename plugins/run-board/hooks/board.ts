@@ -2022,13 +2022,15 @@ export const RECENT_LIMIT = 10
 /** A progress file in the log directory: `<brief name>.progress`. */
 export type ProgressFile = { name: string; mtimeMs: number }
 
-// A sitting's progress file. `README.progress` and other strays are not.
-const SITTING_PROGRESS = /^(.*s\d+-.+)\.progress$/
+// A sitting's progress file. `README.progress` and other strays are not, and
+// neither is an early savor's `<brief name>.early.progress`, which belongs to
+// no run.
+const SITTING_PROGRESS = /^(.*s\d+-.+?)(?<!\.early)\.progress$/
 
 /**
- * The progress files to read for RECENT, newest first: sittings only, none
- * that is running. A run truncates its file when it starts, so a running
- * sitting's file holds no outcome yet. Twice the limit leaves room for files
+ * The progress files to read for RECENT, newest first: sittings only, no
+ * early savor, none that is running. A run truncates its file when it starts,
+ * so a running sitting's file holds no outcome yet. Twice the limit leaves room for files
  * that end on no `finished:` line.
  */
 export function recentCandidates(files: readonly ProgressFile[], running: readonly string[]): ProgressFile[] {

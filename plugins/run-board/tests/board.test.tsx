@@ -779,6 +779,8 @@ test('recent reads the last finished line of each sitting, newest first, and ski
     { name: 'kickoff-sitting-s339-background-suite.progress', mtimeMs: 30 },
     { name: 'kickoff-sitting-s336-no-outcome.progress', mtimeMs: 20 },
     { name: 'kickoff-sitting-s340-e8-help-pages.log', mtimeMs: 60 },
+    // An early savor's progress file belongs to no run.
+    { name: 'kickoff-sitting-s341-early-savor.early.progress', mtimeMs: 45 },
   ]
   const picked = recentCandidates(files, ['docs/briefs/kickoff-sitting-s340-e8-help-pages.md'])
   expect(picked.map(f => f.name)).toEqual([
