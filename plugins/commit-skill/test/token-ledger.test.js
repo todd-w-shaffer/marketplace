@@ -212,6 +212,23 @@ test('a dated model id prices as its alias; an unknown id makes the cost a floor
   assert.equal(last(sb.rows(), 'commit').cost.partial, true);
 });
 
+test('the models the harness runs on price at their published rates', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+
+  sb.spend('s1', { model: 'claude-fable-5-2', input_tokens: 1e6, cache_read_input_tokens: 1e6 });
+  sb.ledger(dir, 's1', 'commit', '--sha', sb.commit(dir, 'a.txt'));
+  let cost = last(sb.rows(), 'commit').cost;
+  assert.deepEqual(cost.unpriced_models, []);
+  assert.equal(cost.usd, 8.2);
+
+  sb.spend('s1', { model: 'claude-sonnet-5-5', cache_read_input_tokens: 1e6 });
+  sb.ledger(dir, 's1', 'commit', '--sha', sb.commit(dir, 'b.txt'));
+  cost = last(sb.rows(), 'commit').cost;
+  assert.deepEqual(cost.unpriced_models, []);
+  assert.equal(cost.usd, 0.1);
+});
+
 // ---------- ship ----------
 
 test('ship from a branch with an upstream, after ship-begin', (t) => {
