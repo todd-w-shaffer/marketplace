@@ -1,5 +1,3 @@
-import type { Cause } from '../hooks/board'
-
 export type Run = {
   entry: number
   sitting: string
@@ -35,6 +33,24 @@ export type Phase = {
   short: string
   state: PhaseState
 }
+
+/**
+ * The root cause the dispatcher says holds a queued entry back: a red deploy
+ * by its run, or a sitting that stopped, with that stop's kind. `sitting` is
+ * `S625` for an `After:` sitting and the run name for an `--after` brief. A
+ * `needs` cause is a Worker secret Todd sets, named by `missing`; it holds
+ * nothing on the board. An `after` cause names the run of the `--after` brief
+ * the entry waits on as `waits_on`; `waitsOf` adds that wait to the `After:`
+ * lines, and whether either holds it is read through them.
+ * A `paths` cause names the run that touches the same paths as `peer`; it
+ * holds nothing on the board, and the queue tree draws the entry under it.
+ */
+export type Cause =
+  | { kind: 'deploy-red'; run: number }
+  | { kind: 'needs'; missing: string }
+  | { kind: 'after'; waitsOn: string }
+  | { kind: 'paths'; peer: string }
+  | { kind: string; sitting: string }
 
 export type Waiting = {
   entry: number

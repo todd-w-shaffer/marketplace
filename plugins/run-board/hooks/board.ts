@@ -1,4 +1,4 @@
-import type { BarTone, Block, BlockKind, Board, BriefCost, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
+import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
 // checked on read, since the file is another program's output.
@@ -33,24 +33,6 @@ function parseSlot(r: Record<string, unknown>): SlotFields {
     slotReleasedMs: parseMs(r.slot_released),
   }
 }
-
-/**
- * The root cause the dispatcher says holds a queued entry back: a red deploy
- * by its run, or a sitting that stopped, with that stop's kind. `sitting` is
- * `S625` for an `After:` sitting and the run name for an `--after` brief. A
- * `needs` cause is a Worker secret Todd sets, named by `missing`; it holds
- * nothing on the board. An `after` cause names the run of the `--after` brief
- * the entry waits on as `waits_on`; `waitsOf` adds that wait to the `After:`
- * lines, and whether either holds it is read through them.
- * A `paths` cause names the run that touches the same paths as `peer`; it
- * holds nothing on the board, and the queue tree draws the entry under it.
- */
-export type Cause =
-  | { kind: 'deploy-red'; run: number }
-  | { kind: 'needs'; missing: string }
-  | { kind: 'after'; waitsOn: string }
-  | { kind: 'paths'; peer: string }
-  | { kind: string; sitting: string }
 
 /** Whether a cause by itself holds its entry on the board: a `needs` or `paths` cause holds nothing, and an `after` cause holds through the waits `waitsOf` reads, its `waits_on` and the `After:` lines. */
 export const holdsEntry = (c: Cause): boolean => c.kind !== 'needs' && c.kind !== 'after' && c.kind !== 'paths'
