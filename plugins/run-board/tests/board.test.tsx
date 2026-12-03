@@ -1011,6 +1011,21 @@ test("an entry's paths cause hangs it under its peer run, and tags it held at a 
   expect(rows.map(r => r.kind)).toEqual(['run', 'held', 'held'])
 })
 
+test("an entry queued with --after and no After line hangs under the sitting its cause waits on", async () => {
+  const waitsOn = (run: string) => ({ cause: { kind: 'after' as const, waitsOn: run } })
+  const running = [{ sitting: 'S1', slug: 's1', lane: '' }]
+  const queued = [{ ...waits(2, 'S2', '', [], 'S1'), ...waitsOn('kickoff-sitting-s1-first') }, { ...waits(3, 'S3', '', [], 'S2'), ...waitsOn('kickoff-sitting-s2-second') }]
+  const rows = queueTree(running, queued, [])
+  expect(drawn(rows)).toEqual(['S1', '└─S2', '  └─S3'])
+  expect(rows.map(r => r.kind)).toEqual(['run', 'after', 'after'])
+})
+
+test("an entry whose After line and --after name the same sitting draws that edge once, with no after note", async () => {
+  const running = [{ sitting: 'S1', slug: 's1', lane: '' }]
+  const queued = [{ ...waits(2, 'S2', '', ['S1'], 'S1'), cause: { kind: 'after' as const, waitsOn: 'kickoff-sitting-s1-first' } }]
+  expect(drawn(queueTree(running, queued, []))).toEqual(['S1', '└─S2'])
+})
+
 test("a cause that holds nothing draws the reason as written, even a reason that reads like a paths hold", async () => {
   const queued = [{ ...waits(10, 'S522', 'epic', [], 'kickoff-sitting-s518-device-lab-webkit in slot 1: both touch CLAUDE.md'), cause: null }]
   const rows = queueTree([{ sitting: 'S518', slug: 'device-lab-webkit', lane: 'epic' }], queued, [])

@@ -68,10 +68,12 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   and where the next sitting stands: `● S693 running` in peach, `blocked at S684` in red, `‖ held` in yellow,
   `queued` or `on deck` (a brief nothing queues). Epics go by their lowest sitting still to come. Below them comes the queue as a tree of who waits on whom: each
   running run that something waits on is a root, and each node hangs under the running sitting or node
-  on its brief's `After:` line that sits deepest in the tree, on a solid blue joint (`└─`). A node is a queued entry,
+  it waits on that sits deepest in the tree, on a solid blue joint (`└─`). An entry waits on the sittings on its
+  brief's `After:` line and, when the dispatcher queued it with `--after`, the run its `after` cause names as
+  `waits_on`, each once. A node is a queued entry,
   or a brief on `origin/main` in `docs/briefs/` that no run holds and the queue does not list; among siblings the
   unqueued briefs follow the entries, by sitting. A row's note names only
-  the waits the tree does not draw: each running, queued, unqueued or held sitting on its `After:` line other than its
+  the waits the tree does not draw: each running, queued, unqueued or held sitting it waits on other than its
   parent (`after S396`), so a row with no other wait has no note. An entry that needs nothing in the tree is a root of
   its own under the dispatcher's reason (`a free slot`). An unqueued brief draws a text `◇` on a grey joint, and
   its note ends in `not queued`, or `needs a decision pass` for a brief with no Mode line or whose `--print`
@@ -92,7 +94,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `blocked ↑`, with ` · holds N` when it holds something; it draws once, as that block, and is Todd's whatever its
   `next` says. With no ending, its BLOCKED face has no strip and its why is the node's `reason`, as it is for a `stop`
   the board does not know. It counts in no waiting figure, and the timeline projects neither it nor what waits on it.
-  A `needs` cause holds nothing; an `after` cause is read through the `After:` lines, so an entry behind a stopped
+  A `needs` cause holds nothing; an `after` cause is read through its waits, the `After:` lines and its `waits_on`, so an entry behind a stopped
   node is a hold under it. The card draws while it has a row. The `After:` lines come from `origin/main`, read with the briefs.
   A queue row whose brief was split reads `split ×2`: the briefs on `origin/main` whose `Split from:` line names it,
   and the archived claims in `docs/briefs/sittings.json` whose `split_from` list does, each child once.
@@ -109,7 +111,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   now-line. It draws in braille, 2 dots a cell. A bar is `⣿` cells in its colour with its last dot column blank:
   green for a run that went live, red for one that stopped, and the run in flight green to now and peach to its
   start plus RECENT's median. Queued entries (blue) and unqueued `**Mode: autopilot.**` briefs (mauve) follow as projected bars:
-  each takes the slot where it can start soonest, no earlier than the projected end of each `After:` sitting.
+  each takes the slot where it can start soonest, no earlier than the projected end of each sitting it waits on.
   Idle slot time is a faint `⣀` track. A sitting number sits inside its bar, mantle on the bar's colour, where
   it fits, else beside it; a bar clipped at the window start reads `◂ S677`. A run's slot comes from status.json's
   `slot`, `slot_taken` and `slot_released`, else from each of its record's `launch_spans`, so a run the finished

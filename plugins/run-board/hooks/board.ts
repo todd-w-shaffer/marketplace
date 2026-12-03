@@ -39,8 +39,9 @@ function parseSlot(r: Record<string, unknown>): SlotFields {
  * by its run, or a sitting that stopped, with that stop's kind. `sitting` is
  * `S625` for an `After:` sitting and the run name for an `--after` brief. A
  * `needs` cause is a Worker secret Todd sets, named by `missing`; it holds
- * nothing on the board. An `after` cause names the sitting the entry waits on
- * as `waits_on`; whether that wait holds it is read through the `After:` lines.
+ * nothing on the board. An `after` cause names the run of the `--after` brief
+ * the entry waits on as `waits_on`; `waitsOf` adds that wait to the `After:`
+ * lines, and whether either holds it is read through them.
  * A `paths` cause names the run that touches the same paths as `peer`; it
  * holds nothing on the board, and the queue tree draws the entry under it.
  */
@@ -51,7 +52,7 @@ export type Cause =
   | { kind: 'paths'; peer: string }
   | { kind: string; sitting: string }
 
-/** Whether a cause by itself holds its entry on the board: a `needs` or `paths` cause holds nothing, and an `after` cause holds through the `After:` lines. */
+/** Whether a cause by itself holds its entry on the board: a `needs` or `paths` cause holds nothing, and an `after` cause holds through the waits `waitsOf` reads, its `waits_on` and the `After:` lines. */
 export const holdsEntry = (c: Cause): boolean => c.kind !== 'needs' && c.kind !== 'after' && c.kind !== 'paths'
 
 /**
@@ -299,6 +300,16 @@ export function sittingOf(brief: string): { sitting: string; slug: string } {
   const base = baseName(brief)
   const m = /s(\d+)-(.+)$/.exec(base)
   return m ? { sitting: `S${m[1] ?? ''}`, slug: m[2] ?? '' } : { sitting: base, slug: '' }
+}
+
+/**
+ * The sittings a queued entry waits on, each once: those on its brief's
+ * `After:` line, then for an `after` cause the sitting of the `--after` run
+ * it names as `waits_on`, which the dispatcher sets with no `After:` line.
+ */
+export function waitsOf(after: readonly string[], cause: Cause | null | undefined): string[] {
+  const dispatched = cause != null && cause.kind === 'after' && 'waitsOn' in cause ? [sittingOf(cause.waitsOn).sitting] : []
+  return [...new Set([...after, ...dispatched])]
 }
 
 // How much of a run's stream-json log the board reads for its newest tool
@@ -1293,7 +1304,7 @@ export function timelineOf(input: {
     const stuck = new Set(blocks.map(k => k.sitting))
     for (const q of [...raw.queued].sort((a, b) => a.entry - b.entry)) {
       const { sitting } = sittingOf(q.brief)
-      if (!held.has(sitting) && !stuck.has(sitting)) project(sitting, afters[briefKey(q.brief)] ?? [], 'queued')
+      if (!held.has(sitting) && !stuck.has(sitting)) project(sitting, waitsOf(afters[briefKey(q.brief)] ?? [], q.cause), 'queued')
     }
     for (const d of onDeck) if (d.mode === 'ready') project(d.sitting, afterSittings(d.after), 'deck')
   }
@@ -1883,8 +1894,10 @@ export type TreeRow = {
  * The queue as a tree of who waits on whom. Each running run is a root, drawn
  * only when something waits on it. A node is a queued entry, or a brief on
  * `origin/main` that nothing runs or queues. A node hangs under the running
- * sitting or node on its `After:` line that sits deepest in the tree, which is
- * the one to ship last; a sitting that is neither draws no edge: a held one
+ * sitting or node it waits on that sits deepest in the tree, which is
+ * the one to ship last. An entry waits on the sittings on its `After:` line
+ * and, for an `after` cause, the `--after` run its `waits_on` names, as
+ * `waitsOf` reads them. A sitting that is neither draws no edge: a held one
  * sits under its block, and one that is neither has shipped. A node that needs
  * nothing in the tree is a root of its own, an entry under the dispatcher's
  * reason; a running run it does not name is not its parent, since slots order
@@ -1905,7 +1918,7 @@ export type TreeRow = {
  * the other roots, each node once.
  *
  * A row's note names only its waits that the tree does not draw: each
- * running, queued, unqueued or held sitting on its `After:` line other than its
+ * running, queued, unqueued or held sitting it waits on other than its
  * parent. An unqueued row's note ends in `unqueuedNote`.
  */
 export function queueTree(
@@ -1922,7 +1935,7 @@ export function queueTree(
   const entries: TreeNode[] = [...queued]
     .sort((a, b) => a.entry - b.entry)
     // A board stored by an older version of the mod has no `after`.
-    .map(q => ({ sitting: q.sitting, slug: q.slug, lane: q.lane, reason: q.reason, ...(q.cause === undefined ? {} : { cause: q.cause }), after: q.after ?? [], next: q.next, isUnqueued: false }))
+    .map(q => ({ sitting: q.sitting, slug: q.slug, lane: q.lane, reason: q.reason, ...(q.cause === undefined ? {} : { cause: q.cause }), after: waitsOf(q.after ?? [], q.cause), next: q.next, isUnqueued: false }))
   const briefs: TreeNode[] = [...unqueued]
     .sort((a, b) => sittingNumber(a.sitting) - sittingNumber(b.sitting))
     .map(d => ({ sitting: d.sitting, slug: d.slug, lane: d.lane, reason: '', after: afterSittings(d.after), next: MACHINE_NEXT, isUnqueued: true, mode: d.mode }))
@@ -2274,7 +2287,7 @@ export function blockedOf(input: {
     }
     return holdsEntry(c) && 'sitting' in c ? sittingOf(c.sitting).sitting : null
   }
-  const afterOf = (s: string): string[] => afters[onMain.get(s) ?? ''] ?? []
+  const afterOf = (s: string): string[] => waitsOf(afters[onMain.get(s) ?? ''] ?? [], queued.get(s)?.cause)
   const held = new Map<string, string | null>()
   const heldBy = (s: string, seen: Set<string>): string | null => {
     const known = held.get(s)
@@ -2283,7 +2296,7 @@ export function blockedOf(input: {
     seen.add(s)
     const q = queued.get(s)
     let root: string | null = null
-    // An `after` cause, like a record with no cause key, is held when an After: sitting is stuck or held.
+    // An `after` cause, like a record with no cause key, is held when a sitting it waits on is stuck or held.
     if (q?.cause !== undefined && q.cause?.kind !== 'after') root = q.cause === null ? null : rootOfCause(q.cause)
     else
       for (const a of afterOf(s)) {
