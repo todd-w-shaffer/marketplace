@@ -1378,8 +1378,10 @@ const cellOf = (t: Timeline, ms: number, cells: number): number => Math.floor(((
  * A lane's bars as `cells` braille cells, 2 dots each. A bar fills its dots
  * with `⣿` but its last, so neighbours stay apart; a running bar past the
  * median ends one cell past now. A name replaces a bar's cells where it fits,
- * else follows the bar, else leads it, each with a cell between; a bar
- * clipped at the window start reads `◂ S677`. A slot's empty cells are the
+ * else follows the bar, else leads it, each with a cell between. On a slot, an
+ * ended run's name beside its bar stays left of now, where it would read as
+ * in flight, and is left off when neither side has room. A bar clipped at the
+ * window start reads `◂ S677`. A slot's empty cells are the
  * idle track; the now-line takes the empty cell at now.
  */
 export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: number, isSlot: boolean): TimelineCell[] {
@@ -1411,6 +1413,7 @@ export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: numb
   })
   const isFree = (c: number): boolean => c >= 0 && c < width && cellOwner[c] === -1 && !(out[c]?.isLabel ?? true) && out[c]?.tone !== 'now'
   const written = new Set<number>()
+  const now = cellOf(t, t.nowMs, width)
   bars.forEach((b, i) => {
     const mine = cellOwner.flatMap((o, c) => (o === i ? [c] : []))
     const first = mine[0]
@@ -1425,7 +1428,9 @@ export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: numb
       return
     }
     const tone = out[first]?.tone ?? b.tone
-    const fits = (at: number): boolean => Array.from({ length: label.length }, (_, j) => at + j).every(c => isFree(c) && !written.has(c))
+    const isEnded = isSlot && (b.tone === 'live' || b.tone === 'stopped')
+    const limit = isEnded ? now : width
+    const fits = (at: number): boolean => Array.from({ length: label.length }, (_, j) => at + j).every(c => c < limit && isFree(c) && !written.has(c))
     const at = fits(last + 2) ? last + 2 : fits(first - 1 - label.length) ? first - 1 - label.length : null
     if (at === null) return
     for (let j = 0; j < label.length; j++) {
@@ -1433,7 +1438,6 @@ export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: numb
       written.add(at + j)
     }
   })
-  const now = cellOf(t, t.nowMs, width)
   return withNowLine(out, now, cellOwner[now] === -1 && !written.has(now))
 }
 

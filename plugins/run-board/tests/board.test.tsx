@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
+  laneCells,
   afterSittings,
   holdsEntry,
   clipLabel,
@@ -1978,6 +1979,30 @@ test('the timeline card draws each lane in braille under the hour labels, with n
   const idle = texts.filter(t => /^⣀{15,}$/.test(t.text ?? ''))
   expect(idle.length > 0 && idle.every(t => t.props?.color === IDLE)).toBe(true)
   await ui.unmount()
+})
+
+test("a finished run's name never reaches the now-line", () => {
+  // 84 cells over 14h: 10 minutes a cell, so now is cell 48.
+  const t = { ...tlBoard([]).timeline, startMs: NOW - TIMELINE_BACK_MS, endMs: NOW + TIMELINE_AHEAD_MS, nowMs: NOW }
+  const ran = (from: number, to: number, tone: 'live' | 'stopped' | 'running' = 'live') => ({
+    sitting: 'S915', tone, startMs: NOW + from * MIN, endMs: NOW + to * MIN, liveEndMs: NOW + to * MIN, isOverMedian: false,
+  })
+  const drawn = (bars: ReturnType<typeof ran>[]) => laneCells(t, bars, 84, true).map(c => c.ch).join('')
+  // Room after the bar and before now: the name follows the bar.
+  expect(drawn([ran(-120, -100)])).toMatch(/⣀S915⣀+│/)
+  // The name would cross now, so it leads the bar, and the now-line draws.
+  for (const tone of ['live', 'stopped'] as const) {
+    const row = drawn([ran(-50, -30, tone)])
+    expect(row.indexOf('S915')).toBeGreaterThan(-1)
+    expect(row.indexOf('S915')).toBeLessThan(row.indexOf('│'))
+    expect(row[48]).toBe('│')
+  }
+  // No room on either side: the name is left off.
+  const tight = drawn([{ ...ran(-120, -60), sitting: 'S911' }, ran(-50, -30)])
+  expect(tight).not.toContain('S915')
+  expect(tight[48]).toBe('│')
+  // A run in flight keeps its name past now.
+  expect(drawn([ran(-10, 0, 'running')]).indexOf('S915')).toBeGreaterThan(47)
 })
 
 test('at a narrow pane every timeline row is as long as the axis row', async ($, on) => {
