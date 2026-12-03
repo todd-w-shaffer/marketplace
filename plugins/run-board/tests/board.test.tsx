@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  laneCells,
+  laneRows,
   afterSittings,
   holdsEntry,
   clipLabel,
@@ -1964,45 +1964,55 @@ test('the timeline card draws each lane in braille under the hour labels, with n
   const { ui } = await mountBoard($, on, tlBoard())
   const rows = await rowsOf(ui)
   const row = (name: string): string => rows.find(r => r.startsWith(`${name} `)) ?? ''
-  expect(row('slot 1')).toContain('◂ S677')
-  expect(row('slot 1')).toContain('S692')
-  expect(row('slot 1')).toContain('S693')
+  // A slot's names are their last two digits.
+  expect(row('slot 1')).toContain('◂ 77')
+  expect(row('slot 1')).toContain('92')
+  expect(row('slot 1')).toContain('93')
+  expect(row('slot 1')).not.toContain('S6')
   // Slot 2 sits idle for 3h, a faint track, before S683.
   expect(row('slot 2')).toMatch(/^slot 2 ⣀{15,}⣿/)
-  expect(row('slot 2')).toContain('S683')
+  expect(row('slot 2')).toContain('83')
   expect(row('you')).toContain('S684 ? 19m')
   expect(row('held')).toContain('3 held · ~3h12m')
   // A name inside its bar is mantle on the bar's colour.
   const texts = await (ui as Ui).findAll({ type: 'Text' })
-  expect(texts.filter(t => t.text === 'S692' && t.props?.backgroundColor !== undefined).map(t => [t.props?.color, t.props?.backgroundColor])).toEqual([[MANTLE, GREEN]])
+  expect(texts.filter(t => t.text === '92' && t.props?.backgroundColor !== undefined).map(t => [t.props?.color, t.props?.backgroundColor])).toEqual([[MANTLE, GREEN]])
   // Slot 2's idle span, longer than any phase block or RECENT's baseline.
   const idle = texts.filter(t => /^⣀{15,}$/.test(t.text ?? ''))
   expect(idle.length > 0 && idle.every(t => t.props?.color === IDLE)).toBe(true)
   await ui.unmount()
 })
 
-test("a finished run's name never reaches the now-line", () => {
+test("every run keeps its name, and a finished run's name never reaches the now-line", () => {
   // 84 cells over 14h: 10 minutes a cell, so now is cell 48.
   const t = { ...tlBoard([]).timeline, startMs: NOW - TIMELINE_BACK_MS, endMs: NOW + TIMELINE_AHEAD_MS, nowMs: NOW }
   const ran = (from: number, to: number, tone: 'live' | 'stopped' | 'running' = 'live') => ({
     sitting: 'S915', tone, startMs: NOW + from * MIN, endMs: NOW + to * MIN, liveEndMs: NOW + to * MIN, isOverMedian: false,
   })
-  const drawn = (bars: ReturnType<typeof ran>[]) => laneCells(t, bars, 84, true).map(c => c.ch).join('')
-  // Room after the bar and before now: the name follows the bar.
-  expect(drawn([ran(-120, -100)])).toMatch(/⣀S915⣀+│/)
+  const rows = (bars: ReturnType<typeof ran>[]) => laneRows(t, bars, 84, true).map(r => r.map(c => c.ch).join(''))
+  const drawn = (bars: ReturnType<typeof ran>[]) => rows(bars)[0] ?? ''
+  // Two digits fit the bar of a 20-minute run.
+  expect(drawn([ran(-50, -30)])).toMatch(/^⣀{43}15⣀{3}│/)
+  // Too short for its name, with room before now: the name follows the bar.
+  expect(drawn([ran(-120, -110)])).toMatch(/⣀15⣀+│/)
   // The name would cross now, so it leads the bar, and the now-line draws.
   for (const tone of ['live', 'stopped'] as const) {
-    const row = drawn([ran(-50, -30, tone)])
-    expect(row.indexOf('S915')).toBeGreaterThan(-1)
-    expect(row.indexOf('S915')).toBeLessThan(row.indexOf('│'))
+    const row = drawn([ran(-20, -10, tone)])
+    expect(row.indexOf('15')).toBe(43)
     expect(row[48]).toBe('│')
   }
-  // No room on either side: the name is left off.
-  const tight = drawn([{ ...ran(-120, -60), sitting: 'S911' }, ran(-50, -30)])
-  expect(tight).not.toContain('S915')
-  expect(tight[48]).toBe('│')
+  // No room on either side: the name goes under its bar, still left of now.
+  const tight = rows([{ ...ran(-80, -20), sitting: 'S911' }, ran(-20, -10)])
+  expect(tight.length).toBe(2)
+  expect(tight[0]?.[48]).toBe('│')
+  expect(tight[1]?.indexOf('15')).toBe(46)
+  expect(tight[1]?.[48]).toBe('│')
+  // Two names that would touch under the lane take a row each.
+  const crowd = rows([ran(-40, -30), { ...ran(-30, -20), sitting: 'S916' }, { ...ran(-20, -10), sitting: 'S917' }])
+  expect(crowd.length).toBe(3)
+  for (const name of ['15', '16', '17']) expect(crowd.join('\n')).toContain(name)
   // A run in flight keeps its name past now.
-  expect(drawn([ran(-10, 0, 'running')]).indexOf('S915')).toBeGreaterThan(47)
+  expect(drawn([ran(-10, 0, 'running')]).indexOf('15')).toBeGreaterThan(47)
 })
 
 test('at a narrow pane every timeline row is as long as the axis row', async ($, on) => {
@@ -2124,8 +2134,8 @@ test('one poll reads the files and the ledger, and writes a board with plan cost
   expect(await has(ui, '+$6')).toBe(true)
   expect(await has(ui, '1st launch')).toBe(true)
   const rows = await rowsOf(ui)
-  expect(rows.find(r => r.startsWith('slot 2 '))?.includes('S681')).toBe(true)
-  expect(rows.find(r => r.startsWith('slot 1 '))?.includes('S682')).toBe(true)
+  expect(rows.find(r => r.startsWith('slot 2 '))?.includes('81')).toBe(true)
+  expect(rows.find(r => r.startsWith('slot 1 '))?.includes('82')).toBe(true)
   await ui.unmount()
 })
 

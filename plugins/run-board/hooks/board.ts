@@ -1377,14 +1377,16 @@ const cellOf = (t: Timeline, ms: number, cells: number): number => Math.floor(((
 /**
  * A lane's bars as `cells` braille cells, 2 dots each. A bar fills its dots
  * with `⣿` but its last, so neighbours stay apart; a running bar past the
- * median ends one cell past now. A name replaces a bar's cells where it fits,
+ * median ends one cell past now. On a slot, a sitting's name is its last two
+ * digits, so it fits the bar of a short run. A name replaces a bar's cells where it fits,
  * else follows the bar, else leads it, each with a cell between. On a slot, an
- * ended run's name beside its bar stays left of now, where it would read as
- * in flight, and is left off when neither side has room. A bar clipped at the
- * window start reads `◂ S677`. A slot's empty cells are the
- * idle track; the now-line takes the empty cell at now.
+ * ended run's name beside its bar stays left of now, because past it the name
+ * reads as a run in flight. A name with no room on the lane goes on a row
+ * under it, at its bar's first cell, and takes a further row when that one is
+ * full there. A bar clipped at the window start reads `◂ 77`. A slot's empty
+ * cells are the idle track; the now-line takes the empty cell at now.
  */
-export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: number, isSlot: boolean): TimelineCell[] {
+export function laneRows(t: Timeline, bars: readonly TimelineBar[], cells: number, isSlot: boolean): TimelineCell[][] {
   const width = Math.max(0, Math.floor(cells))
   const dots = width * 2
   const span = Math.max(1, t.endMs - t.startMs)
@@ -1413,13 +1415,15 @@ export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: numb
   })
   const isFree = (c: number): boolean => c >= 0 && c < width && cellOwner[c] === -1 && !(out[c]?.isLabel ?? true) && out[c]?.tone !== 'now'
   const written = new Set<number>()
+  const under: { label: string; at: number; tone: CellTone }[] = []
   const now = cellOf(t, t.nowMs, width)
   bars.forEach((b, i) => {
     const mine = cellOwner.flatMap((o, c) => (o === i ? [c] : []))
     const first = mine[0]
     const last = mine[mine.length - 1]
     if (first === undefined || last === undefined) return
-    const label = `${b.startMs < t.startMs ? '◂ ' : ''}${b.sitting}`
+    const name = isSlot ? b.sitting.replace(/^S\d*(\d\d)$/, '$1') : b.sitting
+    const label = `${b.startMs < t.startMs ? '◂ ' : ''}${name}`
     const room = last - first + 1
     if (label.length <= room) {
       const at = first + Math.floor((room - label.length) / 2)
@@ -1432,13 +1436,28 @@ export function laneCells(t: Timeline, bars: readonly TimelineBar[], cells: numb
     const limit = isEnded ? now : width
     const fits = (at: number): boolean => Array.from({ length: label.length }, (_, j) => at + j).every(c => c < limit && isFree(c) && !written.has(c))
     const at = fits(last + 2) ? last + 2 : fits(first - 1 - label.length) ? first - 1 - label.length : null
-    if (at === null) return
+    if (at === null) {
+      under.push({ label, at: Math.max(0, Math.min(first, limit - label.length)), tone })
+      return
+    }
     for (let j = 0; j < label.length; j++) {
       out[at + j] = { ch: label[j] ?? ' ', tone, isLabel: false }
       written.add(at + j)
     }
   })
-  return withNowLine(out, now, cellOwner[now] === -1 && !written.has(now))
+  const rows = [withNowLine(out, now, cellOwner[now] === -1 && !written.has(now))]
+  const names: TimelineCell[][] = []
+  for (const { label, at, tone } of under) {
+    const isClear = (row: TimelineCell[]): boolean => row.slice(Math.max(0, at - 1), at + label.length + 1).every(c => c.tone === 'blank')
+    let row = names.find(isClear)
+    if (row === undefined) {
+      row = Array.from({ length: width }, () => ({ ch: ' ', tone: 'blank', isLabel: false }))
+      names.push(row)
+    }
+    for (let j = 0; j < label.length && at + j < width; j++) row[at + j] = { ch: label[j] ?? ' ', tone, isLabel: false }
+  }
+  for (const row of names) rows.push(withNowLine(row, now, row[now]?.tone === 'blank'))
+  return rows
 }
 
 /** The `held` lane: its label from now, then a dashed strip as long as the held work. */

@@ -70,7 +70,7 @@ import {
   waitingOf,
   axisCells,
   heldCells,
-  laneCells,
+  laneRows,
   nowCell,
 } from './board'
 import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, RecordRead, Sources, Spend, TimelineCell } from './board'
@@ -1205,8 +1205,8 @@ export const register: Register = on => {
       const now = nowCell(t, track)
       return [
         <Text color={F.overlay0}>{`${' '.repeat(labelWidth)}${axisCells(t, track)}`}</Text>,
-        ...t.slots.map(l => laneRow(`slot ${l.slot}`, laneCells(t, l.bars, track, true))),
-        laneRow('you', laneCells(t, t.you === null ? [] : [t.you], track, false)),
+        ...t.slots.flatMap(l => laneRows(t, l.bars, track, true).map((cells, i) => laneRow(i === 0 ? `slot ${l.slot}` : '', cells))),
+        ...laneRows(t, t.you === null ? [] : [t.you], track, false).map((cells, i) => laneRow(i === 0 ? 'you' : '', cells)),
         laneRow('held', heldCells(t, track)),
         <Text color={F.peach}>{`${' '.repeat(labelWidth + Math.max(0, Math.min(now - 1, track - 3)))}now`}</Text>,
       ]

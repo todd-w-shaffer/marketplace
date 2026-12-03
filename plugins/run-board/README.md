@@ -112,8 +112,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   green for a run that went live, red for one that stopped, and the run in flight green to now and peach to its
   start plus RECENT's median. Queued entries (blue) and unqueued `**Mode: autopilot.**` briefs (mauve) follow as projected bars:
   each takes the slot where it can start soonest, no earlier than the projected end of each sitting it waits on.
-  Idle slot time is a faint `⣀` track. A sitting number sits inside its bar, mantle on the bar's colour, where
-  it fits, else beside it, where an ended run's number stays left of the now-line or is left off; a bar clipped at the window start reads `◂ S677`. A run's slot comes from status.json's
+  Idle slot time is a faint `⣀` track. A sitting's last two digits sit inside its bar, mantle on the bar's colour, where
+  it fits, else beside it, else on a row under the lane, and an ended run's digits stay left of the now-line; a bar clipped at the window start reads `◂ 77`. A run's slot comes from status.json's
   `slot`, `slot_taken` and `slot_released`, else from each of its record's `launch_spans`, so a run the finished
   list dropped keeps its slot; a span the record leaves open on a run that is not running ends at the progress
   file's mtime; a run that names no slot goes
