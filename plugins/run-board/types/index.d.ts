@@ -21,6 +21,8 @@ export type Run = {
   /** How far the live phase has come, 0 to 1, from the run's log, or null when no phase is live or the log was not read. */
   fill: number | null
   isAlive: boolean
+  /** Whether the run waits on the account's usage limit. */
+  isLimited: boolean
 }
 
 export type PhaseState = 'done' | 'live' | 'todo'

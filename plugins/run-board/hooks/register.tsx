@@ -847,6 +847,9 @@ async function poll($: EngineInterface): Promise<void> {
   const records = await readRunningRecords($, ls, sources.main, dir, ownerMs, raw).catch(() => ({}))
   const tools: Record<string, string> = {}
   const marks: Record<string, string> = {}
+  // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
+  const logFiles = await ls(sources.logDir)
+  const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(`${baseName(brief)}.limit`)))
   const readKeys = new Set<string>()
   for (const run of raw.running) {
     const log = `${dir}/${baseName(run.brief)}.log`
@@ -886,6 +889,7 @@ async function poll($: EngineInterface): Promise<void> {
     recent,
     onDeck,
     tools,
+    limited,
     marks,
     cycles,
     utcOffset,
@@ -1390,7 +1394,7 @@ export const register: Register = on => {
                 ) : r.isAlive ? (
                   <Box flexDirection="column" marginTop={1}>
                     {phaseRows(r, segmentWidth(e.props.bodyColumns, r.phases.length))}
-                    <Text wrap="truncate-end" color={F.overlay2}>
+                    <Text wrap="truncate-end" color={r.isLimited ? F.yellow : F.overlay2}>
                       {phaseLine(r)}
                     </Text>
                   </Box>

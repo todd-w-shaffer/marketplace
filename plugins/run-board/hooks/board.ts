@@ -457,13 +457,18 @@ export function phaseMedians(recent: readonly Ended[]): Record<string, number> {
 // cycle's build, so it reads as the cycle before the one in flight.
 const QUIET_STAGES = new Set(['savor', 'starting', 'working', 'review low', 'simplify', 'review xhigh', 'shipping'])
 
+/** What a run that waits on the usage limit reads, on its card and the hint line. */
+export const LIMIT_WAIT = 'waiting on limit'
+
 /**
  * A running card's phase line: the stage when it adds to the phase, then the
  * newest tool call. The bar's lit label names the phase, and the bar's `⋮`
  * marks where each session starts, so the line names neither. A run with no
- * phase in flight reads `finishing`.
+ * phase in flight reads `finishing`, and one that waits on the usage limit
+ * reads `LIMIT_WAIT`.
  */
 export function phaseLine(r: Run): string {
+  if (r.isLimited) return LIMIT_WAIT
   // A run with no record draws from status.json alone: its stage, and no phases.
   if (r.source !== 'record') return r.stage
   if (!r.phases.some(p => p.state === 'live')) return 'finishing'
@@ -890,6 +895,8 @@ export function buildBoard(
     onDeck?: Deck[]
     /** Each running brief's newest tool call, read from its log. */
     tools?: Readonly<Record<string, string>>
+    /** The running briefs whose run waits on the usage limit. */
+    limited?: ReadonlySet<string>
     /** Each running brief's log marks, as `grep -noE LOG_MARKS` prints them; a brief whose log was not read is absent. */
     marks?: Readonly<Record<string, string>>
     /** Each brief's cycle count by its key, as `--print` prints it for the brief's `origin/main` blobs; a brief whose facts could not be read is absent. */
@@ -962,6 +969,7 @@ export function buildBoard(
       phaseMedianMs: live === undefined ? null : (medians[phaseKey(live.label)] ?? null),
       fill: live === undefined || extra.marks?.[r.brief] === undefined ? null : phaseFill(live.label, logEventsOf(extra.marks[r.brief] ?? '')),
       isAlive: r.pid !== null && alive.has(r.pid),
+      isLimited: extra.limited?.has(r.brief) ?? false,
     }
   })
   const queued: Waiting[] = raw.queued.map(q => ({
@@ -2826,9 +2834,11 @@ export function statusLine(b: Board): string | undefined {
       : runs.map(r =>
           !r.isAlive
             ? `✗ ${r.sitting} launcher gone`
-            : r.source !== 'record'
-              ? `● ${r.sitting} ${r.source === 'newer' ? 'newer' : r.stage} ${elapsed(r.startedMs, b.checkedAt)}${isLoopLanding(b, r) ? ' (loop)' : ''}`
-              : `● ${r.sitting} ${miniBar(r.phases)} ${livePhase(r.phases)} ${elapsed(r.startedMs, b.checkedAt)}${isLoopLanding(b, r) ? ' (loop)' : ''}`,
+            : r.isLimited
+              ? `‖ ${r.sitting} ${LIMIT_WAIT} ${elapsed(r.startedMs, b.checkedAt)}`
+              : r.source !== 'record'
+                ? `● ${r.sitting} ${r.source === 'newer' ? 'newer' : r.stage} ${elapsed(r.startedMs, b.checkedAt)}${isLoopLanding(b, r) ? ' (loop)' : ''}`
+                : `● ${r.sitting} ${miniBar(r.phases)} ${livePhase(r.phases)} ${elapsed(r.startedMs, b.checkedAt)}${isLoopLanding(b, r) ? ' (loop)' : ''}`,
         ),
   )
   const waiting = waitingOf(b).length

@@ -3297,6 +3297,37 @@ test('a main checkout with no run-status.mjs runs no --print', async ($, on) => 
   expect(calls.filter(c => isPrint(c.argv) || (c.argv[2] ?? '').includes('--print'))).toEqual([])
 })
 
+test('a run whose .limit marker is in the log directory waits on the limit, and reads its tool again once the marker goes', async ($, on) => {
+  const marker = `${SOURCES.log_dir}/${S758}.limit`
+  const files: Record<string, string> = {
+    [`${LOGS}/status.json`]: runningStatus(),
+    [S758_RECORD]: JSON.stringify(runningRecord()),
+    [marker]: '1796479200',
+  }
+  const { ui, clock } = await pollPane($, on, files)
+  expect(await has(ui, 'waiting on limit')).toBe(true)
+  delete files[marker]
+  await clock.advance(5000)
+  expect(await has(ui, 'waiting on limit')).toBe(false)
+  await ui.unmount()
+})
+
+test('a run that waits on the limit says so on its phase line and the hint line, and a dead one says its launcher is gone', async () => {
+  const raw = parseStatus(runningStatus())
+  if (raw === null) throw new Error('status did not parse')
+  const at = (pids: number[]) =>
+    buildBoard(raw, new Set(pids), NOW, {
+      records: { [S758_BRIEF]: runRead() },
+      tools: { [S758_BRIEF]: 'Bash: Run the focused check' },
+      limited: new Set([S758_BRIEF]),
+    })
+  const [run] = at([11]).running
+  if (run === undefined) throw new Error('run missing')
+  expect(phaseLine(run)).toBe('waiting on limit')
+  expect(statusLine(at([11]))).toBe('‖ S758 waiting on limit 30m │ $3.00')
+  expect(statusLine(at([]))).toBe('✗ S758 launcher gone │ $3.00')
+})
+
 test('a dead run whose record is newer than the board says the launcher is gone', async ($, on) => {
   const { ui } = await pollPane(
     $,

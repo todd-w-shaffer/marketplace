@@ -177,7 +177,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 Every 5 seconds it reads `~/Library/Logs/shootsfilm-autopilot/status.json` (written by
 `scripts/dispatch.sh` in the shoots.film repo), each running sitting's record, and runs `ps`
 to check that the dispatcher and each run are alive. A run whose process is gone without a finished
-line shows as `launcher gone`. Every other path comes from status.json's `sources`: `main`, the shoots.film
+line shows as `launcher gone`. A run whose `<name>.limit` marker is in status.json's `log_dir` waits on the usage limit:
+its phase line reads `waiting on limit` in yellow, and the hint line `‖ S393 waiting on limit 1h12m`. Every other path comes from status.json's `sources`: `main`, the shoots.film
 checkout, and `archloop_log_dir`, the loop's log directory. A status.json that is missing, or whose `sources` is
 missing or malformed, draws only `status.json names no sources`, and one of a version the board does not know draws
 only `status.json is newer than the board`.
