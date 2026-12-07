@@ -44,11 +44,12 @@ invocation as `Usage:` and stop. Launch mode's two trailing arguments come as a 
 usage error. Neither mode searches for a spec, and launch mode needs the findings file
 because a caller that runs headless reads the findings from it.
 
-Decision and launch modes read the repo's checks doc (§ Repo checks) for four things the skill does not name:
+Decision and launch modes read the repo's checks doc (§ Repo checks) for five things the skill does not name:
 the status line each mode writes, the lines launch mode may not change, the size check launch mode runs after
-its edits, and the rulings documents a spec draws on. Where the doc names none of them, each mode leaves the
-status line as it is, and launch mode runs no size check, protects the spec's decisions only, and reads only the
-rulings the spec cites.
+its edits, the rulings documents a spec draws on, and the command that names the decisions in scope for decision
+mode. Where the doc names none of them, each mode leaves the status line as it is, launch mode runs no size
+check, protects the spec's decisions only, and reads only the rulings the spec cites, and decision mode presses
+every decision.
 
 ## Phase 1: Context Gathering
 
@@ -374,21 +375,27 @@ state `Decision mode needs a user to answer its questions.` and stop before any 
 
 1. **Read** the spec completely, and `CLAUDE.md` if it is not already in context.
 2. **Run the repo checks** (§ Repo checks). Hand the report to both agents, and clear no flag in the spec.
-3. **Launch two fresh agents in parallel**, each with the spec path and the checks report. Neither sees the
-   other's answer.
-4. **Settle the critique's premises.** Collect each `premise:` line in the critique that names a claim missing
-   from the prober's list. Send them all to the prober in one follow-up message (`SendMessage` to the agent's
-   name), and count its answers with the rest in the summary.
-5. **Choose the questions.** A decision that already carries a ruling (the user's words and a date) is settled:
-   ask it again only when a premise it rests on answers `fails`. Of the open decisions, ask a one-way door, a
-   decision whose premise answers `fails`, and a two-way door for which the critique wrote a question. Drop the
-   rest, and count them in the summary.
-6. **Ask.** In the message, before the question tool: one sentence on what is happening, then a good/bad table
+3. **Name the scope.** Run the scope command the repo's checks doc names on the spec. Its list is the scope: each
+   item opens with the words of a decision in scope. An empty list launches no agent: go to step 8. A command
+   that fails, an answer the checks doc does not describe, or a checks doc that names no command puts every
+   decision in scope, and the summary says why.
+4. **Launch two fresh agents in parallel**, each with the spec path, the checks report and an `In scope:` line
+   that holds the list, or `every decision`. Neither sees the other's answer. Both read the whole spec as
+   context. A decision out of scope is settled: no probe, no critique, no question.
+5. **Settle the critique's premises and knock-ons.** Collect each `premise:` line in the critique that names a
+   claim missing from the prober's list, and each `knock-on:` line. Add each `knock-on:` decision to the scope.
+   Send the premises and the knock-on decisions to the prober in one follow-up message (`SendMessage` to the
+   agent's name), and count its answers with the rest in the summary.
+6. **Choose the questions.** Ask only about a decision in scope. A decision that already carries a ruling (the
+   user's words and a date) is settled: ask it again only when a premise it rests on answers `fails`. Of the open
+   decisions, ask a one-way door, a decision whose premise answers `fails`, and a two-way door for which the
+   critique wrote a question. Drop the rest, and count them in the summary.
+7. **Ask.** In the message, before the question tool: one sentence on what is happening, then a good/bad table
    for each question, then your recommended pick. Then ask every question in one `AskUserQuestion` call, a second
    only when the questions outnumber what one call holds. Each option says in plain words what changes for the
    user or the product, and the recommended option comes first, marked `(Recommended)`. No file path, symbol or
    count goes in an option; the measurement goes in the message.
-7. **Record.** Write each answer into the spec's decisions: the decision as ruled, the user's own words in
+8. **Record.** Write each answer into the spec's decisions: the decision as ruled, the user's own words in
    quotes, and today's date. A failed premise the user rules on becomes a decision, not a fix. Then set the status
    line to the wording the repo's checks doc names for decision mode.
 
@@ -401,8 +408,9 @@ Decision mode edits nothing else in the spec: no fact, cycle, inventory row or t
 > You check the premises of a spec's decisions against the code as it is today. You do not judge whether a
 > decision is a good idea.
 >
-> 1. List each decision that rests on a claim about existing code: that a function handles a case, that a file
->    holds a value, that a script reads a line, that nothing else calls a name.
+> 1. List each decision in scope (the `In scope:` line) that rests on a claim about existing code: that a
+>    function handles a case, that a file holds a value, that a script reads a line, that nothing else calls a
+>    name. Read the rest of the spec as context only.
 > 2. For each claim, read the code that would show it. Use the checks report first; read the file where the
 >    report does not answer.
 > 3. Answer `holds` or `fails` for each claim, with the file and the symbol you read, and one sentence of what the
@@ -418,7 +426,8 @@ Decision mode edits nothing else in the spec: no fact, cycle, inventory row or t
 > the decisions themselves: product direction, user behaviour, business trade-offs. You do not review how the
 > spec is built.
 >
-> 1. For each decision, say whether it is a **one-way door** (costly or impossible to undo once shipped: stored
+> 1. Press only the decisions in scope (the `In scope:` line), and read the rest of the spec as context. For each
+>    decision in scope, say whether it is a **one-way door** (costly or impossible to undo once shipped: stored
 >    data, a public URL, a promise to users, a name others depend on) or a **two-way door** (cheap to change
 >    later).
 > 2. Test each decision against concrete scenarios: a named kind of user doing a named thing, or a business event
@@ -429,19 +438,25 @@ Decision mode edits nothing else in the spec: no fact, cycle, inventory row or t
 >    structure. Another review covers those.
 > 5. Where a decision rests on a claim about the code that looks false, name the claim in one line, marked
 >    `premise:`, and do not investigate it. A separate agent reads the code.
-> 6. One decision per item: its door, the scenarios, and the question, or `no question` with the reason.
+> 6. Where a change to a decision in scope makes a decision out of scope wrong, name that decision by its number
+>    in one line, marked `knock-on:`, with the reason. Press it no further.
+> 7. One decision per item: its door, the scenarios, and the question, or `no question` with the reason.
 
 
 ### Decision mode's summary
 
 ```
 Savor (decision): [spec name]
-  Agents: premise prober + product critique
+  Scope: N of M decisions | every decision, <why>
+  Agents: premise prober + product critique | none, empty scope
   Premises: N hold, M fail, K unread
   Questions: N asked, M dropped (settled, or two-way with no question)
   Decisions recorded: [numbers]
   Status line: [the wording written, or "unchanged — the checks doc names none"]
 ```
+
+`N` counts the scope command's list and the `knock-on:` decisions added to it. `M` counts the numbered decisions in
+the spec's decisions section.
 
 ## Launch mode
 
