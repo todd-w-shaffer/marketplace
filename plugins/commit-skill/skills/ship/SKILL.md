@@ -21,7 +21,7 @@ Push with one Bash call to `ship-run`, which ships in this plugin beside `commit
 ship-run [--to-default]
 ```
 
-Pass `--to-default` when the branch has no upstream and the repo's CLAUDE.md says work goes straight to the default branch; that is the one judgement here. Run it with `run_in_background: true` and the Bash tool's longest timeout (`600000`), then wait for its completion notification. Do not poll or sleep: a pre-push check can take ten minutes or more, and a foreground call meets the 2-minute default and kills the push mid-check. Do not run `token-ledger ship-begin`, `git fetch`, `git status`, `git log` or `git push` yourself around it.
+Pass `--to-default` when the branch has no upstream and the repo's CLAUDE.md says work goes straight to the default branch; that is the one judgement here. Run it with `run_in_background: true` and the Bash tool's longest timeout (`600000`), then wait for its completion notification. Do not poll or sleep: a pre-push check can take ten minutes or more, and a foreground call meets the 2-minute default and kills the push mid-check. While it runs, if `coolant` is on PATH, run `coolant queue` once and print one status line from it: whether the check is running or waiting, the jobs ahead of it and whose they are, and its elapsed time against the estimate. Do not run `token-ledger ship-begin`, `git fetch`, `git status`, `git log` or `git push` yourself around it.
 
 It finds the target, opens the ship's cost window, pushes with the project's command (`push:checked`, else `check:push` then `git push`), decides the outcome by fetching, rebases once where a check reruns on the rebased commit, and retries transport failures. It prints one JSON object:
 
