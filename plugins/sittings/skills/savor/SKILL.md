@@ -377,8 +377,9 @@ state `Decision mode needs a user to answer its questions.` and stop before any 
 2. **Run the repo checks** (§ Repo checks). Hand the report to both agents, and clear no flag in the spec.
 3. **Name the scope.** Run the scope command the repo's checks doc names on the spec. Its list is the scope: each
    item opens with the words of a decision in scope. An empty list launches no agent: go to step 8. A command
-   that fails, an answer the checks doc does not describe, or a checks doc that names no command puts every
-   decision in scope, and the summary says why.
+   that fails, an answer the checks doc does not describe, a checks doc that names no command, or a spec with no
+   decisions section puts every decision in scope, and the summary says why. An item that does not open with a
+   decision number is no decision: both agents read it as context.
 4. **Launch two fresh agents in parallel**, each with the spec path, the checks report and an `In scope:` line
    that holds the list, or `every decision`. Neither sees the other's answer. Both read the whole spec as
    context. A decision out of scope is settled: no probe, no critique, no question.
@@ -455,7 +456,8 @@ Savor (decision): [spec name]
   Status line: [the wording written, or "unchanged — the checks doc names none"]
 ```
 
-`N` counts the scope command's list and the `knock-on:` decisions added to it. `M` counts the numbered decisions in
+`N` counts the items of the scope command's list that open with a decision number, and the `knock-on:` decisions
+added to them. `M` counts the numbered decisions in
 the spec's decisions section.
 
 ## Launch mode
