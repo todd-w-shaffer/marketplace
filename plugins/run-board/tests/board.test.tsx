@@ -833,7 +833,6 @@ test('a stopped run whose claim records an archive reads as rescued in RECENT', 
 })
 
 test('an archived claim with no progress file for its sitting lists in RECENT as a hand run, at its archive time', () => {
-  const at = (iso: string) => Date.parse(iso)
   const claims = sittingsClaims(
     JSON.stringify({
       claims: {
@@ -861,8 +860,8 @@ test('an archived claim with no progress file for its sitting lists in RECENT as
   ]
   const hands = handRuns(archivedClaims(claims), names)
   expect(hands).toEqual([
-    { sitting: 'S958', slug: 'gallery-pass', endedMs: at('2026-10-31T12:00:00Z') },
-    { sitting: 'S900', slug: 'early-only', endedMs: at('2026-10-31T09:00:00Z') },
+    { sitting: 'S958', slug: 'gallery-pass', endedMs: Date.parse('2026-10-31T12:00:00Z') },
+    { sitting: 'S900', slug: 'early-only', endedMs: Date.parse('2026-10-31T09:00:00Z') },
   ])
   const recent = recentOf([], [], new Set(), hands)
   expect(recent.map(d => [d.sitting, d.hand, d.minutes, d.usd, d.split, d.cycles, d.lane])).toEqual([

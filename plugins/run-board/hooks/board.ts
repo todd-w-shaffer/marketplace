@@ -64,7 +64,7 @@ const list = (v: unknown): Record<string, unknown>[] =>
 const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null)
 const isInt = (v: unknown): v is number => Number.isInteger(v)
 /** A value as an object to read fields from, an array excluded. */
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 /** A time string in milliseconds, or null when it is no string or `Date.parse` cannot read it. */
 const parseMs = (v: unknown): number | null => {
   const ms = typeof v === 'string' ? Date.parse(v) : NaN
@@ -77,7 +77,7 @@ export function parseStatus(text: string): RawStatus | null {
 }
 
 /** A JSON text's top-level object, or null when the text is no JSON object. */
-function jsonObject(text: string): Record<string, unknown> | null {
+export function jsonObject(text: string): Record<string, unknown> | null {
   try {
     const data: unknown = JSON.parse(text)
     return isObject(data) ? data : null
@@ -1656,11 +1656,7 @@ export function recordedEpics(claims: Readonly<Record<string, unknown>>): Record
  * `origin/main`. A run that stopped and was finished by hand has one, though
  * its progress file still ends on the stop. `claims` is `sittingsClaims`' answer.
  */
-export function archivedSittings(claims: Readonly<Record<string, unknown>>): string[] {
-  return Object.entries(claims).flatMap(([id, claim]) =>
-    typeof obj(obj(claim)?.record)?.archived === 'string' ? [afterSittings(id)[0] ?? id] : [],
-  )
-}
+export const archivedSittings = (claims: Readonly<Record<string, unknown>>): string[] => archivedClaims(claims).map(c => c.sitting)
 
 /** An archived claim in `sittings.json`: its sitting, its slug and its record's `archived` string. */
 export type ArchivedClaim = { sitting: string; slug: string; archived: string }
@@ -1816,8 +1812,6 @@ export type BriefsRead = {
   /** Each brief's `Epic:` value by its key; a brief that names none is absent. */
   epics: Record<string, string>
   recordedEpics: Record<string, string>
-  /** `archivedSittings`' answer. */
-  archived: string[]
   /** `archivedClaims`' answer. */
   archivedClaims: ArchivedClaim[]
   planTitles: Record<string, Record<string, string>>
@@ -1875,7 +1869,6 @@ export function briefsRead(
     splits: splitCounts(briefs, claims),
     epics,
     recordedEpics: recordedEpics(claims),
-    archived: archivedSittings(claims),
     archivedClaims: archivedClaims(claims),
     planTitles,
   }
@@ -2175,7 +2168,8 @@ export function recentOf(
   }
   // A hand run has no progress file: no time, no phase split and no cycles.
   // Its cost is its build's, which buildBoard sets from plan-costs.mjs.
-  for (const h of hands) {
+  // Hands are many and only the newest can reach the cut, so only those are drawn.
+  for (const h of [...hands].sort((a, b) => b.endedMs - a.endedMs).slice(0, RECENT_LIMIT)) {
     out.push({ ...h, lane: '', detail: 'hand', minutes: null, usd: null, split: null, phaseMs: {}, plan: 'unread', cycles: 0, hand: true })
   }
   return out.sort((a, b) => b.endedMs - a.endedMs).slice(0, RECENT_LIMIT)
