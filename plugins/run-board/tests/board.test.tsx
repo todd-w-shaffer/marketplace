@@ -76,7 +76,6 @@ import {
   planBlobs,
   planHeadings,
   recordedEpics,
-  archivedSittings,
   shortDollars,
   sparkGlyphs,
 } from '../hooks/board'
@@ -819,12 +818,12 @@ test('a stopped run whose claim records an archive reads as rescued in RECENT', 
       },
     }),
   )
-  expect(archivedSittings(claims)).toEqual(['S721'])
+  expect(archivedClaims(claims).map(c => c.sitting)).toEqual(['S721'])
   const stop = endOf('stopped: the brief is still in docs/briefs. Read the handoff. ($26.47, 70 min, peak 254k context)', 'run-broke')
   const recent = recentOf(
     [ending('kickoff-sitting-s721-landing-outcomes', 20, stop), ending('kickoff-sitting-s722-step-up-controls', 30, stop)],
     [],
-    new Set(archivedSittings(claims)),
+    new Set(archivedClaims(claims).map(c => c.sitting)),
   )
   // S722 has no archive record, so its stop still belongs to BLOCKED.
   expect(recent.map(d => d.sitting)).toEqual(['S721'])
@@ -869,6 +868,17 @@ test('an archived claim with no progress file for its sitting lists in RECENT as
     ['S900', true, null, null, null, 0, ''],
   ])
   expect(recent[0]?.phaseMs).toEqual({})
+})
+
+test('a hand run with an archive time Date.parse refuses, or older than the window, is not listed', () => {
+  const claims = [
+    { sitting: 'S910', slug: 'month', archived: '2026-13-01T00:00:00Z' },
+    { sitting: 'S911', slug: 'hour', archived: '2026-10-31T25:00:00Z' },
+    { sitting: 'S912', slug: 'old', archived: '2026-10-30T00:00:00Z' },
+    { sitting: 'S913', slug: 'new', archived: '2026-10-31T12:00:00Z' },
+  ]
+  expect(handRuns(claims, []).map(h => h.sitting)).toEqual(['S912', 'S913'])
+  expect(handRuns(claims, [], Date.parse('2026-10-31T00:00:00Z')).map(h => h.sitting)).toEqual(['S913'])
 })
 
 test('a hand run sorts among the live runs by time, and the oldest run past the limit drops', () => {

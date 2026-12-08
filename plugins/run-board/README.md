@@ -133,8 +133,12 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   the time column, the total cost, bold, under the cost column, and `+ $81 plan`. The median and the time read only
   runs with minutes; the cost sums the unrounded costs, then rounds,
   so it can differ from the rows' sum. A stop and a `shipped; deploy failed` run are left
-  out: they belong to BLOCKED, unless the sitting's claim in `docs/briefs/sittings.json` records an `archived` day: a run
-  finished by hand after it stopped reads `rescued`, with the stopped run's time and cost. RECENT comes from each sitting's record,
+  out: they belong to BLOCKED, unless the sitting's claim in `docs/briefs/sittings.json` records an `archived` time: a run
+  finished by hand after it stopped reads `rescued`, with the stopped run's time and cost. A claim archived at a full
+  `YYYY-MM-DDTHH:MM:SSZ` time with no progress file for its sitting is a sitting run by hand: it reads `hand` in the
+  time column, draws no phase split, costs its `build` dollars, ages from its archive time, and counts in the totals
+  row's run count. Once the newest progress files fill the window RECENT reads, a hand run older than the window's
+  oldest is left out. RECENT comes from each sitting's record,
   `<sources.log_dir>/<name>.run.json`, whose `end` is its latest outcome, so it survives a dispatcher restart, which
   empties status.json's finished list. A run with no record the board can read draws what `--print` prints for it,
   and a record with no `end` draws in neither RECENT nor BLOCKED. A record older than its progress file
@@ -189,9 +193,10 @@ the main checkout and reads `sittings.json` and each plan with `git cat-file`, o
 it: its blobs, `README.md`'s first, piped into `node scripts/run-status.mjs --print /dev/null /dev/stdin` under
 `set -o pipefail`, once per blob shas and owner mtime. A read that fails draws the brief as one with no mode yet,
 noted `needs a decision pass`, with no count, and a blob that fails to read gives no title; each is read again on the next poll.
-Each sitting's plan cost is what `node scripts/plan-costs.mjs ~/.claude/token-ledger.jsonl` prints, run in the
-main checkout once per ledger size and `origin/main` sha; when it fails, RECENT draws no plan cell and no plan
-total, and the spend line still draws. It never fetches: a push from any worktree of the checkout
+Each sitting's plan and build cost is what `node scripts/plan-costs.mjs ~/.claude/token-ledger.jsonl` prints, a
+`plan` and a `build` object of `S<n>` keys, run in the main checkout once per ledger size and `origin/main` sha;
+when it fails or prints another shape, RECENT draws no plan cell, no plan total and no hand-run cost, and the spend
+line still draws. It never fetches: a push from any worktree of the checkout
 moves `origin/main`, and a brief pushed from another machine shows after the next fetch.
 
 For the loop it reads `<archloop_log_dir>/.lock/pid`, and lists the newest run directory

@@ -1650,15 +1650,13 @@ export function recordedEpics(claims: Readonly<Record<string, unknown>>): Record
   return out
 }
 
-/**
- * The sittings whose claim in `sittings.json` holds a record with an
- * `archived` time: scripts/record-sitting.sh writes it once the archive is on
- * `origin/main`. A run that stopped and was finished by hand has one, though
- * its progress file still ends on the stop. `claims` is `sittingsClaims`' answer.
- */
-export const archivedSittings = (claims: Readonly<Record<string, unknown>>): string[] => archivedClaims(claims).map(c => c.sitting)
 
-/** An archived claim in `sittings.json`: its sitting, its slug and its record's `archived` string. */
+/**
+ * An archived claim in `sittings.json`: its sitting, its slug and its
+ * record's `archived` string, which scripts/record-sitting.sh writes once the
+ * archive is on `origin/main`. A run that stopped and was finished by hand has
+ * one, though its progress file still ends on the stop.
+ */
 export type ArchivedClaim = { sitting: string; slug: string; archived: string }
 
 /** Each claim whose record holds an `archived` string. `claims` is `sittingsClaims`' answer. */
@@ -1684,9 +1682,11 @@ const OLD_PROGRESS = /^kickoff-sitting-(\d+)-.+?(?<!\.early)\.progress$/
 /**
  * The archived claims with no progress file for their sitting among `names`,
  * the log directory's file names: sittings run by hand, never by the
- * launcher. A claim whose `archived` is not a time is left out.
+ * launcher. A claim whose `archived` is not a time is left out, and so is one
+ * archived before `sinceMs`: RECENT reads launcher runs only that far back, so
+ * an older hand run would take the place of a newer launcher run.
  */
-export function handRuns(claims: readonly ArchivedClaim[], names: readonly string[]): HandRun[] {
+export function handRuns(claims: readonly ArchivedClaim[], names: readonly string[], sinceMs = -Infinity): HandRun[] {
   const launched = new Set<string>()
   for (const name of names) {
     const m = SITTING_PROGRESS.exec(name)
@@ -1694,9 +1694,11 @@ export function handRuns(claims: readonly ArchivedClaim[], names: readonly strin
     const old = OLD_PROGRESS.exec(name)
     if (old !== null) launched.add(`S${old[1] ?? ''}`)
   }
-  return claims.flatMap(c =>
-    ARCHIVED_TIME.test(c.archived) && !launched.has(c.sitting) ? [{ sitting: c.sitting, slug: c.slug, endedMs: Date.parse(c.archived) }] : [],
-  )
+  return claims.flatMap(c => {
+    // The pattern passes a month 13 or an hour 25, which Date.parse refuses.
+    const endedMs = ARCHIVED_TIME.test(c.archived) ? Date.parse(c.archived) : NaN
+    return Number.isFinite(endedMs) && endedMs >= sinceMs && !launched.has(c.sitting) ? [{ sitting: c.sitting, slug: c.slug, endedMs }] : []
+  })
 }
 
 /** The plan files among a listing's blobs: `docs/plans/dashboard.md` is the plan `dashboard`. */
@@ -2134,6 +2136,8 @@ export function recentCandidates(files: readonly ProgressFile[], running: readon
  * `end`. A stop and a red deploy are left out: they belong to BLOCKED. A run
  * that did not go live but whose sitting is in `archived` was finished by
  * hand: it is listed as `rescued`, with the totals of the run that stopped.
+ * Each of `hands`, `handRuns`' answer, is listed as `hand` at its archive
+ * time, and every row sorts by time before the newest RECENT_LIMIT are kept.
  * The records outlive the dispatcher, whose finished list starts empty each
  * time one starts. The lane comes from that list while it still holds the
  * run, and the cycle count from the record's `named_cycles`.

@@ -64,6 +64,7 @@ import {
   recentCandidates,
   recentOf,
   handRuns,
+  RECENT_LIMIT,
   isObject,
   jsonObject,
   recentTotals,
@@ -468,7 +469,9 @@ const recordCache = new Map<string, { mtimeMs: number; read: RecordRead }>()
  * than every recent run. None that runs: a run truncates its file at start.
  * Each run's record is `<sources.log_dir>/<name>.run.json`, else what
  * `--print` prints for it; a run with neither, or with a newer record, is
- * not an ending.
+ * not an ending. RECENT also lists each of `claims` with no progress file,
+ * a sitting run by hand, no older than the oldest progress file read when
+ * the candidate window is full.
  */
 async function readEndings(
   $: EngineInterface,
@@ -482,11 +485,14 @@ async function readEndings(
 ): Promise<{ recent: Ended[]; endings: Ending[]; newer: string[]; picked: string[] }> {
   const files = [...(await ls(dir))].map(([name, mtimeMs]) => ({ name, mtimeMs }))
   // A failed listing reads as empty: with no file to check a claim against, no claim is a hand run.
-  const hands = files.length === 0 ? [] : handRuns(claims, files.map(f => f.name))
+  const candidates = recentCandidates(files, raw.running.map(r => r.brief))
+  // A full window leaves older progress files unread, so a hand run older than the window's oldest is too.
+  const since = candidates.length < RECENT_LIMIT * 2 ? -Infinity : Math.min(...candidates.map(f => f.mtimeMs))
+  const hands = candidates.length === 0 ? [] : handRuns(claims, files.map(f => f.name), since)
   const recordMtimes = await ls(sources.logDir)
   const running = new Set(raw.running.map(r => `${baseName(r.brief)}.progress`))
   const wanted = new Set(onMain.map(k => `${baseName(k)}.progress`))
-  const picked = new Map(recentCandidates(files, raw.running.map(r => r.brief)).map(f => [f.name, f]))
+  const picked = new Map(candidates.map(f => [f.name, f]))
   for (const f of files) if (wanted.has(f.name) && !running.has(f.name)) picked.set(f.name, f)
   const endings: Ending[] = []
   const newer: string[] = []

@@ -91,7 +91,7 @@ export type Ended = {
   /** The run's minutes and cost from its outcome's totals, or null when the outcome has none. */
   minutes: number | null
   usd: number | null
-  /** When the progress file was last written. */
+  /** When the progress file was last written, or for a hand run when its archive landed on `origin/main`. */
   endedMs: number
   /** The run's time as savor, cycles and ship cells, or null when its progress file holds no times. */
   split: PhaseSplit | null
