@@ -899,8 +899,10 @@ export function buildBoard(
     deployStages?: Readonly<Record<string, string>>
     /** The newest deploy.yml run on main that went live, or empty when it could not be read. */
     liveDeploy?: string
-    /** Each sitting's plan cost by sitting, as scripts/plan-costs.mjs prints it, or null when it could not be read. */
+    /** Each sitting's plan cost by sitting, the `plan` part scripts/plan-costs.mjs prints, or null when it could not be read. */
     plans?: Readonly<Record<string, number>> | null
+    /** Each sitting's build cost by sitting, the `build` part scripts/plan-costs.mjs prints, or null when it could not be read. */
+    builds?: Readonly<Record<string, number>> | null
     /** How many briefs were split from each sitting, by sitting. */
     splits?: Readonly<Record<string, number>>
     /** Each brief's `Epic:` value by its key: every brief on `origin/main`, and each running one after its archive. */
@@ -921,7 +923,12 @@ export function buildBoard(
     liveDeploy: extra.liveDeploy,
     plans,
   })
-  const recent = (extra.recent ?? []).map(d => ({ ...d, plan: planOf(plans, d.sitting) }))
+  const builds = extra.builds ?? null
+  const recent = (extra.recent ?? []).map(d => ({
+    ...d,
+    plan: planOf(plans, d.sitting),
+    usd: d.hand === true ? (builds?.[d.sitting] ?? null) : d.usd,
+  }))
   // A held brief, and a stopped one, sits under BLOCKED and never in the tree as unqueued.
   // `drawn` names an issue brief by its base, and the unqueued list by `#527`.
   const shown = new Set([...drawn].map(s => briefName(s).sitting))
@@ -1645,13 +1652,54 @@ export function recordedEpics(claims: Readonly<Record<string, unknown>>): Record
 
 /**
  * The sittings whose claim in `sittings.json` holds a record with an
- * `archived` day: scripts/record-sitting.sh writes it once the archive is on
+ * `archived` time: scripts/record-sitting.sh writes it once the archive is on
  * `origin/main`. A run that stopped and was finished by hand has one, though
  * its progress file still ends on the stop. `claims` is `sittingsClaims`' answer.
  */
 export function archivedSittings(claims: Readonly<Record<string, unknown>>): string[] {
   return Object.entries(claims).flatMap(([id, claim]) =>
     typeof obj(obj(claim)?.record)?.archived === 'string' ? [afterSittings(id)[0] ?? id] : [],
+  )
+}
+
+/** An archived claim in `sittings.json`: its sitting, its slug and its record's `archived` string. */
+export type ArchivedClaim = { sitting: string; slug: string; archived: string }
+
+/** Each claim whose record holds an `archived` string. `claims` is `sittingsClaims`' answer. */
+export function archivedClaims(claims: Readonly<Record<string, unknown>>): ArchivedClaim[] {
+  return Object.entries(claims).flatMap(([id, claim]) => {
+    const archived = obj(obj(claim)?.record)?.archived
+    const slug = obj(claim)?.slug
+    return typeof archived === 'string' ? [{ sitting: afterSittings(id)[0] ?? id, slug: typeof slug === 'string' ? slug : '', archived }] : []
+  })
+}
+
+/** A sitting finished with no launcher run: its sitting, slug and the time its archive landed. */
+export type HandRun = { sitting: string; slug: string; endedMs: number }
+
+// An `archived` time as scripts/record-sitting.sh writes it. A bare day, an
+// offset or a fraction is no time the board places.
+const ARCHIVED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+
+// A progress file in the launcher's first form, `kickoff-sitting-636-<slug>`,
+// with no `s` before the number, which SITTING_PROGRESS does not match.
+const OLD_PROGRESS = /^kickoff-sitting-(\d+)-.+?(?<!\.early)\.progress$/
+
+/**
+ * The archived claims with no progress file for their sitting among `names`,
+ * the log directory's file names: sittings run by hand, never by the
+ * launcher. A claim whose `archived` is not a time is left out.
+ */
+export function handRuns(claims: readonly ArchivedClaim[], names: readonly string[]): HandRun[] {
+  const launched = new Set<string>()
+  for (const name of names) {
+    const m = SITTING_PROGRESS.exec(name)
+    if (m !== null) launched.add(sittingOf(m[1] ?? '').sitting)
+    const old = OLD_PROGRESS.exec(name)
+    if (old !== null) launched.add(`S${old[1] ?? ''}`)
+  }
+  return claims.flatMap(c =>
+    ARCHIVED_TIME.test(c.archived) && !launched.has(c.sitting) ? [{ sitting: c.sitting, slug: c.slug, endedMs: Date.parse(c.archived) }] : [],
   )
 }
 
@@ -1770,6 +1818,8 @@ export type BriefsRead = {
   recordedEpics: Record<string, string>
   /** `archivedSittings`' answer. */
   archived: string[]
+  /** `archivedClaims`' answer. */
+  archivedClaims: ArchivedClaim[]
   planTitles: Record<string, Record<string, string>>
 }
 
@@ -1826,6 +1876,7 @@ export function briefsRead(
     epics,
     recordedEpics: recordedEpics(claims),
     archived: archivedSittings(claims),
+    archivedClaims: archivedClaims(claims),
     planTitles,
   }
 }
@@ -2094,7 +2145,12 @@ export function recentCandidates(files: readonly ProgressFile[], running: readon
  * time one starts. The lane comes from that list while it still holds the
  * run, and the cycle count from the record's `named_cycles`.
  */
-export function recentOf(endings: readonly Ending[], finished: RawStatus['finished'], archived: ReadonlySet<string> = new Set()): Ended[] {
+export function recentOf(
+  endings: readonly Ending[],
+  finished: RawStatus['finished'],
+  archived: ReadonlySet<string> = new Set(),
+  hands: readonly HandRun[] = [],
+): Ended[] {
   const laneOf = new Map<string, string>()
   for (const f of [...finished].sort((a, b) => a.entry - b.entry)) laneOf.set(baseName(f.brief), f.lane)
   const out: Ended[] = []
@@ -2116,9 +2172,13 @@ export function recentOf(endings: readonly Ending[], finished: RawStatus['finish
       plan: 'unread',
       cycles: e.record.namedCycles,
     })
-    if (out.length === RECENT_LIMIT) break
   }
-  return out
+  // A hand run has no progress file: no time, no phase split and no cycles.
+  // Its cost is its build's, which buildBoard sets from plan-costs.mjs.
+  for (const h of hands) {
+    out.push({ ...h, lane: '', detail: 'hand', minutes: null, usd: null, split: null, phaseMs: {}, plan: 'unread', cycles: 0, hand: true })
+  }
+  return out.sort((a, b) => b.endedMs - a.endedMs).slice(0, RECENT_LIMIT)
 }
 
 /** A run's end as its record states it. */

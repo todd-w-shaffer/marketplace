@@ -63,6 +63,7 @@ import {
   lanesOf,
   recentCandidates,
   recentOf,
+  handRuns,
   recentTotals,
   statusLine,
   tileFace,
@@ -73,7 +74,7 @@ import {
   laneRows,
   nowCell,
 } from './board'
-import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, RecordRead, Sources, Spend, TimelineCell } from './board'
+import type { ArchivedClaim, BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, RecordRead, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads
@@ -341,20 +342,17 @@ async function readSpend($: EngineInterface, home: string, now: number, utcOffse
   return { days: daySums(ledger.spends, now, offset) }
 }
 
+/** Each sitting's plan and build dollars, by `S<n>`, as plan-costs.mjs prints them. */
+type PlanCosts = { plan: Record<string, number>; build: Record<string, number> }
+
 // The plan costs scripts/plan-costs.mjs printed, under the key it printed
 // them for: the ledger's size and `origin/main`'s sha. A refusal keeps nothing.
-let planCache: { key: string; plans: Record<string, number> } | null = null
+let planCache: { key: string; plans: PlanCosts } | null = null
 // The plan-costs.mjs read in flight, so an overlapping poll awaits it.
-let planRead: Promise<Record<string, number> | null> | null = null
+let planRead: Promise<PlanCosts | null> | null = null
 
-/** Plan costs as plan-costs.mjs prints them: one object of `S<n>` keys to finite numbers, else null. */
-function planCostsOf(stdout: string): Record<string, number> | null {
-  let data: unknown
-  try {
-    data = JSON.parse(stdout)
-  } catch {
-    return null
-  }
+/** One object of `S<n>` keys to finite numbers, else null. */
+function sittingDollars(data: unknown): Record<string, number> | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
   const out: Record<string, number> = {}
   for (const [k, v] of Object.entries(data)) {
@@ -364,13 +362,27 @@ function planCostsOf(stdout: string): Record<string, number> | null {
   return out
 }
 
+/** Costs as plan-costs.mjs prints them: a `plan` and a `build` object, each of `S<n>` keys to finite numbers, else null. */
+function planCostsOf(stdout: string): PlanCosts | null {
+  let data: unknown
+  try {
+    data = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
+  const plan = sittingDollars((data as Record<string, unknown>).plan)
+  const build = sittingDollars((data as Record<string, unknown>).build)
+  return plan === null || build === null ? null : { plan, build }
+}
+
 /**
- * Each sitting's plan cost, from `node scripts/plan-costs.mjs <ledger>` in
+ * Each sitting's plan and build cost, from `node scripts/plan-costs.mjs <ledger>` in
  * the main checkout, once per ledger size and `origin/main` sha. Null when
  * either key part, or the script, fails, rejects, or prints another shape:
  * nothing is kept, and the next poll asks again.
  */
-async function readPlans($: EngineInterface, home: string, main: string): Promise<Record<string, number> | null> {
+async function readPlans($: EngineInterface, home: string, main: string): Promise<PlanCosts | null> {
   const path = `${home}/${LEDGER}`
   const [stat, head] = await Promise.all([
     $.process.run(['stat', '-f', '%z', path], { timeoutMs: 5000 }).catch(() => ({ exitCode: 1, stdout: '' })),
@@ -471,8 +483,11 @@ async function readEndings(
   raw: RawStatus,
   onMain: readonly string[],
   archived: readonly string[],
+  claims: readonly ArchivedClaim[],
 ): Promise<{ recent: Ended[]; endings: Ending[]; newer: string[]; picked: string[] }> {
   const files = [...(await ls(dir))].map(([name, mtimeMs]) => ({ name, mtimeMs }))
+  // A failed listing reads as empty: with no file to check a claim against, no claim is a hand run.
+  const hands = files.length === 0 ? [] : handRuns(claims, files.map(f => f.name))
   const recordMtimes = await ls(sources.logDir)
   const running = new Set(raw.running.map(r => `${baseName(r.brief)}.progress`))
   const wanted = new Set(onMain.map(k => `${baseName(k)}.progress`))
@@ -507,7 +522,7 @@ async function readEndings(
   prune(progressCache, new Set(picked.keys()))
   prune(recordCache, new Set([...picked.keys()].map(n => n.replace(/\.progress$/, ''))))
   const bases = [...picked.keys()].map(n => n.replace(/\.progress$/, ''))
-  return { recent: recentOf(endings, raw.finished, new Set(archived)), endings, newer, picked: bases }
+  return { recent: recentOf(endings, raw.finished, new Set(archived), hands), endings, newer, picked: bases }
 }
 
 /**
@@ -626,11 +641,12 @@ const cyclesCache = new Map<string, { cycles?: number; epic?: string }>()
 
 // The last listing's cycles, epics, recorded epics, archived sittings and plan titles, which a
 // poll whose listing fails draws again.
-let lastRead: Pick<BriefsRead, 'cycles' | 'epics' | 'recordedEpics' | 'archived' | 'planTitles'> = {
+let lastRead: Pick<BriefsRead, 'cycles' | 'epics' | 'recordedEpics' | 'archived' | 'archivedClaims' | 'planTitles'> = {
   cycles: {},
   epics: {},
   recordedEpics: {},
   archived: [],
+  archivedClaims: [],
   planTitles: {},
 }
 
@@ -682,6 +698,7 @@ async function readBriefs($: EngineInterface, cwd: string, ownerMs: number | nul
       epics: { ...lastRead.epics },
       recordedEpics: lastRead.recordedEpics,
       archived: lastRead.archived,
+      archivedClaims: lastRead.archivedClaims,
       planTitles: lastRead.planTitles,
     }
     for (const k of keys) {
@@ -719,7 +736,14 @@ async function readBriefs($: EngineInterface, cwd: string, ownerMs: number | nul
     else if (kept.epic !== undefined) read.epics[k] = kept.epic
     cyclesCache.set(k, kept)
   }
-  lastRead = { cycles: read.cycles, epics: read.epics, recordedEpics: read.recordedEpics, archived: read.archived, planTitles: read.planTitles }
+  lastRead = {
+    cycles: read.cycles,
+    epics: read.epics,
+    recordedEpics: read.recordedEpics,
+    archived: read.archived,
+    archivedClaims: read.archivedClaims,
+    planTitles: read.planTitles,
+  }
   return read
 }
 
@@ -840,8 +864,8 @@ async function poll($: EngineInterface): Promise<void> {
   const ls = listingsOf($)
   const ownerMs = await mtimeOf(ls, `${sources.main}/scripts`, 'run-status.mjs')
   const loop = await readLoop($, sources.archloopLogDir).catch(() => null)
-  const { onDeck, cycles, afters, splits, epics, recordedEpics, archived, planTitles } = await readBriefs($, sources.main, ownerMs, raw).catch(
-    (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archived: [], planTitles: {} }),
+  const { onDeck, cycles, afters, splits, epics, recordedEpics, archived, archivedClaims, planTitles } = await readBriefs($, sources.main, ownerMs, raw).catch(
+    (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archived: [], archivedClaims: [], planTitles: {} }),
   )
 
   const records = await readRunningRecords($, ls, sources.main, dir, ownerMs, raw).catch(() => ({}))
@@ -863,7 +887,7 @@ async function poll($: EngineInterface): Promise<void> {
   for (const key of logMarks.keys()) if (!readKeys.has(key)) logMarks.delete(key)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
   const alive = await alivePids($, pids).catch(() => new Set<number>())
-  const { recent, endings, newer, picked } = await readEndings($, ls, dir, sources, ownerMs, raw, Object.keys(afters), archived).catch(() => ({
+  const { recent, endings, newer, picked } = await readEndings($, ls, dir, sources, ownerMs, raw, Object.keys(afters), archived, archivedClaims).catch(() => ({
     recent: [] as Ended[],
     endings: [] as Ending[],
     newer: [] as string[],
@@ -894,7 +918,8 @@ async function poll($: EngineInterface): Promise<void> {
     cycles,
     utcOffset,
     spend: read === null ? null : { days: read.days },
-    plans,
+    plans: plans?.plan ?? null,
+    builds: plans?.build ?? null,
     afters,
     endings,
     newer,
@@ -1484,9 +1509,9 @@ export const register: Register = on => {
                   </Box>
                   <Box flexShrink={0}>
                     <Text wrap="truncate-end">
-                      {cell(d.minutes === null ? '—' : hoursMinutes(d.minutes), timeCells, isSlow ? F.peach : F.overlay2)}
+                      {cell(d.hand === true ? 'hand' : d.minutes === null ? '—' : hoursMinutes(d.minutes), timeCells, isSlow ? F.peach : F.overlay2)}
                       {'  '}
-                      {splitCells(d.split)}
+                      {d.hand === true ? ' '.repeat(RECENT_SPLIT_CELLS) : splitCells(d.split)}
                       {cell(d.usd === null ? '—' : dollars(d.usd), costCells, F.text)}
                       {planCells > 0 && (
                         <Text>

@@ -100,6 +100,8 @@ export type Ended = {
   plan: PlanCost
   /** The highest `cycle k` a `/commit` line in its progress file names, or 0 when none names one. */
   cycles: number
+  /** True for a sitting archived with no launcher run, which RECENT draws as `hand`. */
+  hand?: boolean
 }
 
 /** A run's time in RECENT_SPLIT_CELLS cells: savor, then the cycles with simplify and the xhigh review, then the ship. */

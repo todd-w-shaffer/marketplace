@@ -1,6 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
+  archivedClaims,
+  RECENT_LIMIT,
+  handRuns,
   laneRows,
   afterSittings,
   holdsEntry,
@@ -827,6 +830,56 @@ test('a stopped run whose claim records an archive reads as rescued in RECENT', 
   expect(recent.map(d => d.sitting)).toEqual(['S721'])
   expect(recent[0]?.detail).toBe('rescued · 1h10m · $26.47 · peak 254k')
   expect(recent.map(d => [d.minutes, d.usd])).toEqual([[70, 26.47]])
+})
+
+test('an archived claim with no progress file for its sitting lists in RECENT as a hand run, at its archive time', () => {
+  const at = (iso: string) => Date.parse(iso)
+  const claims = sittingsClaims(
+    JSON.stringify({
+      claims: {
+        s958: { slug: 'gallery-pass', at: 'x', record: { archived: '2026-10-31T12:00:00Z' } },
+        // A progress file in the launcher's form: a rescued run, never a hand run.
+        s721: { slug: 'landing-outcomes', at: 'x', record: { archived: '2026-10-31T11:00:00Z' } },
+        // A progress file in the older form, with no `s`.
+        s636: { slug: 'sign-in-offer', at: 'x', record: { archived: '2026-10-31T10:00:00Z' } },
+        // An early savor's progress file belongs to no run.
+        s900: { slug: 'early-only', at: 'x', record: { archived: '2026-10-31T09:00:00Z' } },
+        s901: { slug: 'bare-day', at: 'x', record: { archived: '2026-10-31' } },
+        s902: { slug: 'offset', at: 'x', record: { archived: '2026-10-31T08:00:00+00:00' } },
+        s903: { slug: 'fraction', at: 'x', record: { archived: '2026-10-31T08:00:00.500Z' } },
+        s904: { slug: 'number', at: 'x', record: { archived: 7 } },
+        s905: { slug: 'no-record', at: 'x' },
+      },
+      history: { 's44-e2-groundwork': { archived: '2026-10-31T13:00:00Z' } },
+    }),
+  )
+  const names = [
+    'kickoff-sitting-s721-landing-outcomes.progress',
+    'kickoff-sitting-636-sign-in-offer.progress',
+    'kickoff-sitting-s900-early-only.early.progress',
+    'status.json',
+  ]
+  const hands = handRuns(archivedClaims(claims), names)
+  expect(hands).toEqual([
+    { sitting: 'S958', slug: 'gallery-pass', endedMs: at('2026-10-31T12:00:00Z') },
+    { sitting: 'S900', slug: 'early-only', endedMs: at('2026-10-31T09:00:00Z') },
+  ])
+  const recent = recentOf([], [], new Set(), hands)
+  expect(recent.map(d => [d.sitting, d.hand, d.minutes, d.usd, d.split, d.cycles, d.lane])).toEqual([
+    ['S958', true, null, null, null, 0, ''],
+    ['S900', true, null, null, null, 0, ''],
+  ])
+  expect(recent[0]?.phaseMs).toEqual({})
+})
+
+test('a hand run sorts among the live runs by time, and the oldest run past the limit drops', () => {
+  const live = endOf('shipped; production is live (run 1). ($10.00, 30 min)')
+  const endings = Array.from({ length: RECENT_LIMIT }, (_, i) => ending(`kickoff-sitting-s${500 + i}-run-${i}`, 1000 + i, live))
+  const recent = recentOf(endings, [], new Set(), [{ sitting: 'S958', slug: 'gallery-pass', endedMs: 5000 }])
+  expect(recent.length).toBe(RECENT_LIMIT)
+  expect(recent[0]?.sitting).toBe('S958')
+  expect(recent.map(d => d.sitting)).not.toContain('S500')
+  expect(recent.at(-1)?.sitting).toBe('S501')
 })
 
 test('a short age reads in minutes, then hours, then days', async () => {
@@ -1719,11 +1772,12 @@ test('recent draws each run as a phase split, and a file with no times as the gr
   await ui.unmount()
 })
 
-// The plan costs plan-costs.mjs prints for S682 and S683, the board's stub answer:
+// The plan and build costs plan-costs.mjs prints, the board's stub answer:
 // `node scripts/plan-costs.mjs ledger.jsonl` printed PLAN_COSTS_STDOUT in a scratch
-// repository over S682's plan commits at $4 and $2 and S683's at $40.
-const PLAN_COSTS_STDOUT = '{"S682":6,"S683":40}\n'
-const PLAN_COSTS: Record<string, number> = JSON.parse(PLAN_COSTS_STDOUT)
+// repository over S682's plan commits at $4 and $2, S683's at $40, and S958's
+// build commit at $8 and build ship overhead at $4.
+const PLAN_COSTS_STDOUT = '{"plan":{"S682":6,"S683":40},"build":{"S958":12}}\n'
+const PLAN_COSTS: Record<string, number> = JSON.parse(PLAN_COSTS_STDOUT).plan
 /** Whether argv runs the main checkout's plan-costs.mjs. */
 const isPlanCosts = (argv: readonly string[]): boolean => argv[0] === 'node' && (argv[1] ?? '').endsWith('/scripts/plan-costs.mjs')
 // The sha a stub answers for `origin/main`.
@@ -3205,7 +3259,10 @@ test("an unqueued brief draws what --print prints for its blob, and the plan col
 
 for (const [name, answer] of [
   ['exits 1', { exitCode: 1, stdout: '' }],
-  ['exits 0 with stdout that is no S<n> object', { exitCode: 0, stdout: '{"S682":"6","x":1}' }],
+  ['exits 0 with stdout that is no S<n> object', { exitCode: 0, stdout: '{"plan":{"S682":"6","x":1},"build":{}}' }],
+  ['exits 0 with the flat shape of one S<n> object', { exitCode: 0, stdout: '{"S682":6}' }],
+  ['exits 0 with a build part that holds a string', { exitCode: 0, stdout: '{"plan":{"S682":6},"build":{"S958":"12"}}' }],
+  ['exits 0 with no build part', { exitCode: 0, stdout: '{"plan":{"S682":6}}' }],
 ] as const) {
   test(`a plan-costs.mjs that ${name} draws no plan cell, and the sparkline still draws`, async ($, on) => {
     const { ui } = await pollPane($, on, deckFiles(), deckRun(() => ({ exitCode: 0, stdout: DECK_PRINTED }), () => answer))
@@ -3239,6 +3296,20 @@ test('plan-costs.mjs runs once per ledger size and origin/main sha, and again on
   await clock.advance(5000)
   await clock.advance(5000)
   expect(asked()).toBe(4)
+})
+
+test('a hand run draws hand in its time cell and its build cost from plan-costs.mjs', async ($, on) => {
+  const registry = JSON.stringify({ claims: { s958: { slug: 'gallery-pass', at: 'x', record: { archived: iso(NOW - 3 * HOUR) } } } })
+  const run = deckRun(() => ({ exitCode: 0, stdout: DECK_PRINTED }), () => ({ exitCode: 0, stdout: PLAN_COSTS_STDOUT }))
+  const { ui } = await pollPane($, on, deckFiles(), (argv, cwd) => {
+    if (argv[0] === 'git' && argv[1] === 'ls-tree') return { exitCode: 0, stdout: `${DECK_LS}100644 blob 5ee958\tdocs/briefs/sittings.json\n` }
+    if (argv[0] === 'git' && argv[1] === 'cat-file' && argv.includes('5ee958')) return { exitCode: 0, stdout: registry }
+    return run(argv, cwd)
+  })
+  expect(await coloursOf(ui, 'hand')).toEqual(['#939ab7'])
+  expect(await has(ui, '$12')).toBe(true)
+  expect(await has(ui, 'gallery-pass')).toBe(true)
+  await ui.unmount()
 })
 
 test("an unqueued brief's --print runs once per blob sha", async ($, on) => {
