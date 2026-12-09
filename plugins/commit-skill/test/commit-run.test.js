@@ -56,6 +56,17 @@ test('stages a deletion', (t) => {
   assert.match(r.stdout, /^ {2}D\ta\.txt$/m);
 });
 
+test('commits a deletion already staged with git rm', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  write('a.txt');
+  sb.git(repo, 'add', 'a.txt');
+  sb.git(repo, 'commit', '-q', '-m', 'add a');
+  sb.git(repo, 'rm', '-q', 'a.txt');
+  const r = commitRun(['a.txt']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'D\ta.txt');
+});
+
 /** A repo that ignores `h/` and `s/*.log`, with `h/x` tracked and `a.txt` committed. */
 function ignoredDir(t) {
   const ctx = setup(t, { gated: false });
@@ -76,6 +87,14 @@ test('commits a tracked path under an ignored directory', (t) => {
   const r = commitRun(['h/x']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'M\th/x');
+});
+
+test('commits a git rm of a tracked path under an ignored directory', (t) => {
+  const { sb, repo, commitRun } = ignoredDir(t);
+  sb.git(repo, 'rm', '-q', 'h/x');
+  const r = commitRun(['h/x']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'D\th/x');
 });
 
 test('refuses an untracked ignored path and stages nothing', (t) => {

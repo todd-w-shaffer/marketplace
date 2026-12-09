@@ -120,8 +120,11 @@ function main() {
   const ignored = new Set((git(['check-ignore', '-z', '--stdin', '--no-index'], { input: args.paths.join('\0') + '\0' })
     .stdout || '').split('\0').filter(Boolean));
   for (const p of args.paths) {
+    const indexed = git(['ls-files', '--error-unmatch', '--', p]).status === 0;
+    // A path in HEAD but not in the index has its deletion staged already (`git rm`); `git add` cannot match it.
+    if (!indexed && git(['ls-tree', '--name-only', 'HEAD', '--', p]).stdout?.trim()) continue;
     if (!ignored.has(p)) plain.push(p);
-    else if (git(['ls-files', '--error-unmatch', '--', p]).status === 0) tracked.push(p);
+    else if (indexed) tracked.push(p);
     else {
       process.stdout.write(`${p} is ignored and not tracked; nothing was staged or committed.\n`);
       return 1;
