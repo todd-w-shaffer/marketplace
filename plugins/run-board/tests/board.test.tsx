@@ -1959,6 +1959,35 @@ test('with RECENT empty there is no median: no projected bar, and held reads its
   expect(b.timeline.held).toEqual({ label: '3 held', count: 3, ms: null })
 })
 
+test('the timeline projects a queued entry after the sitting it waits on, whatever their entry order, and a path-held entry after the run that holds it', () => {
+  // S701 waits on S702, which the dispatcher queued later and holds off S692's paths.
+  const raw = parseStatus(
+    JSON.stringify({
+      dispatcher: 1,
+      running: [
+        { entry: 300, brief: `${BRIEFS}s692-design-tokens.md`, lane: '1', pid: 11, started: iso(NOW - 30 * MIN), session_cost: 5, slot: 1, slot_taken: iso(NOW - 30 * MIN), slot_released: null },
+      ],
+      queued: [
+        { entry: 401, brief: `${BRIEFS}s701-rail-rows.md`, lane: '', reason: 'S702', cause: { kind: 'after', waits_on: 'S702' } },
+        { entry: 402, brief: `${BRIEFS}s702-button-affordance.md`, lane: '', reason: 'kickoff-sitting-s692-design-tokens in slot 1: both touch src/a.ts', cause: { kind: 'paths', peer: 'kickoff-sitting-s692-design-tokens', path: 'src/a.ts' } },
+      ],
+      finished: [
+        { entry: 295, brief: `${BRIEFS}s683-doc-tests.md`, lane: '', status: 0, outcome: LIVE_OUTCOME, kind: null, slot: 2, slot_taken: iso(NOW - 5 * HOUR), slot_released: iso(NOW - 3 * HOUR) },
+      ],
+    }),
+  )
+  if (raw === null) throw new Error('status did not parse')
+  const b = buildBoard(raw, new Set([11]), NOW, {
+    recent: endedOf(PROPOSED_RECENT),
+    afters: { [`${BRIEFS}s701-rail-rows.md`]: ['S702'], [`${BRIEFS}s702-button-affordance.md`]: [] },
+    utcOffset: '-0500',
+  })
+  // S702 starts when S692's median end frees its paths, though slot 2 is free now; S701 follows S702.
+  expect(barsOf(b, 1)).toEqual(['S692 running -30..34 live to 0', 'S702 queued 34..98', 'S701 queued 98..162'])
+  expect(barsOf(b, 2)).toEqual(['S683 live -300..-180'])
+  expect(b.timeline.held.count).toBe(0)
+})
+
 test('a run reads its slot from its record, else its stamped slot line, else the lowest slot free over its span', () => {
   const raw = parseStatus(
     JSON.stringify({

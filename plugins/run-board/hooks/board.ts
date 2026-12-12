@@ -1138,7 +1138,9 @@ function offsetMinutes(utcOffset: string): number | null {
  * or to now once it is over. Then each queued entry that nothing holds, in
  * entry order, and each unqueued `ready` brief, by sitting, takes the slot where
  * it can start soonest, the lower slot on a tie, no earlier than the
- * projected end of each `After:` sitting. An `After:` sitting that is not
+ * projected end of each `After:` sitting and of the run that holds it off
+ * the same paths. A wait that is itself queued or a `ready` brief projects
+ * first, whatever its entry. An `After:` sitting that is not
  * running, queued or on `origin/main` waits on nothing; one that is but has
  * no bar leaves the brief undrawn. Every queued entry whose `cause` names a
  * hold, and every brief BLOCKED holds, counts once toward `held`.
@@ -1278,10 +1280,32 @@ export function timelineOf(input: {
       ...Object.keys(afters).map(k => sittingOf(k).sitting),
       ...onDeck.map(d => d.sitting),
     ])
-    const project = (sitting: string, after: readonly string[], tone: BarTone) => {
+    type Pending = { sitting: string; after: readonly string[]; tone: BarTone }
+    // A block root is stuck, so it has no projected end and nothing after it projects.
+    const stuck = new Set(blocks.map(k => k.sitting))
+    // An entry held off a run's paths starts no earlier than that run's end, so the run counts as a wait.
+    const pending: Pending[] = [
+      ...[...raw.queued]
+        .sort((a, b) => a.entry - b.entry)
+        .filter(q => !held.has(sittingOf(q.brief).sitting) && !stuck.has(sittingOf(q.brief).sitting))
+        .map(q => {
+          const peer = q.cause == null ? null : pathsPeer({ reason: q.reason, cause: q.cause })
+          const after = waitsOf(afters[briefKey(q.brief)] ?? [], q.cause)
+          return { sitting: sittingOf(q.brief).sitting, after: peer === null ? after : [...after, peer], tone: 'queued' as BarTone }
+        }),
+      ...onDeck.filter(d => d.mode === 'ready').map(d => ({ sitting: d.sitting, after: afterSittings(d.after), tone: 'deck' as BarTone })),
+    ]
+    const bySitting = new Map<string, Pending>()
+    for (const n of pending) if (!bySitting.has(n.sitting)) bySitting.set(n.sitting, n)
+    const tried = new Set<string>()
+    const project = (n: Pending) => {
+      if (tried.has(n.sitting)) return
+      tried.add(n.sitting)
       let ready = now
-      for (const a of after) {
-        if (a === sitting) continue
+      for (const a of n.after) {
+        if (a === n.sitting) continue
+        const waited = bySitting.get(a)
+        if (!ends.has(a) && waited !== undefined) project(waited)
         const end = ends.get(a)
         if (end !== undefined) ready = Math.max(ready, end)
         else if (live.has(a)) return
@@ -1293,17 +1317,12 @@ export function timelineOf(input: {
       }
       if (best === null) return
       const end = best.at + medianMs
-      placed.push({ slot: best.slot, bar: bar(sitting, tone, best.at, end) })
+      placed.push({ slot: best.slot, bar: bar(n.sitting, n.tone, best.at, end) })
       free.set(best.slot, end)
-      ends.set(sitting, end)
+      ends.set(n.sitting, end)
     }
-    // A block root is stuck, so it has no projected end and nothing after it projects.
-    const stuck = new Set(blocks.map(k => k.sitting))
-    for (const q of [...raw.queued].sort((a, b) => a.entry - b.entry)) {
-      const { sitting } = sittingOf(q.brief)
-      if (!held.has(sitting) && !stuck.has(sitting)) project(sitting, waitsOf(afters[briefKey(q.brief)] ?? [], q.cause), 'queued')
-    }
-    for (const d of onDeck) if (d.mode === 'ready') project(d.sitting, afterSittings(d.after), 'deck')
+    // Queue order, then each deck brief, except that a wait projects before what waits on it.
+    for (const n of pending) project(n)
   }
 
   // The oldest decision stop, from its finish to now. A sitting's ending is
