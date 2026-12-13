@@ -248,6 +248,21 @@ export type EpicRow = {
  */
 export type BriefCost = { cycles: number | null; usd: number | null; lit?: number }
 
+/**
+ * What `scripts/run-health.mjs` found wrong with the machine the builds run on. A part is null when it could not
+ * be read, which is never the same as empty.
+ */
+export type Health = {
+  /** Whether macOS delivers file events in time, and the pid of the service that delivers them, or null. */
+  events: { ok: boolean; pid: number | null } | null
+  /** The builds that wait for file events, by the path of their worktree. */
+  waiting: { worktree: string; sinceMs: number }[] | null
+  /** The running builds past this week's bar. */
+  overruns: { worktree: string; minutes: number; barMinutes: number }[] | null
+  /** The pids of the processes that outlived their test run. */
+  leftovers: number[] | null
+}
+
 export type Board = {
   /** A line the board draws alone in place of every card, or null: status.json is newer than the board, or names no sources. */
   notice: string | null
@@ -256,6 +271,8 @@ export type Board = {
   checkedAt: number
   /** `checkedAt` on a 12-hour clock in the machine's offset, `7:41 PM`. */
   clock: string
+  /** The last health report, `unknown` when it could not be read, or null while the board does not ask. */
+  health: Health | 'unknown' | null
   /** `days`, the spend of the last 14 local days, oldest first, today last, from token-ledger; null when it could not be read. */
   spend: { days: number[] } | null
   isDispatcherLive: boolean

@@ -35,6 +35,10 @@ import {
   shippedCount,
   elapsed,
   hoursMinutes,
+  healthLines,
+  healthOf,
+  isJammedAfter,
+  JAM_OVER,
   historyTag,
   briefFacts,
   cycleKeys,
@@ -180,7 +184,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-18' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-19' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -402,6 +406,50 @@ async function readPlans($: EngineInterface, home: string, main: string): Promis
       .finally(() => (planRead = null))
   }
   return planRead
+}
+
+// The last health report the board draws, or null while it does not ask.
+let health: Board['health'] = null
+// The health read in flight, so a poll starts no second one.
+let healthRead: Promise<void> | null = null
+// Whether the last poll had a reason to ask, so a read that settles after the
+// board stopped asking is dropped.
+let isAsking = false
+// Whether the last measured answer said file events are late.
+let isJammed = false
+
+/**
+ * Starts `node <main>/scripts/run-health.mjs` unless a read is in flight. No
+ * poll awaits it, because the probe takes seconds in a jam: the first poll to
+ * end after the answer draws it. A read that fails answers `unknown`. A jam
+ * raises one toast when it starts and one when it ends.
+ */
+function readHealth($: EngineInterface, main: string): void {
+  if (healthRead !== null) return
+  const started: Promise<void> = $.process
+    .run(['node', `${main}/scripts/run-health.mjs`], { cwd: main, timeoutMs: 20000 })
+    .then(r => (r.exitCode === 0 ? healthOf(r.stdout) : 'unknown'))
+    .catch((): 'unknown' => 'unknown')
+    .then(async answer => {
+      // A session that started since has its own read.
+      if (healthRead !== started) return
+      healthRead = null
+      if (!isAsking) return
+      health = answer
+      const wasJammed = isJammed
+      isJammed = isJammedAfter(answer, wasJammed)
+      if (isJammed === wasJammed) return
+      const line = isJammed ? healthLines(answer, await $.clock.now())[0]?.text : JAM_OVER
+      if (line !== undefined) $.ui.toast(line)
+    })
+    .catch(() => undefined)
+  healthRead = started
+}
+
+/** Stops asking for the health report and drops the last one. A jam stays known until an answer says it ended. */
+function dropHealth(): void {
+  isAsking = false
+  health = null
 }
 
 /** A poll's directory listings: each directory's file mtimes by name, listed once a poll; a failed listing is empty. */
@@ -854,6 +902,7 @@ async function poll($: EngineInterface): Promise<void> {
   const dir = `${home}/${LOG_DIR}`
   const status = await readStatus($, dir)
   if ('notice' in status) {
+    dropHealth()
     const notice = noticeBoard(status.notice, await $.clock.now())
     await update($, board, () => notice)
     return
@@ -885,6 +934,17 @@ async function poll($: EngineInterface): Promise<void> {
   for (const key of logMarks.keys()) if (!readKeys.has(key)) logMarks.delete(key)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
   const alive = await alivePids($, pids).catch(() => new Set<number>())
+  // The machine matters while a run lives, while coolant holds a ticket, which
+  // is a `<number>.json` file, or while a build waits, which holds no ticket.
+  const tickets = await ls(`${home}/.coolant/queue`)
+  const isBusy =
+    raw.running.some(r => r.pid !== null && alive.has(r.pid)) ||
+    [...tickets.keys()].some(name => /^\d+\.json$/.test(name)) ||
+    [...logFiles.keys()].some(name => /^run-health\.wait\.\d+$/.test(name))
+  if (isBusy && (await mtimeOf(ls, `${sources.main}/scripts`, 'run-health.mjs')) !== null) {
+    isAsking = true
+    readHealth($, sources.main)
+  } else dropHealth()
   const { recent, endings, newer, picked } = await readEndings($, ls, dir, sources, ownerMs, raw, Object.keys(afters), archivedClaims).catch(() => ({
     recent: [] as Ended[],
     endings: [] as Ending[],
@@ -915,6 +975,7 @@ async function poll($: EngineInterface): Promise<void> {
     marks,
     cycles,
     utcOffset,
+    health,
     spend: read === null ? null : { days: read.days },
     plans: plans?.plan ?? null,
     builds: plans?.build ?? null,
@@ -950,6 +1011,9 @@ export const register: Register = on => {
     $.ui.status(undefined)
     const stored = parseFolds(await $.store.get(FOLDS_KEY).catch(() => undefined))
     await update($, folds, () => stored)
+    dropHealth()
+    healthRead = null
+    isJammed = false
     // The poll starts before the command registers: a refused command name
     // costs only the slash command, and the hint line keeps updating.
     void poll($).catch(() => undefined)
@@ -1049,6 +1113,7 @@ export const register: Register = on => {
       { value: String(waitingOf(b).length), label: 'queued', color: F.blue, isZero: waitingOf(b).length === 0 },
       { value: String(yoursOf(b)), label: 'yours', color: F.red, isZero: yoursOf(b) === 0 },
     ]
+    const health = healthLines(b.health, b.checkedAt)
     const queueRows = queueTree(b.running, b.queued, b.blocked, b.onDeck)
     // A rule across the card, inside its border and padding.
     const rule = (color: string) => <Text color={color}>{'─'.repeat(Math.max(1, e.props.bodyColumns - 4))}</Text>
@@ -1289,7 +1354,18 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        <Box {...CARD} marginTop={0}>
+        {health.length > 0 && (
+          <Box {...CARD} marginTop={0} borderColor={health.some(l => !l.isDim) ? F.yellow : F.surface2}>
+            {heading('health')}
+            {health.map(l => (
+              <Text wrap="wrap" color={l.isDim ? F.overlay1 : F.yellow} dimColor={l.isDim}>
+                {l.text}
+              </Text>
+            ))}
+          </Box>
+        )}
+
+        <Box {...CARD} marginTop={health.length > 0 ? 1 : 0}>
           <Box justifyContent="space-between" columnGap={2}>
             {heading('autopilot')}
             <Text color={b.isDispatcherLive ? F.green : F.yellow}>

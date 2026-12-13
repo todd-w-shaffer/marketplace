@@ -7,7 +7,24 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   as a one-cell-per-phase bar, the phase in flight and how long it has run, then
   how many briefs wait (a stopped node is a block, not a wait), `◇ N` for those whose status.json `next` is `you` while there is one, and the cost so
   far: `● S393 ⣿⣤⣀⣀⣀⣀⡇ c2 1h12m │ ○ 3 │ ◇ 1 │ $12.22`. The `◇ N` is plain, in the line's dim grey.
-  It is empty when nothing runs or waits.
+  While something is wrong with the machine, the line starts with the worst problem (see **Health**). It is empty when
+  nothing is wrong, runs or waits.
+- **Health.** The pane opens on a HEALTH card while something is wrong with the machine the builds run on, one line per
+  problem, worst first, and has no card while nothing is:
+
+  ```
+  ⚠ file events not arriving · run: sudo kill 341
+  ⏸ S9001 build waiting 4m for file events
+  ⚠ S9001 build 34m · past this week's bar, 16m
+  ⚠ 3 leftover test processes · 23003 49655 50013
+  ```
+
+  The board draws what `node <main>/scripts/run-health.mjs` prints and measures nothing itself: that script's header
+  states each part. Leftovers show in the pane alone. A part the script could not read, a run that fails, and a version
+  the board does not know draw one dim `health unknown`, in the pane alone, so a failed read never looks like health. The
+  board asks while a run is live, while `~/.coolant/queue/` holds a ticket (`<number>.json`), and while the log directory
+  holds a `run-health.wait.<pid>` file, one read at a time, and no poll waits for it. Once it stops asking it drops the
+  last answer. A main checkout with no script draws nothing. The board ends no process.
 - **Progress bar.** Each run's card has a braille block per phase of its run record's `phases`, in the record's order: step 0's `savor` when the run has one,
   each cycle, then `⋮` where session 2 takes over, simplify, the xhigh review, the ship and the archive. The record is
   `<name>.run.json`, at the running entry's `run_record` in status.json, and `scripts/run-status.mjs` in the
@@ -176,7 +193,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   for a recent run over twice the median. The colours are fixed hex values and do not follow the terminal theme; the
   pane's ground is set when it opens, so a change shows after `/board` closes and opens again. The hint
   line is plain text and takes none.
-- **Toast.** A run that finishes while the session is open raises a toast with its outcome.
+- **Toast.** A run that finishes while the session is open raises a toast with its outcome. File events that stop arriving
+  raise one toast, and one more when they arrive again.
 
 Every 5 seconds it reads `~/Library/Logs/shootsfilm-autopilot/status.json` (written by
 `scripts/dispatch.sh` in the shoots.film repo), each running sitting's record, and runs `ps`

@@ -1,4 +1,4 @@
-import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
+import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
 // checked on read, since the file is another program's output.
@@ -885,6 +885,8 @@ export function buildBoard(
     cycles?: Readonly<Record<string, number>>
     /** The machine's UTC offset as `date +%z` prints it, `-0500`. */
     utcOffset?: string
+    /** The last health report, or null while the board does not ask. */
+    health?: Board['health']
     /** The day sums from token-ledger, or null when it could not be read. */
     spend?: Board['spend']
     /** Each brief's `After:` sittings, read from `origin/main`. */
@@ -1005,6 +1007,7 @@ export function buildBoard(
     notice: null,
     newer: [...(extra.newer ?? [])],
     checkedAt: now,
+    health: extra.health ?? null,
     clock: localClock(now, utcOffset),
     spend,
     isDispatcherLive: raw.dispatcher !== null && alive.has(raw.dispatcher),
@@ -2902,14 +2905,95 @@ export const waitingOf = (b: Pick<Board, 'queued'>): Board['queued'] => b.queued
 /** How many queued records wait on Todd now: those whose `next` is `you`. */
 export const yoursOf = (b: Pick<Board, 'queued'>): number => b.queued.filter(q => q.next === 'you').length
 
+/** `v` as a list whose every entry `read` takes, or null when `v` is no list or one entry is refused. */
+function wholeList<T>(v: unknown, read: (x: Record<string, unknown>) => T | null): T[] | null {
+  if (!Array.isArray(v)) return null
+  const out: T[] = []
+  for (const x of v as unknown[]) {
+    const entry = isObject(x) ? read(x) : null
+    if (entry === null) return null
+    out.push(entry)
+  }
+  return out
+}
+
 /**
- * One line for the hint line: each lane's run, or that the lane is idle, then
+ * The report `scripts/run-health.mjs` prints, or `unknown` for text that is
+ * not version 1 of it. A part that is missing or malformed reads as null, as
+ * one the script could not read does, so it is never taken for health.
+ */
+export function healthOf(text: string): Health | 'unknown' {
+  const d = jsonObject(text)
+  if (d === null || d.version !== 1) return 'unknown'
+  const worktreeOf = (x: Record<string, unknown>): string | null => (typeof x.worktree === 'string' && x.worktree !== '' ? x.worktree : null)
+  const e = isObject(d.events) ? d.events : null
+  return {
+    events: e !== null && typeof e.ok === 'boolean' ? { ok: e.ok, pid: num(e.pid) } : null,
+    waiting: wholeList(d.waiting, x => {
+      const worktree = worktreeOf(x)
+      const sinceMs = parseMs(x.since)
+      return worktree === null || sinceMs === null ? null : { worktree, sinceMs }
+    }),
+    overruns: wholeList(d.overruns, x => {
+      const worktree = worktreeOf(x)
+      const minutes = num(x.minutes)
+      const barMinutes = num(x.bar_minutes)
+      return worktree === null || minutes === null || barMinutes === null ? null : { worktree, minutes, barMinutes }
+    }),
+    leftovers: wholeList(d.leftovers, x => num(x.pid)),
+  }
+}
+
+/** One line of the health card. `isPaneOnly` keeps it off the hint line, and `isDim` marks the line that is no measured problem. */
+export type HealthLine = { text: string; isDim: boolean; isPaneOnly: boolean }
+
+/**
+ * A line per problem, worst first: late file events, which hold builds until
+ * a person acts, then the builds that wait on them, then the builds past
+ * their bar, then the leftovers. One dim line follows when any part could not
+ * be read. Empty when nothing is wrong or the board does not ask.
+ */
+export function healthLines(health: Board['health'], now: number): HealthLine[] {
+  if (health === null) return []
+  const unknown: HealthLine = { text: 'health unknown', isDim: true, isPaneOnly: true }
+  if (health === 'unknown') return [unknown]
+  const problem = (text: string, isPaneOnly = false): HealthLine => ({ text, isDim: false, isPaneOnly })
+  const { events, waiting, overruns, leftovers } = health
+  const lines: HealthLine[] = []
+  if (events?.ok === false) lines.push(problem(`⚠ file events not arriving · ${events.pid === null ? 'fseventsd' : `run: sudo kill ${events.pid}`}`))
+  for (const w of waiting ?? []) lines.push(problem(`⏸ ${sittingOf(w.worktree).sitting} build waiting ${elapsed(w.sinceMs, now)} for file events`))
+  for (const o of overruns ?? []) {
+    const [took, bar] = [hoursMinutes(Math.round(o.minutes)), hoursMinutes(Math.round(o.barMinutes))]
+    lines.push(problem(`⚠ ${sittingOf(o.worktree).sitting} build ${took} · past this week's bar, ${bar}`))
+  }
+  if (leftovers !== null && leftovers.length > 0) {
+    lines.push(problem(`⚠ ${leftovers.length} leftover test ${leftovers.length === 1 ? 'process' : 'processes'} · ${leftovers.join(' ')}`, true))
+  }
+  if ([events, waiting, overruns, leftovers].includes(null)) lines.push(unknown)
+  return lines
+}
+
+/**
+ * Whether file events are jammed after the answer `health`, given whether they
+ * were before it. Only a measured answer moves it: one that could not be read
+ * starts no jam and ends none.
+ */
+export const isJammedAfter = (health: Health | 'unknown', wasJammed: boolean): boolean =>
+  health === 'unknown' || health.events === null ? wasJammed : !health.events.ok
+
+/** The toast for a jam that ended. One that starts shows its health line. */
+export const JAM_OVER = '✓ file events arriving again'
+
+/**
+ * One line for the hint line: the worst problem `healthLines` does not keep to
+ * the pane, then each lane's run, or that the lane is idle, then
  * the queue, `◇ N` for the records `yoursOf` counts while N is above zero, and the cost in flight. The loop's lane shows the loop's stage in
  * place of idle, and tags a landing of the loop's. Undefined when nothing
- * runs, waits or waits on Todd.
+ * is wrong, runs, waits or waits on Todd.
  */
 export function statusLine(b: Board): string | undefined {
-  if (b.running.length === 0 && b.queued.length === 0 && b.loop === null) return undefined
+  const problem = healthLines(b.health, b.checkedAt).find(l => !l.isPaneOnly)?.text
+  if (b.running.length === 0 && b.queued.length === 0 && b.loop === null) return problem
   const parts = lanesOf(b).flatMap(({ lane, runs }) =>
     runs.length === 0
       ? [lane === LOOP_LANE && b.loop !== null ? loopPart(b.loop, b.checkedAt) : `${lane} idle`]
@@ -2929,6 +3013,7 @@ export function statusLine(b: Board): string | undefined {
   if (yours > 0) parts.push(`◇ ${yours}`)
   const cost = inFlight(b)
   if (cost > 0) parts.push(money(cost))
+  if (problem !== undefined) parts.unshift(problem)
   return parts.length === 0 ? undefined : parts.join(' │ ')
 }
 
