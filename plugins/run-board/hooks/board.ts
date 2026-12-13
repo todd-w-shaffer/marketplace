@@ -2905,6 +2905,9 @@ export const waitingOf = (b: Pick<Board, 'queued'>): Board['queued'] => b.queued
 /** How many queued records wait on Todd now: those whose `next` is `you`. */
 export const yoursOf = (b: Pick<Board, 'queued'>): number => b.queued.filter(q => q.next === 'you').length
 
+/** A count and its noun: `1 cause`, `3 causes`. */
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
 /** `v` as a list whose every entry `read` takes, or null when `v` is no list or one entry is refused. */
 function wholeList<T>(v: unknown, read: (x: Record<string, unknown>) => T | null): T[] | null {
   if (!Array.isArray(v)) return null
@@ -2925,17 +2928,16 @@ function wholeList<T>(v: unknown, read: (x: Record<string, unknown>) => T | null
 export function healthOf(text: string): Health | 'unknown' {
   const d = jsonObject(text)
   if (d === null || d.version !== 1) return 'unknown'
-  const worktreeOf = (x: Record<string, unknown>): string | null => (typeof x.worktree === 'string' && x.worktree !== '' ? x.worktree : null)
   const e = isObject(d.events) ? d.events : null
   return {
     events: e !== null && typeof e.ok === 'boolean' ? { ok: e.ok, pid: num(e.pid) } : null,
     waiting: wholeList(d.waiting, x => {
-      const worktree = worktreeOf(x)
+      const worktree = str(x.worktree) || null
       const sinceMs = parseMs(x.since)
       return worktree === null || sinceMs === null ? null : { worktree, sinceMs }
     }),
     overruns: wholeList(d.overruns, x => {
-      const worktree = worktreeOf(x)
+      const worktree = str(x.worktree) || null
       const minutes = num(x.minutes)
       const barMinutes = num(x.bar_minutes)
       return worktree === null || minutes === null || barMinutes === null ? null : { worktree, minutes, barMinutes }
@@ -2944,8 +2946,11 @@ export function healthOf(text: string): Health | 'unknown' {
   }
 }
 
-/** One line of the health card. `isPaneOnly` keeps it off the hint line, and `isDim` marks the line that is no measured problem. */
-export type HealthLine = { text: string; isDim: boolean; isPaneOnly: boolean }
+/** One line of the health card. The hint line takes only a `problem`: a `leftover` costs little, and `unknown` is no measured problem. */
+export type HealthLine = { text: string; kind: 'problem' | 'leftover' | 'unknown' }
+
+/** The line for late file events, with the command that ends the jam when the service's pid is known. */
+export const jamLine = (pid: number | null): string => `⚠ file events not arriving · ${pid === null ? 'fseventsd' : `run: sudo kill ${pid}`}`
 
 /**
  * A line per problem, worst first: late file events, which hold builds until
@@ -2955,19 +2960,19 @@ export type HealthLine = { text: string; isDim: boolean; isPaneOnly: boolean }
  */
 export function healthLines(health: Board['health'], now: number): HealthLine[] {
   if (health === null) return []
-  const unknown: HealthLine = { text: 'health unknown', isDim: true, isPaneOnly: true }
+  const unknown: HealthLine = { text: 'health unknown', kind: 'unknown' }
   if (health === 'unknown') return [unknown]
-  const problem = (text: string, isPaneOnly = false): HealthLine => ({ text, isDim: false, isPaneOnly })
+  const problem = (text: string): HealthLine => ({ text, kind: 'problem' })
   const { events, waiting, overruns, leftovers } = health
   const lines: HealthLine[] = []
-  if (events?.ok === false) lines.push(problem(`⚠ file events not arriving · ${events.pid === null ? 'fseventsd' : `run: sudo kill ${events.pid}`}`))
+  if (events?.ok === false) lines.push(problem(jamLine(events.pid)))
   for (const w of waiting ?? []) lines.push(problem(`⏸ ${sittingOf(w.worktree).sitting} build waiting ${elapsed(w.sinceMs, now)} for file events`))
   for (const o of overruns ?? []) {
     const [took, bar] = [hoursMinutes(Math.round(o.minutes)), hoursMinutes(Math.round(o.barMinutes))]
     lines.push(problem(`⚠ ${sittingOf(o.worktree).sitting} build ${took} · past this week's bar, ${bar}`))
   }
   if (leftovers !== null && leftovers.length > 0) {
-    lines.push(problem(`⚠ ${leftovers.length} leftover test ${leftovers.length === 1 ? 'process' : 'processes'} · ${leftovers.join(' ')}`, true))
+    lines.push({ text: `⚠ ${plural(leftovers.length, 'leftover test process', 'leftover test processes')} · ${leftovers.join(' ')}`, kind: 'leftover' })
   }
   if ([events, waiting, overruns, leftovers].includes(null)) lines.push(unknown)
   return lines
@@ -2981,7 +2986,7 @@ export function healthLines(health: Board['health'], now: number): HealthLine[] 
 export const isJammedAfter = (health: Health | 'unknown', wasJammed: boolean): boolean =>
   health === 'unknown' || health.events === null ? wasJammed : !health.events.ok
 
-/** The toast for a jam that ended. One that starts shows its health line. */
+/** The toast for a jam that ended. One that starts shows `jamLine`. */
 export const JAM_OVER = '✓ file events arriving again'
 
 /**
@@ -2992,7 +2997,7 @@ export const JAM_OVER = '✓ file events arriving again'
  * is wrong, runs, waits or waits on Todd.
  */
 export function statusLine(b: Board): string | undefined {
-  const problem = healthLines(b.health, b.checkedAt).find(l => !l.isPaneOnly)?.text
+  const problem = healthLines(b.health, b.checkedAt).find(l => l.kind === 'problem')?.text
   if (b.running.length === 0 && b.queued.length === 0 && b.loop === null) return problem
   const parts = lanesOf(b).flatMap(({ lane, runs }) =>
     runs.length === 0
@@ -3028,7 +3033,6 @@ export const isFolded = (card: FoldCard, folds: Folds, hasBlocked: boolean): boo
 
 /** The one line a folded card keeps. */
 export function foldSummary(card: FoldCard, b: Board): string {
-  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
   if (card === 'blocked') {
     const held = b.blocked.reduce((n, k) => n + k.holds.length, 0)
     const first = b.blocked[0]

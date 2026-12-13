@@ -39,6 +39,7 @@ import {
   healthOf,
   isJammedAfter,
   JAM_OVER,
+  jamLine,
   historyTag,
   briefFacts,
   cycleKeys,
@@ -430,7 +431,7 @@ function readHealth($: EngineInterface, main: string): void {
     .run(['node', `${main}/scripts/run-health.mjs`], { cwd: main, timeoutMs: 20000 })
     .then(r => (r.exitCode === 0 ? healthOf(r.stdout) : 'unknown'))
     .catch((): 'unknown' => 'unknown')
-    .then(async answer => {
+    .then(answer => {
       // A session that started since has its own read.
       if (healthRead !== started) return
       healthRead = null
@@ -439,8 +440,7 @@ function readHealth($: EngineInterface, main: string): void {
       const wasJammed = isJammed
       isJammed = isJammedAfter(answer, wasJammed)
       if (isJammed === wasJammed) return
-      const line = isJammed ? healthLines(answer, await $.clock.now())[0]?.text : JAM_OVER
-      if (line !== undefined) $.ui.toast(line)
+      $.ui.toast(isJammed && answer !== 'unknown' ? jamLine(answer.events?.pid ?? null) : JAM_OVER)
     })
     .catch(() => undefined)
   healthRead = started
@@ -933,12 +933,15 @@ async function poll($: EngineInterface): Promise<void> {
   // A run no longer running keeps no marks.
   for (const key of logMarks.keys()) if (!readKeys.has(key)) logMarks.delete(key)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
-  const alive = await alivePids($, pids).catch(() => new Set<number>())
-  // The machine matters while a run lives, while coolant holds a ticket, which
-  // is a `<number>.json` file, or while a build waits, which holds no ticket.
+  // Null when `ps` failed, which says nothing of any run.
+  const pidsRead = await alivePids($, pids).catch(() => null)
+  const alive = pidsRead ?? new Set<number>()
+  // The machine matters while a run lives, or is listed and `ps` failed, while
+  // coolant holds a ticket, which is a `<number>.json` file, or while a build
+  // waits, which holds no ticket.
   const tickets = await ls(`${home}/.coolant/queue`)
   const isBusy =
-    raw.running.some(r => r.pid !== null && alive.has(r.pid)) ||
+    raw.running.some(r => r.pid !== null && (pidsRead === null || pidsRead.has(r.pid))) ||
     [...tickets.keys()].some(name => /^\d+\.json$/.test(name)) ||
     [...logFiles.keys()].some(name => /^run-health\.wait\.\d+$/.test(name))
   if (isBusy && (await mtimeOf(ls, `${sources.main}/scripts`, 'run-health.mjs')) !== null) {
@@ -1113,7 +1116,7 @@ export const register: Register = on => {
       { value: String(waitingOf(b).length), label: 'queued', color: F.blue, isZero: waitingOf(b).length === 0 },
       { value: String(yoursOf(b)), label: 'yours', color: F.red, isZero: yoursOf(b) === 0 },
     ]
-    const health = healthLines(b.health, b.checkedAt)
+    const problems = healthLines(b.health, b.checkedAt)
     const queueRows = queueTree(b.running, b.queued, b.blocked, b.onDeck)
     // A rule across the card, inside its border and padding.
     const rule = (color: string) => <Text color={color}>{'─'.repeat(Math.max(1, e.props.bodyColumns - 4))}</Text>
@@ -1354,18 +1357,18 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        {health.length > 0 && (
-          <Box {...CARD} marginTop={0} borderColor={health.some(l => !l.isDim) ? F.yellow : F.surface2}>
+        {problems.length > 0 && (
+          <Box {...CARD} marginTop={0} borderColor={problems.some(l => l.kind !== 'unknown') ? F.yellow : F.surface2}>
             {heading('health')}
-            {health.map(l => (
-              <Text wrap="wrap" color={l.isDim ? F.overlay1 : F.yellow} dimColor={l.isDim}>
+            {problems.map(l => (
+              <Text wrap="wrap" color={l.kind === 'unknown' ? F.overlay1 : F.yellow} dimColor={l.kind === 'unknown'}>
                 {l.text}
               </Text>
             ))}
           </Box>
         )}
 
-        <Box {...CARD} marginTop={health.length > 0 ? 1 : 0}>
+        <Box {...CARD} marginTop={problems.length > 0 ? 1 : 0}>
           <Box justifyContent="space-between" columnGap={2}>
             {heading('autopilot')}
             <Text color={b.isDispatcherLive ? F.green : F.yellow}>

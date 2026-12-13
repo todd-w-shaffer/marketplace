@@ -3757,9 +3757,15 @@ const healthFiles = (more: Record<string, string> = {}): Record<string, string> 
  * the script's runs from 0. `look` mounts the pane and answers its health
  * lines, `hint` answers the hint line's tail, and `tick` runs the next poll.
  * An answer is drawn by a poll that ends after it settles. A test may change `files`
- * between polls.
+ * between polls, and `other` answers the board's other commands.
  */
-async function healthBoard($: any, on: any, files: Record<string, string>, answer: (n: number) => RunAnswer | Promise<RunAnswer>) {
+async function healthBoard(
+  $: any,
+  on: any,
+  files: Record<string, string>,
+  answer: (n: number) => RunAnswer | Promise<RunAnswer>,
+  other: (argv: Argv) => RunAnswer | Promise<RunAnswer> = () => undefined,
+) {
   const toasts: string[] = []
   const tails: (string | undefined)[] = []
   on('ui.toast', (_: unknown, e: { text: string }) => {
@@ -3772,7 +3778,7 @@ async function healthBoard($: any, on: any, files: Record<string, string>, answe
     return <Text>{e.props.tail ?? ''}</Text>
   })
   let runs = 0
-  const { clock, mount, ui, calls } = await pollPane($, on, files, argv => (isHealth(argv) ? answer(runs++) : undefined))
+  const { clock, mount, ui, calls } = await pollPane($, on, files, argv => (isHealth(argv) ? answer(runs++) : other(argv)))
   await ui.unmount()
   const tick = () => clock.advance(5000)
   const look = async (): Promise<{ lines: string[]; dims: string[]; isCard: boolean }> => {
@@ -3927,6 +3933,20 @@ test('once nothing makes the board ask, it drops the last answer', async ($, on)
   await b.tick()
   expect((await b.look()).isCard).toBe(false)
   expect(await b.hint()).toBe('')
+})
+
+test('a ps that fails does not take the warning down while a run is listed', async ($, on) => {
+  let isBroken = false
+  const b = await healthBoard(
+    $,
+    on,
+    healthFiles({ [`${LOGS}/status.json`]: runningStatus() }),
+    () => ok(healthReport({ events: LATE })),
+    argv => (isBroken && argv[0] === 'ps' ? Promise.reject(new Error('timed out')) : undefined),
+  )
+  isBroken = true
+  await b.tick()
+  expect((await b.look()).lines).toEqual([LATE_LINE])
 })
 
 test('a status the board cannot read stops the asking and drops the answer', async ($, on) => {
