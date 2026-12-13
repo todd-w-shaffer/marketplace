@@ -23,7 +23,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   states each part. Leftovers show in the pane alone. A part the script could not read, a run that fails, and a version
   the board does not know draw one dim `health unknown`, in the pane alone, so a failed read never looks like health. The
   board asks while a run is live, while `~/.coolant/queue/` holds a ticket (`<number>.json`), and while the log directory
-  holds a `run-health.wait.<pid>` file, one read at a time, and no poll waits for it. Once it stops asking it drops the
+  holds a `run-health.wait.<pid>` file: at once, then every 30 seconds, one read at a time, and no poll waits for it. Once it stops asking it drops the
   last answer. A main checkout with no script draws nothing. The board ends no process.
 - **Progress bar.** Each run's card has a braille block per phase of its run record's `phases`, in the record's order: step 0's `savor` when the run has one,
   each cycle, then `⋮` where session 2 takes over, simplify, the xhigh review, the ship and the archive. The record is

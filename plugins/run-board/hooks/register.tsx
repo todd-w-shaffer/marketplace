@@ -177,6 +177,9 @@ const PANE = 'run-board'
 const COMMAND = 'board'
 const TITLE = 'Autopilot runs'
 const POLL_MS = 5000
+// The least time between two health reads. A read costs about a third of a
+// second of CPU in each open session, and a jam lasts for minutes.
+const HEALTH_GAP_MS = 30_000
 // scripts/dispatch.sh's default LOG_DIR, under $HOME, where the board finds
 // status.json. The main checkout and the archloop's log directory come from
 // its `sources`. The main checkout's `origin/main` holds the briefs; every
@@ -413,6 +416,9 @@ async function readPlans($: EngineInterface, home: string, main: string): Promis
 let health: Board['health'] = null
 // The health read in flight, so a poll starts no second one.
 let healthRead: Promise<void> | null = null
+// When the last health read started, or null when the next poll that has a
+// reason to ask reads at once.
+let healthReadMs: number | null = null
 // Whether the last poll had a reason to ask, so a read that settles after the
 // board stopped asking is dropped.
 let isAsking = false
@@ -420,13 +426,16 @@ let isAsking = false
 let isJammed = false
 
 /**
- * Starts `node <main>/scripts/run-health.mjs` unless a read is in flight. No
+ * Starts `node <main>/scripts/run-health.mjs` unless a read is in flight or one
+ * started less than `HEALTH_GAP_MS` before `now`. No
  * poll awaits it, because the probe takes seconds in a jam: the first poll to
  * end after the answer draws it. A read that fails answers `unknown`. A jam
  * raises one toast when it starts and one when it ends.
  */
-function readHealth($: EngineInterface, main: string): void {
+function readHealth($: EngineInterface, main: string, now: number): void {
   if (healthRead !== null) return
+  if (healthReadMs !== null && now - healthReadMs < HEALTH_GAP_MS) return
+  healthReadMs = now
   const started: Promise<void> = $.process
     .run(['node', `${main}/scripts/run-health.mjs`], { cwd: main, timeoutMs: 20000 })
     .then(r => (r.exitCode === 0 ? healthOf(r.stdout) : 'unknown'))
@@ -450,6 +459,7 @@ function readHealth($: EngineInterface, main: string): void {
 function dropHealth(): void {
   isAsking = false
   health = null
+  healthReadMs = null
 }
 
 /** A poll's directory listings: each directory's file mtimes by name, listed once a poll; a failed listing is empty. */
@@ -946,7 +956,7 @@ async function poll($: EngineInterface): Promise<void> {
     [...logFiles.keys()].some(name => /^run-health\.wait\.\d+$/.test(name))
   if (isBusy && (await mtimeOf(ls, `${sources.main}/scripts`, 'run-health.mjs')) !== null) {
     isAsking = true
-    readHealth($, sources.main)
+    readHealth($, sources.main, await $.clock.now())
   } else dropHealth()
   const { recent, endings, newer, picked } = await readEndings($, ls, dir, sources, ownerMs, raw, Object.keys(afters), archivedClaims).catch(() => ({
     recent: [] as Ended[],

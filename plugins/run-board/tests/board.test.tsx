@@ -3755,7 +3755,8 @@ const healthFiles = (more: Record<string, string> = {}): Record<string, string> 
 /**
  * A board over `files`, its script answered by `answer(n)`, where `n` counts
  * the script's runs from 0. `look` mounts the pane and answers its health
- * lines, `hint` answers the hint line's tail, and `tick` runs the next poll.
+ * lines, `hint` answers the hint line's tail, `tick` runs the next poll, and
+ * `untilAsked` runs the polls up to the one that asks the script again.
  * An answer is drawn by a poll that ends after it settles. A test may change `files`
  * between polls, and `other` answers the board's other commands.
  */
@@ -3781,6 +3782,9 @@ async function healthBoard(
   const { clock, mount, ui, calls } = await pollPane($, on, files, argv => (isHealth(argv) ? answer(runs++) : other(argv)))
   await ui.unmount()
   const tick = () => clock.advance(5000)
+  const untilAsked = async (): Promise<void> => {
+    for (let i = 0; i < 6; i++) await tick()
+  }
   const look = async (): Promise<{ lines: string[]; dims: string[]; isCard: boolean }> => {
     const pane = await mount()
     const texts = (await pane.findAll({ type: 'Text' })).filter((t: any) => t.props?.wrap === 'wrap' && /^(⚠|⏸|health unknown)/.test(t.text ?? ''))
@@ -3798,7 +3802,7 @@ async function healthBoard(
     })
     return (tails[tails.length - 1] ?? '').trim()
   }
-  return { tick, look, hint, toasts, asked: () => calls.filter(c => isHealth(c.argv)).length }
+  return { tick, untilAsked, look, hint, toasts, asked: () => calls.filter(c => isHealth(c.argv)).length }
 }
 
 const ok = (stdout: string): RunAnswer => ({ exitCode: 0, stdout })
@@ -3854,12 +3858,12 @@ test("the script's own line draws its one leftover in the pane and nothing on th
 })
 
 test('a healthy report draws no card', async ($, on) => {
-  const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), n => ok(healthReport(n < 2 ? {} : { events: LATE })))
+  const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), n => ok(healthReport(n < 1 ? {} : { events: LATE })))
   await b.tick()
   expect(await b.look()).toEqual({ lines: [], dims: [], isCard: false })
   expect(await b.hint()).toBe('')
-  expect(b.asked()).toBe(2)
-  await b.tick()
+  expect(b.asked()).toBe(1)
+  await b.untilAsked()
   expect((await b.look()).isCard).toBe(true)
 })
 
@@ -3883,7 +3887,8 @@ for (const [what, answer] of Object.entries(UNREADABLE)) {
     await b.tick()
     expect(await b.look()).toEqual({ lines: [UNKNOWN_LINE], dims: [UNKNOWN_LINE], isCard: true })
     expect(await b.hint()).toBe('')
-    // The failed read is over, so the next poll asks again.
+    // The failed read is over, so the board asks again.
+    await b.untilAsked()
     expect(b.asked()).toBe(2)
   })
 }
@@ -3923,6 +3928,27 @@ for (const [what, more, asks] of TRIGGERS) {
     expect(b.asked() > 0).toBe(asks)
   })
 }
+
+test('a board that keeps asking runs the script once in 30 seconds', async ($, on) => {
+  const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), () => ok(healthReport({ events: LATE })))
+  expect(b.asked()).toBe(1)
+  for (let i = 0; i < 5; i++) await b.tick()
+  expect(b.asked()).toBe(1)
+  expect((await b.look()).lines).toEqual([LATE_LINE])
+  await b.tick()
+  expect(b.asked()).toBe(2)
+})
+
+test('a board that starts to ask again asks at once', async ($, on) => {
+  const files = healthFiles({ [WAIT_FILE]: '' })
+  const b = await healthBoard($, on, files, () => ok(healthReport()))
+  delete files[WAIT_FILE]
+  await b.tick()
+  expect(b.asked()).toBe(1)
+  files[WAIT_FILE] = ''
+  await b.tick()
+  expect(b.asked()).toBe(2)
+})
 
 test('once nothing makes the board ask, it drops the last answer', async ($, on) => {
   const files = healthFiles({ [WAIT_FILE]: '' })
@@ -3999,9 +4025,9 @@ test('a jam raises one toast when it starts and one when it ends, over many poll
   const answers = [{}, { events: LATE }, { events: LATE }, { events: null }, { events: LATE }, {}, {}]
   const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), n => ok(healthReport(answers[n] ?? {})))
   expect(b.toasts).toEqual([])
-  for (let i = 0; i < 4; i++) await b.tick()
+  for (let i = 0; i < 4; i++) await b.untilAsked()
   expect(b.toasts).toEqual([LATE_LINE])
-  for (let i = 0; i < 4; i++) await b.tick()
+  for (let i = 0; i < 4; i++) await b.untilAsked()
   expect(b.toasts).toEqual([LATE_LINE, '✓ file events arriving again'])
 })
 
@@ -4009,7 +4035,7 @@ test('a first answer that is already late raises the toast, and overruns and lef
   const parts = { overruns: [{ seq: 1, worktree: HEALTH_TREE, minutes: 34, bar_minutes: 16 }], leftovers: [{ pid: 1, minutes: 3, command: 'a' }] }
   const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), n => ok(healthReport(n === 0 ? { ...parts, events: LATE } : parts)))
   expect(b.toasts).toEqual([LATE_LINE])
-  await b.tick()
+  await b.untilAsked()
   await b.tick()
   expect(b.toasts).toEqual([LATE_LINE, '✓ file events arriving again'])
 })
