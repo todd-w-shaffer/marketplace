@@ -21,7 +21,7 @@ Push with one Bash call to `ship-run`, which ships in this plugin beside `commit
 ship-run [--to-default]
 ```
 
-Pass `--to-default` when the branch has no upstream and the repo's CLAUDE.md says work goes straight to the default branch; that is the one judgement here. Run it with `run_in_background: true` and the Bash tool's longest timeout (`600000`), then wait for its completion notification. Do not poll or sleep: a pre-push check can take ten minutes or more, and a foreground call meets the 2-minute default and kills the push mid-check. While it runs, if `coolant` is on PATH, run `coolant queue` once and print one status line from it: whether the check is running or waiting, the jobs ahead of it and whose they are, and its elapsed time against the estimate. Do not run `token-ledger ship-begin`, `git fetch`, `git status`, `git log` or `git push` yourself around it.
+Pass `--to-default` when the branch has no upstream and the repo's CLAUDE.md says work goes straight to the default branch; that is the one judgement here. Run it with `run_in_background: true` and the Bash tool's longest timeout (`600000`), then wait for its completion notification. Do not poll or sleep: a pre-push check can take ten minutes or more, and a foreground call meets the 2-minute default and kills the push mid-check. While it runs, if `coolant` is on PATH, run `coolant queue` once and print one status line from it: whether the check is running or waiting, the jobs ahead of it and whose they are, and its elapsed time against the estimate. Do not run `git fetch`, `git status`, `git log` or `git push` yourself around it.
 
 It finds the target, opens the ship (it stays open, recording each push that lands, until its cost is recorded), pushes with the project's command (`push:checked`, else `check:push` then `git push`), decides the outcome by fetching, rebases once where a check reruns on the rebased commit, and retries transport failures. It prints one JSON object:
 
@@ -38,86 +38,9 @@ report the hook's output.
 
 A refusal that ends "rebase and re-check" means the remote moved and no check reruns on a rebased commit here: STOP and report it.
 
-**If `ship-run` is not on PATH**, run the steps below instead, each as its own Bash call, starting with `token-ledger ship-begin` as its own Bash call.
-
-#### Fallback 0. Pre-flight
-
-Run `token-ledger ship-begin` before anything else. It records the pre-push upstream sha that step 8 measures the rollup from, and prints nothing. `token-ledger` ships in this plugin beside `/commit`; if it isn't on PATH, the cost lines drop out and the ship carries on.
-
-**Find the target**, the remote branch this ship pushes to. Run `git fetch origin` first.
-
-- **The branch has an upstream** (`git rev-parse --abbrev-ref @{u}` succeeds): the target is `@{u}`.
-- **No upstream, and the repo's CLAUDE.md says work goes straight to the default branch:** read the default from `git symbolic-ref refs/remotes/origin/HEAD` (never assume `main`). The target is `origin/<default>`.
-- **No upstream otherwise:** this is a new branch. The target is `origin/<branch>`, and the push will publish it.
-
-Note the target's current sha, if the target exists. Step 2 diffs from it.
-
-Check `git status` for uncommitted changes.
-
-- If there are **uncommitted changes**: invoke the `/commit` skill first. Wait for it to complete before proceeding. If the commit fails, STOP.
-- If the working tree is clean and `git log <target>..HEAD` lists commits, or the target doesn't exist yet: proceed to step 1.
-- If `git log <target>..HEAD` is empty: nothing to push. Say so and stop.
-
-#### Fallback 1. Push
-
-**Pick the push command** for the target from step 0.
-
-- **Upstream:** `git push`.
-- **Straight to the default branch:** check `git merge-base --is-ancestor origin/<default> HEAD`.
-  If it fails, run `git pull --rebase origin <default>` once; a conflict STOPs the ship. Then
-  `git push origin HEAD:<default>`. Run each step as its own call, after the one before it answers.
-  A project that defines `push:checked` (below) skips the check and the pull: that script rebases
-  onto the remote's tip under its own lock.
-- **New branch:** `git push -u origin HEAD`. This publishes the branch and sets its upstream. It
-  never touches the default branch, and opening a PR is left to the user.
-
-**Check before connecting.** If `package.json` defines a `check:push` script, run
-`npm run check:push` before the push, in the background like the push itself. Git opens its
-connection to the remote before the pre-push hook runs, so a hook that runs the whole check holds
-an idle connection for minutes, and a network that cuts idle connections fails the push. A green
-`check:push` records the commit as checked, and the hook then skips the check. A red one is a hook
-refusal: apply the refusal rules below to its output, and push nothing until it is green.
-
-**A project that defines `push:checked` checks and pushes in one command.** When `package.json`
-defines a `push:checked` script, run `npm run push:checked -- origin <refspec>` in place of
-`check:push` and the push, where `<refspec>` is what the push command above would push
-(`HEAD:<default>`, or the branch's own name). It holds the project's push lock from the check
-through the push, so no other push lands between them. A branch with no upstream still sets
-one afterwards with `git branch --set-upstream-to origin/<branch>`. Run it in the background,
-and decide its outcome, refusals and retries exactly as for a push.
-
-**Run it in the background.** Run the push with the Bash tool's `run_in_background: true`, then
-wait for its completion notification. Do not poll or sleep. A pre-push hook that runs the full
-check can take ten minutes or more, and it may first wait behind another worktree's push lock.
-A foreground timeout would make a working push read as a failed one. When the notification
-arrives, read the output. A backgrounded command can exit 0 through a pipe even when the push was
-refused, so the exit code decides nothing. Decide every attempt's outcome by `git fetch`: the
-push succeeded only if the target now equals HEAD. The output says why an attempt failed, not whether it did.
-
-**If the hook refuses the push**, never retry with `--no-verify`. If the refusal names failing
-tests, rerun those files alone before deciding. A file that passes alone, in an area the pushed
-commits don't touch, is a flake: retry the push once. Otherwise, or on a second refusal, STOP and
-report the hook's output.
-
-**If it fails with a non-fast-forward / "fetch first" rejection**, the remote has
-moved since your last fetch — commonly a CI job or bot that writes back to the
-branch. Run `git pull --rebase` (`git pull --rebase origin <default>` when pushing straight to the
-default branch) and push again, once. If the rebase hits conflicts, or the second push also fails, STOP and report — do
-not keep retrying and never force-push.
-
-**Transport failures are retryable.** `RPC failed`, `curl 56`, `curl 22` with HTTP 408 or 5xx,
-`the remote end hung up`, and `unexpected disconnect` are transport failures, not refusals. Retry
-the push up to 3 times, adding `-c http.postBuffer=157286400` on the retries, and decide each
-attempt by the fetch-and-compare above. If the third retry still fails, STOP and report.
-The same applies to every `git fetch` in this skill, the one in step 0 and the one that decides
-whether a push landed: retry a transport failure up to 3 times before treating it as a failure.
-
-For any other push failure (auth, protected branch), STOP and report the error without retrying.
-Only a hook refusal or a non-transport error stops the ship.
-
 ### 2. Determine the blast radius
 
-Run `git diff <pre-push sha>..HEAD`, using the sha step 0 noted (i.e., the diff of everything that was just pushed). For a branch that was just published, which had no sha, use `git diff origin/<default>...HEAD`.
+Run `git diff <before>..HEAD`, with `before` from the first `ship-run` call (the diff of everything that was just pushed). For a branch it just published, whose `before` is `null`, use `git diff origin/<default>...HEAD`.
 
 Read the diff and classify each changed file by what *kind* of change it represents (new route, changed middleware, new template, altered data model, added/removed source files, test count change, feature shipped/removed, etc.).
 
@@ -186,38 +109,22 @@ EOF
 
 If no files needed updating, skip the commit, not the call: run `ship-run --finish` regardless, since it runs steps 7 and 8 too.
 
-**Run `ship-run --finish`**, with the same `--to-default` as the first call, as one Bash call with `run_in_background: true` and the Bash tool's longest timeout. It pushes any commit `HEAD` holds past the target, the docs commit, the same way as the first call, and reports the same fields. Once that push lands, or there was nothing to push, it adds `staleness` (step 7's output, or `null`) and `ship_cost` (step 8's block, or `null`), so do not run `scripts/staleness.mjs` or `token-ledger ship` yourself. When the push does not land, both are `null` and the ship stays open, its landed pushes kept for the next `--finish`: apply step 1's rules to its outcome, then run `ship-run --finish` again or STOP. Without `ship-run`, push the docs commit as the fallback in step 1 does, then run steps 7 and 8 by hand.
+**Run `ship-run --finish`**, with the same `--to-default` as the first call, as one Bash call with `run_in_background: true` and the Bash tool's longest timeout. It pushes any commit `HEAD` holds past the target, the docs commit, the same way as the first call, and reports the same fields. Once that push lands, or there was nothing to push, it adds `staleness` (step 7's output, or `null`) and `ship_cost` (step 8's block, or `null`), so do not run `scripts/staleness.mjs` or `token-ledger ship` yourself. When the push does not land, both are `null` and the ship stays open, its landed pushes kept for the next `--finish`: apply step 1's rules to its outcome, then run `ship-run --finish` again or STOP.
 
-### 7. Staleness nudge (only if the project opts in)
+### 7. Staleness nudge
 
-With `ship-run`, this is `ship-run --finish`'s `staleness` field: append it as below when it is not `null`, and skip the rest of this step. Without it:
-
-If — and only if — `scripts/staleness.mjs` exists in the repo, run it:
-
-```bash
-node scripts/staleness.mjs
-```
-
-Append its output verbatim to the end of the summary in step 8. Do not
-reformat, expand, or editorialize it — the whole point is a small, glanceable
-line, and padding it recreates the noise it exists to avoid.
-
-If the script is missing, skip this step silently. Most projects will not have
-it; that is expected, not a problem to report.
-
-If the script errors or prints nothing, skip it and carry on. It is a nudge, not
-a gate — it must never block or fail a ship.
+`ship-run --finish`'s `staleness` field is the project's `scripts/staleness.mjs` output, or `null` when there is no such script or it failed or printed nothing. When it is not `null`, append it verbatim to the end of the summary in step 8. Do not reformat, expand, or editorialize it — the whole point is a small, glanceable line, and padding it recreates the noise it exists to avoid.
 
 ### 8. Print summary
 
-With `ship-run`, the block is `ship-run --finish`'s `ship_cost` field; omit it when `null`. Without it, run `token-ledger ship`. Its output is the `**Ship cost:**` block below — paste it verbatim, and never compute or adjust the numbers yourself. If the script is missing or fails, omit the block and carry on: the rollup never fails a ship.
+The `**Ship cost:**` block is `ship-run --finish`'s `ship_cost` field: paste it verbatim, and never compute or adjust the numbers yourself. When it is `null`, omit the block and carry on: the rollup never fails a ship.
 
 Print ONLY the following:
 
 ```
 **Shipped:** <commit subject line(s) that were pushed>
 
-**Ship cost:** <the `token-ledger ship` block, verbatim>
+**Ship cost:** <the `ship_cost` block, verbatim>
 
 **Docs updated:**
   <file> — <what changed>

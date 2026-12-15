@@ -38,12 +38,15 @@ test('the commit skill commits through commit-run, with separate calls as the fa
   assert.match(text, /then `token-ledger commit`/);
 });
 
-test('the ship skill pushes through ship-run in the background, with separate calls as the fallback', () => {
+test('the ship skill pushes through ship-run and commits its docs through commit-run --ship-docs', () => {
   const text = fs.readFileSync(path.join(SKILLS, 'ship', 'SKILL.md'), 'utf8');
   assert.match(text, /one Bash call to `ship-run`/);
   assert.match(text, /`run_in_background: true`/);
   assert.match(text, /`ship-run --finish`/);
   assert.match(text, /^commit-run --ship-docs <path>\.\.\. <<'EOF'$/m);
-  assert.doesNotMatch(text, /`git (add|commit)\b/);
-  assert.match(text, /`token-ledger ship-begin` as its own Bash call/);
+  // No raw git write; `git push` stays named in the "do not run" list.
+  assert.doesNotMatch(text, /`git (add|commit|pull)\b/);
+  // `token-ledger ship` stays named only in "do not run … yourself".
+  assert.doesNotMatch(text, /token-ledger ship-begin/);
+  assert.doesNotMatch(text, /not on PATH|[Ww]ithout `ship-run`/);
 });
