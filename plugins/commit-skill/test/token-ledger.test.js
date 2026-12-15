@@ -304,6 +304,26 @@ test('ship from a worktree branch with no upstream, without ship-begin: base is 
   assert.ok(ship.commits.every((c) => c.matched));
 });
 
+test('ship-open prints the open ship for this session and branch, and nothing otherwise', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+  assert.equal(sb.ledger(dir, 's1', 'ship-open'), '', 'no marker yet');
+
+  sb.ledger(dir, 's1', 'ship-begin');
+  assert.deepEqual(JSON.parse(sb.ledger(dir, 's1', 'ship-open')), sb.markers()[dir]);
+  assert.equal(sb.ledger(dir, 's2', 'ship-open'), '', 'another session');
+
+  sb.git(dir, 'checkout', '-q', '-b', 'other');
+  assert.equal(sb.ledger(dir, 's1', 'ship-open'), '', 'another branch');
+  sb.git(dir, 'checkout', '-q', 'main');
+
+  sb.tracked(dir, 's1', 'a.txt');
+  sb.git(dir, 'push', '-q');
+  sb.spend('s1', { input_tokens: 1e5 });
+  sb.ledger(dir, 's1', 'ship');
+  assert.equal(sb.ledger(dir, 's1', 'ship-open'), '', 'ship closed it');
+});
+
 test('ship with no marker and nothing pushed refuses rather than guessing', (t) => {
   const sb = sandbox(t);
   const dir = sb.repo();

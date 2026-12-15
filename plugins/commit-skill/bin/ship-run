@@ -37,7 +37,6 @@
 // transport, 2 for bad usage, a dirty tree and no target.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -107,15 +106,11 @@ function ledger(args) {
   return r.stdout.trim() || null;
 }
 
-/** Whether this session's ship on this branch is open: ship-begin left its marker and `ship` has not cleared it. */
-function openShip(root, branch) {
-  const file = process.env.TOKEN_LEDGER_MARKERS
-    || path.join(os.homedir(), '.claude', 'token-ledger-ship-markers.json');
-  let markers = {};
-  try { markers = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-  const m = markers[root];
-  if (!m || m.session !== process.env.CLAUDE_CODE_SESSION_ID || m.branch !== branch) return null;
-  return m;
+/** This session's open ship on this branch, as `token-ledger ship-open` reports it; null when none or no ledger. */
+function openShip() {
+  const out = ledger(['ship-open']);
+  if (!out) return null;
+  try { return JSON.parse(out); } catch { return null; }
 }
 
 function scripts(root) {
@@ -348,7 +343,7 @@ function main() {
 
   const range = base.before ? [`${t.ref}..HEAD`] : ['HEAD', '--not', `--remotes=${t.remote}`];
   const pending = commitsOf(range);
-  const marker = openShip(root, branch);
+  const marker = openShip();
 
   let report;
   if (!pending.length) {

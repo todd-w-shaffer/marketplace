@@ -12,8 +12,10 @@
 // `session` entry: the SessionEnd hook runs `session-end`, which starts
 // `record-session` detached, and `sweep` records every session the hook missed.
 //
-// Subcommands: commit, ship-begin, ship, record-session, session-end, sweep,
-// and report and stats, which are run by hand to read the ledger back.
+// Subcommands: commit, ship-begin, ship-open, ship, record-session,
+// session-end, sweep, and report and stats, which are run by hand to read the
+// ledger back. ship-open is how ship-run asks whether a ship is open, so the
+// marker file stays this script's own.
 
 const fs = require('fs');
 const os = require('os');
@@ -725,6 +727,16 @@ function cmdShipBegin() {
   writeMarkers(markers);
 }
 
+// This session's open ship on this branch, as ship-begin recorded it, as one
+// JSON line; nothing when there is none.
+function cmdShipOpen() {
+  const id = sessionId();
+  const { repo } = hereRoots();
+  const m = readMarkers()[repo];
+  const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (m && m.session === id && m.branch === branch) process.stdout.write(JSON.stringify(m) + '\n');
+}
+
 async function cmdShip() {
   const { id, sess, repo, project, branch } = currentSession();
   const markers = readMarkers();
@@ -1037,6 +1049,7 @@ async function main() {
   switch (cmd) {
     case 'commit': return cmdCommit(args);
     case 'ship-begin': return cmdShipBegin();
+    case 'ship-open': return cmdShipOpen();
     case 'ship': return cmdShip();
     case 'report': return cmdReport(args);
     case 'stats': return cmdStats(args);
@@ -1044,7 +1057,7 @@ async function main() {
     case 'session-end': return cmdSessionEnd();
     case 'sweep': return cmdSweep(args);
     default:
-      process.stderr.write('usage: token-ledger <commit|ship-begin|ship|report|stats|record-session|session-end|sweep> [options]\n');
+      process.stderr.write('usage: token-ledger <commit|ship-begin|ship-open|ship|report|stats|record-session|session-end|sweep> [options]\n');
       process.exitCode = 2;
   }
 }
