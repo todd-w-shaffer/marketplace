@@ -134,7 +134,7 @@ It builds, runs `git add -- <paths>`, commits, then prints the commit, its files
 - A failed build stops `commit-run` before it stages anything: the commit is blocked (see "After the commit"). A refused `git commit` leaves the paths staged; fix the cause and run `commit-run` again with the same paths.
 - Check its `left in the tree` list against your plan. A file you meant to commit that is still listed means a wrong path.
 - Its last line, when it starts `**Cost:**`, is the Cost line in step 6: paste it verbatim, and never compute, estimate, or adjust the numbers yourself. With a split diff, each chunk is its own call and its own Cost line. No Cost line means the tally failed; omit it and carry on, since the tally never blocks a commit.
-- If `commit-run` is not on PATH, fall back to separate Bash calls: `git add <paths>` as its own Bash call, then `git commit`, then `git status`, then `token-ledger commit`. A session in a worktree runs under an isolation guard that refuses a line joining git to another step, and refuses git inside `$(…)`.
+- If the worktree isolation guard refuses the call as too complex to verify, write the message to a file and run the same `commit-run` with `< <file>` in place of the heredoc.
 
 ### 6. Print summary
 
