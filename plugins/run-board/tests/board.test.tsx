@@ -1217,9 +1217,11 @@ test('each live sitting has one state, the root it traces back to, and its waits
     ],
     finished: [],
   }
-  const afters = { ...S625_AFTERS, [`${BRIEFS}s708-old.md`]: ['S625'], [`${BRIEFS}s709-unqueued.md`]: [] }
+  const afters = { ...S625_AFTERS, [`${BRIEFS}s708-old.md`]: ['S625'], [`${BRIEFS}s709-unqueued.md`]: [], 'docs/briefs/kickoff-528-issue.md': ['S625'] }
   const line = ([s, { state, root, waits }]: [string, SittingState]) => `${s} ${state} ${root ?? '-'} [${waits.join(',')}]`
   expect(Object.entries(sittingsOf({ raw, endings: S625_ENDINGS, afters })).map(line).sort()).toEqual([
+    // An issue brief goes by its number, as the deck names it.
+    '#528 held S625 [S625]',
     'S625 stuck S625 [S624]',
     // S626's run broke too, but S625 holds it: held outranks stuck.
     'S626 held S625 [S625]',

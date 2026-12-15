@@ -277,9 +277,15 @@ export function baseName(brief: string): string {
 const outcomeOf = (f: { brief: string; outcome: string }): string =>
   f.outcome.replace(/^autopilot: /, '').replace(`${baseName(f.brief)} `, '')
 
-/** Splits a brief path into its sitting label and slug: `S299`, `one-full-check`. */
+/**
+ * Splits a brief path or run name into the sitting label the whole board
+ * names it by, and its slug: `S299`, `one-full-check`, or `#527`,
+ * `gallery-race` for an issue brief, `kickoff-527-gallery-race`.
+ */
 export function sittingOf(brief: string): { sitting: string; slug: string } {
   const base = baseName(brief)
+  const issue = /^kickoff-(\d+)-(.+)$/.exec(base)
+  if (issue) return { sitting: `#${issue[1] ?? ''}`, slug: issue[2] ?? '' }
   const m = /s(\d+)-(.+)$/.exec(base)
   return m ? { sitting: `S${m[1] ?? ''}`, slug: m[2] ?? '' } : { sitting: base, slug: '' }
 }
@@ -932,13 +938,11 @@ export function buildBoard(
     usd: d.hand === true ? (builds?.[d.sitting] ?? null) : d.usd,
   }))
   // A held brief, and a stopped one, sits under BLOCKED and never in the tree as unqueued.
-  // `drawn` names an issue brief by its base, and the unqueued list by `#527`.
-  const shown = new Set([...drawn].map(s => briefName(s).sitting))
   const allDeck = extra.onDeck ?? []
-  const onDeck = allDeck.filter(d => !shown.has(d.sitting))
+  const onDeck = allDeck.filter(d => !drawn.has(d.sitting))
   // A held brief that nothing queues reads its mode, as an unqueued brief does.
   const modes = new Map(allDeck.map(d => [d.sitting, d.mode]))
-  for (const k of blocks) for (const h of k.holds) if (h.isUnqueued) h.mode = modes.get(briefName(h.sitting).sitting) ?? 'ready'
+  for (const k of blocks) for (const h of k.holds) if (h.isUnqueued) h.mode = modes.get(h.sitting) ?? 'ready'
   const medians = phaseMedians(recent)
   const running: Run[] = raw.running.map(r => {
     // A run with no record the board can read draws from status.json alone.
@@ -981,7 +985,7 @@ export function buildBoard(
     const n = cycles[key] ?? null
     return { cycles: n, usd: n !== null && n > 0 && perCycle !== null ? perCycle * n : null }
   }
-  for (const k of Object.keys(afters)) costs[briefName(k).sitting] = costOf(k)
+  for (const k of Object.keys(afters)) costs[sittingOf(k).sitting] = costOf(k)
   // A running sitting's cycles done or under way.
   const lit = new Map(running.map(r => [r.sitting, r.phases.filter(p => p.label.startsWith('cycle ') && p.state !== 'todo').length]))
   for (const r of [...raw.running, ...raw.queued]) {
@@ -989,16 +993,10 @@ export function buildBoard(
     const n = lit.get(sitting)
     costs[sitting] = n === undefined ? costOf(briefKey(r.brief)) : { ...costOf(briefKey(r.brief)), lit: n }
   }
-  // Each live sitting's state for the epics card; a later line outranks an earlier one.
-  const states = new Map<string, EpicState['kind']>()
-  for (const d of onDeck) states.set(d.sitting, 'deck')
-  for (const q of raw.queued) states.set(briefName(q.brief).sitting, 'queued')
-  for (const k of blocks) for (const h of k.holds) states.set(h.sitting, 'held')
-  for (const k of blocks) states.set(k.sitting, 'blocked')
-  for (const r of raw.running) states.set(briefName(r.brief).sitting, 'running')
+  // Each live sitting's state for the epics card, in the card's words; a brief the model does not know is on deck.
   const live = Object.entries(extra.epics ?? {}).map(([key, epic]) => {
-    const { sitting } = briefName(key)
-    return { sitting, epic, state: states.get(sitting) ?? 'deck' }
+    const { sitting } = sittingOf(key)
+    return { sitting, epic, state: EPIC_STATE[sittings[sitting]?.state ?? 'unqueued'] }
   })
   const finished: Done[] = [...raw.finished]
     .sort((a, b) => b.entry - a.entry)
@@ -1626,16 +1624,11 @@ export function onDeckOf(briefs: readonly HeadedBrief[], held: readonly string[]
     .filter(b => !taken.has(briefKey(b.path)))
     .map(b => {
       const { epic, after, mode } = b.header
-      return { ...briefName(briefKey(b.path)), lane: epic === '' ? 'fix' : 'epic', after, mode }
+      return { ...sittingOf(briefKey(b.path)), lane: epic === '' ? 'fix' : 'epic', after, mode }
     })
     .sort((a, b) => sittingNumber(a.sitting) - sittingNumber(b.sitting))
 }
 
-/** A brief's sitting and slug as the board names them: `S342`, or `#527` for an issue brief. */
-function briefName(key: string): { sitting: string; slug: string } {
-  const issue = /^kickoff-(\d+)-(.+)$/.exec(baseName(key))
-  return issue ? { sitting: `#${issue[1] ?? ''}`, slug: issue[2] ?? '' } : sittingOf(key)
-}
 
 /**
  * The epic each archived claim in `sittings.json` shipped on, by sitting: its
@@ -2279,6 +2272,9 @@ export const handoffStops = (handoff: string): string[] => {
 
 /** A stuck sitting as BLOCKED draws it. `end` is absent for a stopped node with no ending, whose face reads `reason`. */
 type Stuck = { slug: string; base: string; text: string; mtimeMs: number; end?: RecordEnd; reason?: string; whyFromReason?: boolean; launches: number; kind: BlockKind; nodeNext: string | null }
+
+/** A sitting state as the epics card words it. */
+const EPIC_STATE: Record<SittingState['state'], EpicState['kind']> = { running: 'running', held: 'held', stuck: 'blocked', waiting: 'queued', unqueued: 'deck' }
 
 /** What the queue model reads: the poll's status, endings and briefs on main, and the deploy facts a red deploy is stuck by. */
 type QueueInput = {
