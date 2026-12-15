@@ -1,0 +1,96 @@
+'use strict';
+
+// lib/ship.js in-process, against a bare origin made in the sandbox: the target
+// rules and the open ship's marker.
+//
+// Run: node --test plugins/commit-skill/test/ship.test.js
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const { baseSandbox } = require('./gate-sandbox');
+const ship = require('../lib/ship');
+
+function setup(t) {
+  const sb = baseSandbox(t, { prefix: 'ship-' });
+  const markers = path.join(sb.root, 'markers.json');
+  const saved = process.env.TOKEN_LEDGER_MARKERS;
+  process.env.TOKEN_LEDGER_MARKERS = markers;
+  t.after(() => {
+    if (saved === undefined) delete process.env.TOKEN_LEDGER_MARKERS;
+    else process.env.TOKEN_LEDGER_MARKERS = saved;
+  });
+  const repo = sb.clone('work');
+  const file = () => JSON.parse(fs.readFileSync(markers, 'utf8'));
+  return { sb, repo, markers, file };
+}
+
+// ---------- target ----------
+
+test('a branch with an upstream targets it', (t) => {
+  const { repo } = setup(t);
+  assert.deepEqual(ship.findTarget('main', false, repo), { kind: 'upstream', remote: 'origin', ref: 'origin/main', branch: 'main' });
+  assert.deepEqual(ship.findTarget('main', true, repo).kind, 'upstream', '--to-default does not override an upstream');
+});
+
+test('a branch with no upstream publishes itself, or targets the default branch under toDefault', (t) => {
+  const { sb, repo } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  assert.deepEqual(ship.findTarget('feature', false, repo), { kind: 'new', remote: 'origin', ref: 'origin/feature', branch: 'feature' });
+  assert.deepEqual(ship.findTarget('feature', true, repo), { kind: 'default', remote: 'origin', ref: 'origin/main', branch: 'main' });
+});
+
+test('toDefault with no origin/HEAD falls back to origin/main, and with neither names set-head', (t) => {
+  const { sb, repo } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  sb.git(repo, 'remote', 'set-head', 'origin', '-d');
+  assert.equal(ship.findTarget('feature', true, repo).ref, 'origin/main');
+  sb.git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+  assert.match(ship.findTarget('feature', true, repo).error, /git remote set-head origin -a/);
+});
+
+test('the unrecorded target is the upstream, else origin/HEAD, else origin/main', (t) => {
+  const { sb, repo } = setup(t);
+  assert.equal(ship.unrecordedTargetRef(repo), 'origin/main');
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  assert.equal(ship.unrecordedTargetRef(repo), 'origin/main', 'origin/HEAD');
+  sb.git(repo, 'remote', 'set-head', 'origin', '-d');
+  assert.equal(ship.unrecordedTargetRef(repo), 'origin/main', 'origin/main by name');
+});
+
+// ---------- marker ----------
+
+test('an open ship is this session\'s on this branch only, until it closes', (t) => {
+  const { sb, repo } = setup(t);
+  assert.equal(ship.openShip(repo, 's1', 'main'), null, 'none yet');
+  const m = ship.beginUnrecorded(repo, 's1');
+  assert.equal(m.ref, 'origin/main');
+  assert.equal(m.base, sb.git(repo, 'rev-parse', 'origin/main'));
+  assert.deepEqual(ship.openShip(repo, 's1', 'main'), m);
+  assert.equal(ship.openShip(repo, 's2', 'main'), null, 'another session');
+  assert.equal(ship.openShip(repo, 's1', 'other'), null, 'another branch');
+  assert.deepEqual(ship.markerOf(repo), m, 'markerOf answers whoever opened it');
+  ship.close(repo);
+  assert.equal(ship.markerOf(repo), null);
+});
+
+test('opening and closing one repo\'s ship keeps every other repo\'s marker', (t) => {
+  const { repo, markers, file } = setup(t);
+  const old = { base: 'abc', branch: 'b', session: 'sX', ts: '2026-09-23T12:44:09.616Z' };
+  fs.writeFileSync(markers, JSON.stringify({ '/elsewhere': old }));
+  ship.beginUnrecorded(repo, 's1');
+  assert.deepEqual(Object.keys(file()).sort(), ['/elsewhere', repo].sort());
+  ship.close(repo);
+  assert.deepEqual(file(), { '/elsewhere': old });
+  assert.deepEqual(ship.markerOf('/elsewhere'), old, 'a marker with no ref, from an older token-ledger, reads as written');
+});
+
+test('a missing or unreadable marker file is no open ship', (t) => {
+  const { repo, markers } = setup(t);
+  assert.equal(ship.markerOf(repo), null);
+  fs.writeFileSync(markers, '{ torn');
+  assert.equal(ship.markerOf(repo), null);
+  ship.close(repo); // nothing to close, and no throw
+});

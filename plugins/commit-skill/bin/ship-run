@@ -16,8 +16,8 @@
 // 2. The target: the branch's upstream; with none, `--to-default` makes it the
 //    remote's default branch (origin/HEAD, else origin/main, else
 //    origin/master), and its absence makes it origin/<branch>, published.
-// 3. `token-ledger ship-begin`, only while no ship of this session and branch
-//    is open, so a retry and --finish keep the first call's base.
+// 3. Opens the ship (lib/ship.js), only while no ship of this session and
+//    branch is open, so a retry and --finish keep the first call's base.
 // 4. The push: `npm run push:checked -- <remote> <refspec>` when package.json
 //    defines it; otherwise `npm run check:push` when defined, then `git push`,
 //    with one `git pull --rebase` first when pushing straight to the default
@@ -39,6 +39,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const ship = require('../lib/ship');
 
 const TAIL = 40;
 const TRANSPORT_RETRIES = 3;
@@ -106,13 +107,6 @@ function ledger(args) {
   return r.stdout.trim() || null;
 }
 
-/** This session's open ship on this branch, as `token-ledger ship-open` reports it; null when none or no ledger. */
-function openShip() {
-  const out = ledger(['ship-open']);
-  if (!out) return null;
-  try { return JSON.parse(out); } catch { return null; }
-}
-
 function scripts(root) {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -156,25 +150,6 @@ function commitsOf(args) {
     const i = l.indexOf(' ');
     return { sha: l.slice(0, i), subject: l.slice(i + 1) };
   });
-}
-
-/** The target and how to push to it, or `{error}`. */
-function findTarget(branch, upstreamRemote, toDefault) {
-  const upstream = gitOut(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
-  if (upstream) {
-    const remote = upstreamRemote;
-    const merge = (gitOut(['config', `branch.${branch}.merge`]) || `refs/heads/${branch}`).replace(/^refs\/heads\//, '');
-    return { kind: 'upstream', remote, ref: upstream, branch: merge };
-  }
-  const remote = 'origin';
-  if (toDefault) {
-    const head = gitOut(['symbolic-ref', '-q', `refs/remotes/${remote}/HEAD`]);
-    let name = head ? head.replace(`refs/remotes/${remote}/`, '') : null;
-    if (!name) name = ['main', 'master'].find((b) => gitOut(['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${b}`]));
-    if (!name) return { error: `${remote} has no default branch; run git remote set-head ${remote} -a` };
-    return { kind: 'default', remote, ref: `${remote}/${name}`, branch: name };
-  }
-  return { kind: 'new', remote, ref: `${remote}/${branch}`, branch };
 }
 
 function refSha(ref) {
@@ -325,9 +300,8 @@ function main() {
   if (dirty.length) return print({ outcome: 'dirty', files: dirty, next: 'run /commit first' }, 2);
 
   // 2. Target
-  const upstreamRemote = gitOut(['config', `branch.${branch}.remote`]) || 'origin';
-  const fetchFailed = fetch(upstreamRemote);
-  const t = findTarget(branch, upstreamRemote, args.toDefault);
+  const fetchFailed = fetch(ship.upstreamRemote(branch, root));
+  const t = ship.findTarget(branch, args.toDefault, root);
   if (t.error) return usage(t.error);
   const base = {
     target: t.ref,
@@ -343,7 +317,8 @@ function main() {
 
   const range = base.before ? [`${t.ref}..HEAD`] : ['HEAD', '--not', `--remotes=${t.remote}`];
   const pending = commitsOf(range);
-  const marker = openShip();
+  const session = process.env.CLAUDE_CODE_SESSION_ID;
+  const marker = session ? ship.openShip(root, session, branch) : null;
 
   let report;
   if (!pending.length) {
@@ -357,8 +332,8 @@ function main() {
       report = { ...base, outcome: 'nothing-to-push' };
     }
   } else {
-    // 3. The ledger's base, only while no ship is open.
-    if (!args.finish && !marker) ledger(['ship-begin']);
+    // 3. Open the ship, only while none is.
+    if (!args.finish && !marker && session) ship.beginUnrecorded(root, session);
     // 4–5. Push
     const r = push(t, scripts(root), gitDir);
     report = { ...base, outcome: r.outcome, retries: r.retries, push_lines: r.pushLines };

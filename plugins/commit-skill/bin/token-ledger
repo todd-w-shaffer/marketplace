@@ -14,8 +14,8 @@
 //
 // Subcommands: commit, ship-begin, ship-open, ship, record-session,
 // session-end, sweep, and report and stats, which are run by hand to read the
-// ledger back. ship-open is how ship-run asks whether a ship is open, so the
-// marker file stays this script's own.
+// ledger back. The ship marker is lib/ship.js's; ship-begin, ship-open and
+// ship reach it only through that module.
 
 const fs = require('fs');
 const os = require('os');
@@ -23,10 +23,10 @@ const path = require('path');
 const readline = require('readline');
 const { execFileSync, spawn } = require('child_process');
 const { isShipDocs } = require('../lib/commit-format');
+const ship = require('../lib/ship');
 
 const HOME = os.homedir();
 const LEDGER = process.env.TOKEN_LEDGER_FILE || path.join(HOME, '.claude', 'token-ledger.jsonl');
-const MARKERS = process.env.TOKEN_LEDGER_MARKERS || path.join(HOME, '.claude', 'token-ledger-ship-markers.json');
 const PROJECTS = path.join(HOME, '.claude', 'projects');
 const PRICES = JSON.parse(fs.readFileSync(path.join(__dirname, 'prices.json'), 'utf8'));
 
@@ -465,15 +465,6 @@ function lastEndForSession(rows, sessionId) {
   return last;
 }
 
-function readMarkers() {
-  try { return JSON.parse(fs.readFileSync(MARKERS, 'utf8')); } catch { return {}; }
-}
-
-function writeMarkers(m) {
-  fs.mkdirSync(path.dirname(MARKERS), { recursive: true });
-  fs.writeFileSync(MARKERS, JSON.stringify(m, null, 2));
-}
-
 // ---------- git ----------
 
 function patchIdOf(sha) {
@@ -698,16 +689,6 @@ async function cmdCommit(args) {
   process.stdout.write(costLine(s) + '\n');
 }
 
-// The remote-tracking ref a push lands on: the branch's upstream, or the
-// remote's default branch for a worktree branch that has no upstream. A repo
-// made with `git init` and `remote add` has no origin/HEAD, so try the usual
-// default names after it.
-function shipRef() {
-  return gitSafe(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])
-    || gitSafe(['rev-parse', '--abbrev-ref', 'origin/HEAD'])
-    || ['origin/main', 'origin/master'].find((r) => gitSafe(['rev-parse', '--verify', '--quiet', r])) || null;
-}
-
 // /ship's doc step commits without going through /commit, under the subject
 // lib/commit-format.js recognises, which the commit gate admits by too. A
 // ledger entry still wins over the subject (see cmdShip).
@@ -715,16 +696,7 @@ function shipRef() {
 function cmdShipBegin() {
   const id = sessionId();
   const { repo } = hereRoots();
-  const markers = readMarkers();
-  const ref = shipRef();
-  markers[repo] = {
-    ref,
-    base: ref ? gitSafe(['rev-parse', ref]) : null,
-    branch: gitSafe(['rev-parse', '--abbrev-ref', 'HEAD']),
-    session: id,
-    ts: new Date().toISOString(),
-  };
-  writeMarkers(markers);
+  ship.beginUnrecorded(repo, id, process.cwd());
 }
 
 // This session's open ship on this branch, as ship-begin recorded it, as one
@@ -732,19 +704,17 @@ function cmdShipBegin() {
 function cmdShipOpen() {
   const id = sessionId();
   const { repo } = hereRoots();
-  const m = readMarkers()[repo];
-  const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (m && m.session === id && m.branch === branch) process.stdout.write(JSON.stringify(m) + '\n');
+  const m = ship.openShip(repo, id, gitSafe(['rev-parse', '--abbrev-ref', 'HEAD']));
+  if (m) process.stdout.write(JSON.stringify(m) + '\n');
 }
 
 async function cmdShip() {
   const { id, sess, repo, project, branch } = currentSession();
-  const markers = readMarkers();
-  const marker = markers[repo];
+  const marker = ship.markerOf(repo);
   const head = git(['rev-parse', 'HEAD']);
   // With no marker, a push that moved the tracking ref to HEAD left the
   // pre-push tip one entry back in that ref's reflog.
-  const ref = (marker && marker.ref) || shipRef();
+  const ref = (marker && marker.ref) || ship.unrecordedTargetRef(process.cwd());
   const pushed = ref && gitSafe(['rev-parse', ref]) === head ? gitSafe(['rev-parse', `${ref}@{1}`]) : null;
   const base = (marker && marker.base) || pushed;
   if (!base) throw new Error('no ship base: run `token-ledger ship-begin` before pushing');
@@ -850,7 +820,7 @@ async function cmdShip() {
       skipped,
     });
 
-    if (marker) { delete markers[repo]; writeMarkers(markers); }
+    if (marker) ship.close(repo);
 
     const n = codeCommits(commits);
     let out = `**Ship cost:** ${fmtUsd(total)}${plus} across ${plural(n, 'commit')}`

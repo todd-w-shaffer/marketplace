@@ -2,7 +2,7 @@
 
 // Drives bin/ship-run against a bare origin made in the sandbox: the target,
 // the push, the outcome decided by fetch, the rebase and transport retries,
-// the ledger's ship marker and --finish.
+// the open ship's marker and --finish.
 //
 // Run: node --test plugins/commit-skill/test/ship-run.test.js
 
@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { PATH_ENV, SESSION, run, sandbox, which } = require('./gate-sandbox');
+const ship = require('../lib/ship');
 
 const BIN = path.join(__dirname, '..', 'bin', 'ship-run');
 const REAL_GIT = which('git');
@@ -46,8 +47,10 @@ function setup(t, opts) {
     return sb.git(cwd, 'rev-parse', 'HEAD');
   };
   const remoteSha = (branch = 'main') => sb.git(path.join(sb.root, 'origin.git'), 'rev-parse', branch);
-  const markers = () => {
-    try { return JSON.parse(fs.readFileSync(env.TOKEN_LEDGER_MARKERS, 'utf8')); } catch { return {}; }
+  /** The repo's open ship, read through lib/ship.js against this sandbox's marker file. */
+  const marker = () => {
+    process.env.TOKEN_LEDGER_MARKERS = env.TOKEN_LEDGER_MARKERS;
+    return ship.markerOf(repo);
   };
   /** A teammate's push: another clone commits `name` and pushes it to main. */
   const teammate = (name, text) => {
@@ -87,7 +90,7 @@ exec '${REAL_GIT}' "$@"
     fs.chmodSync(path.join(dir, 'git'), 0o755);
     return { PATH: `${dir}:${PATH_ENV}` };
   };
-  return { sb, repo, shipRun, write, commit, remoteSha, markers, teammate, pkg, hook, gitShim, env };
+  return { sb, repo, shipRun, write, commit, remoteSha, marker, teammate, pkg, hook, gitShim, env };
 }
 
 test('lands a clean branch and reports its commits, push lines and untracked files', (t) => {
@@ -307,16 +310,16 @@ test('--to-default with no default branch to find exits 2 naming set-head', (t) 
 });
 
 test('a refused run then a landed one keeps the first ship-begin marker', (t) => {
-  const { repo, shipRun, commit, hook, markers } = setup(t);
+  const { shipRun, commit, hook, marker } = setup(t);
   commit('a.txt');
   hook('exit 1');
   assert.equal(shipRun().json.outcome, 'refused');
-  const first = markers()[repo];
+  const first = marker();
   assert.ok(first, 'ship-begin wrote no marker');
   hook('exit 0');
   const r = shipRun();
   assert.equal(r.json.outcome, 'landed', r.stdout);
-  assert.deepEqual(markers()[repo], first);
+  assert.deepEqual(marker(), first);
 });
 
 test('a rerun after a landed push, the ship still open, answers landed', (t) => {
@@ -342,7 +345,7 @@ function spend(sb) {
 }
 
 test('--finish pushes the docs commit and adds staleness and the ship cost', (t) => {
-  const { repo, sb, shipRun, commit, remoteSha, markers } = setup(t);
+  const { sb, shipRun, commit, remoteSha, marker } = setup(t);
   commit('scripts/staleness.mjs', "console.log('2 docs stale')\n");
   spend(sb);
   assert.equal(shipRun().json.outcome, 'landed');
@@ -354,11 +357,11 @@ test('--finish pushes the docs commit and adds staleness and the ship cost', (t)
   assert.equal(remoteSha(), docs);
   assert.equal(r.json.staleness, '2 docs stale');
   assert.match(r.json.ship_cost, /^\*\*Ship cost:\*\*/);
-  assert.equal(markers()[repo], undefined, 'ship closes the marker');
+  assert.equal(marker(), null, 'ship closes the marker');
 });
 
 test('--finish whose push is refused skips the ledger and staleness and keeps the marker', (t) => {
-  const { repo, sb, shipRun, commit, hook, markers } = setup(t);
+  const { sb, shipRun, commit, hook, marker } = setup(t);
   commit('scripts/staleness.mjs', "console.log('2 docs stale')\n");
   spend(sb);
   assert.equal(shipRun().json.outcome, 'landed');
@@ -369,18 +372,20 @@ test('--finish whose push is refused skips the ledger and staleness and keeps th
   assert.equal(r.json.outcome, 'refused');
   assert.equal(r.json.staleness, null);
   assert.equal(r.json.ship_cost, null);
-  assert.ok(markers()[repo], 'the marker was closed');
+  assert.ok(marker(), 'the marker was closed');
 });
 
 test('--finish with no ledger beside it or on PATH answers ship_cost null', (t) => {
   const { sb, shipRun, commit } = setup(t);
   commit('a.txt');
+  // ship-run and the lib/ it requires, with no token-ledger beside them.
   const lone = path.join(sb.root, 'lone');
-  fs.mkdirSync(lone);
-  fs.copyFileSync(BIN, path.join(lone, 'ship-run'));
-  fs.chmodSync(path.join(lone, 'ship-run'), 0o755);
+  fs.mkdirSync(path.join(lone, 'bin'), { recursive: true });
+  fs.cpSync(path.join(__dirname, '..', 'lib'), path.join(lone, 'lib'), { recursive: true });
+  fs.copyFileSync(BIN, path.join(lone, 'bin', 'ship-run'));
+  fs.chmodSync(path.join(lone, 'bin', 'ship-run'), 0o755);
   const PATH = PATH_ENV.split(':').filter((d) => d !== path.dirname(BIN)).join(':');
-  const r = shipRun(['--finish'], { bin: path.join(lone, 'ship-run'), env: { PATH } });
+  const r = shipRun(['--finish'], { bin: path.join(lone, 'bin', 'ship-run'), env: { PATH } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.json.outcome, 'landed');
   assert.equal(r.json.ship_cost, null);
