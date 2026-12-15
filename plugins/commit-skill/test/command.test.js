@@ -170,3 +170,25 @@ describe('the gate\'s environment and hooks path are denied when changed, not wh
     });
   }
 });
+
+describe('env with options it reads from a variable is denied', () => {
+  // The variable could hold `-u CLAUDECODE` or `-i`, and the guard cannot read it.
+  for (const command of [
+    'unsets=$(env | grep -oE \'^(CLAUDE|CLAUDECODE)[A-Z_]*\' | sed \'s/^/-u /\' | tr \'\\n\' \' \'); env $unsets claude -p x',
+    'env $unsets git commit -m x',
+    'env -C /tmp $OPTS git commit -m x',
+    'env "$unsets" git commit -m x',
+  ]) {
+    test(`denies ${JSON.stringify(command)}, naming /commit`, () => {
+      const found = denial(command, granted);
+      assert.ok(found);
+      assert.match(found.via, /\/commit/);
+    });
+  }
+
+  for (const command of ['env PATH=$PATH:/x npm test', 'env FOO=$BAR node x.js', 'printenv $NAME', 'env | grep $NAME']) {
+    test(`allows ${JSON.stringify(command)}, whose variables are values, not options`, () => {
+      assert.equal(denial(command, unasked), null);
+    });
+  }
+});

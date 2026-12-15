@@ -47,6 +47,10 @@ const ENV_WORD = `(?:-[CPSu]|--(?:chdir|split-string|unset))${SP}+\\S+|-\\S*|[A-
 const ENV_CLEAR = new RegExp(
   `(^|[^A-Za-z0-9_])env(?:${SP}+(?:${ENV_WORD}))*${SP}+(?:-[A-Za-z0-9]*i[A-Za-z0-9]*|-|--ignore-environment)(?:${SP}|$)`,
   'm');
+// `env` whose options include a word it takes from a variable, `env $unsets`,
+// which may hold `-u CLAUDECODE` or `-i`. A variable in an assignment's value
+// is a value, not an option.
+const ENV_DYNAMIC = new RegExp(`(^|[^A-Za-z0-9_])env(?:${SP}+(?:${ENV_WORD}))*${SP}+["']?\\$`, 'm');
 
 // The command as the checks read it: each backslash-newline joined, each
 // heredoc body dropped, and each quoted string that holds whitespace emptied.
@@ -128,6 +132,7 @@ function denial(command, room) {
     return deny('the git hook reads CLAUDECODE and CLAUDE_CODE_SESSION_ID');
   }
   if (ENV_CLEAR.test(shell)) return deny('env -i clears CLAUDECODE, which the git hook reads');
+  if (ENV_DYNAMIC.test(shell)) return deny("env's options from a variable can clear CLAUDECODE, which the git hook reads");
   if (new RegExp(`(^|[^A-Za-z0-9_.-])commit-gate${SP}+(mint|guard|install|uninstall)(${SP}|$)`, 'm').test(shell)) {
     return deny("commit-gate's mint and guard are Claude Code's, and install and uninstall run from a terminal");
   }
