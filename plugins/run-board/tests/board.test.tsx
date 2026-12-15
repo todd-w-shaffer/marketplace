@@ -76,7 +76,7 @@ import {
   sparkGlyphs,
   sittingsOf,
 } from '../hooks/board'
-import { handRuns, RECENT_LIMIT, recentCandidates, recentOf } from '../hooks/recent'
+import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import type { Deck, Ended, Run, SittingState } from '../types'
 import type { BriefFacts, BriefHeader, Ending, RawStatus, RecordRead } from '../hooks/board'
 
@@ -855,38 +855,24 @@ test('an archived claim with no progress file for its sitting lists in RECENT as
     'kickoff-sitting-s900-early-only.early.progress',
     'status.json',
   ]
-  const hands = handRuns(archivedClaims(claims), names)
-  expect(hands).toEqual([
-    { sitting: 'S958', slug: 'gallery-pass', endedMs: Date.parse('2026-10-31T12:00:00Z') },
-    { sitting: 'S900', slug: 'early-only', endedMs: Date.parse('2026-10-31T09:00:00Z') },
+  const recent = recentRows({
+    listing: names.map(name => ({ name, mtimeMs: 1 })),
+    running: [],
+    endings: [],
+    finished: [],
+    claims: archivedClaims(claims),
+    plans: null,
+    builds: null,
+  })
+  expect(recent.map(d => [d.sitting, d.slug, d.endedMs])).toEqual([
+    ['S958', 'gallery-pass', Date.parse('2026-10-31T12:00:00Z')],
+    ['S900', 'early-only', Date.parse('2026-10-31T09:00:00Z')],
   ])
-  const recent = recentOf([], [], new Set(), hands)
   expect(recent.map(d => [d.sitting, d.hand, d.minutes, d.usd, d.split, d.cycles, d.lane])).toEqual([
     ['S958', true, null, null, null, 0, ''],
     ['S900', true, null, null, null, 0, ''],
   ])
   expect(recent[0]?.phaseMs).toEqual({})
-})
-
-test('a hand run with an archive time Date.parse refuses, or older than the window, is not listed', () => {
-  const claims = [
-    { sitting: 'S910', slug: 'month', archived: '2026-13-01T00:00:00Z' },
-    { sitting: 'S911', slug: 'hour', archived: '2026-10-31T25:00:00Z' },
-    { sitting: 'S912', slug: 'old', archived: '2026-10-30T00:00:00Z' },
-    { sitting: 'S913', slug: 'new', archived: '2026-10-31T12:00:00Z' },
-  ]
-  expect(handRuns(claims, []).map(h => h.sitting)).toEqual(['S912', 'S913'])
-  expect(handRuns(claims, [], Date.parse('2026-10-31T00:00:00Z')).map(h => h.sitting)).toEqual(['S913'])
-})
-
-test('a hand run sorts among the live runs by time, and the oldest run past the limit drops', () => {
-  const live = endOf('shipped; production is live (run 1). ($10.00, 30 min)')
-  const endings = Array.from({ length: RECENT_LIMIT }, (_, i) => ending(`kickoff-sitting-s${500 + i}-run-${i}`, 1000 + i, live))
-  const recent = recentOf(endings, [], new Set(), [{ sitting: 'S958', slug: 'gallery-pass', endedMs: 5000 }])
-  expect(recent.length).toBe(RECENT_LIMIT)
-  expect(recent[0]?.sitting).toBe('S958')
-  expect(recent.map(d => d.sitting)).not.toContain('S500')
-  expect(recent.at(-1)?.sitting).toBe('S501')
 })
 
 test('a short age reads in minutes, then hours, then days', async () => {

@@ -100,7 +100,7 @@ const OLD_PROGRESS = /^kickoff-sitting-(\d+)-.+?(?<!\.early)\.progress$/
  * archived before `sinceMs`: RECENT reads launcher runs only that far back, so
  * an older hand run would take the place of a newer launcher run.
  */
-export function handRuns(claims: readonly ArchivedClaim[], names: readonly string[], sinceMs = -Infinity): HandRun[] {
+function handRuns(claims: readonly ArchivedClaim[], names: readonly string[], sinceMs = -Infinity): HandRun[] {
   const launched = new Set<string>()
   for (const name of names) {
     const m = SITTING_PROGRESS.exec(name)
