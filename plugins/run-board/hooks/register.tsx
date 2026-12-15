@@ -59,17 +59,14 @@ import {
   newestRunDir,
   queueTree,
   noticeBoard,
-  sittingOf,
   NO_SOURCES,
   RECORD_NEWER,
   recordRead,
   STATUS_NEWER,
   statusRead,
   lanesOf,
-  recentCandidates,
   recentOf,
   handRuns,
-  RECENT_LIMIT,
   isObject,
   jsonObject,
   recentTotals,
@@ -82,7 +79,9 @@ import {
   laneRows,
   nowCell,
 } from './board'
-import type { ArchivedClaim, BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, RecordRead, Sources, Spend, TimelineCell } from './board'
+import { cachedRead, prune, runStore } from './run-store'
+import type { RunPort } from './run-store'
+import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads
@@ -483,105 +482,20 @@ function listingsOf($: EngineInterface): Listings {
 /** A file's mtime from its directory's listing, or null when the listing does not hold it. */
 const mtimeOf = async (ls: Listings, dir: string, name: string): Promise<number | null> => (await ls(dir)).get(name) ?? null
 
-/**
- * A read kept under `name` with the `key` it was read for: the kept value
- * while the key holds, else `run`'s answer, kept when it is not null. A call
- * whose key a read in flight already has awaits that read. A read that
- * rejects answers null, and null keeps nothing, so the next call reads again.
- */
-function cachedRead<T>(
-  cache: Map<string, { key: string; value: T }>,
-  inFlight: Map<string, Promise<T | null>>,
-  name: string,
-  key: string,
-  run: () => Promise<T | null>,
-): Promise<T | null> {
-  const hit = cache.get(name)
-  if (hit !== undefined && hit.key === key) return Promise.resolve(hit.value)
-  const running = inFlight.get(key)
-  if (running !== undefined) return running
-  const read = run()
-    .then(value => {
-      if (value !== null) cache.set(name, { key, value })
-      return value
-    })
-    .catch(() => null)
-    .finally(() => inFlight.delete(key))
-  inFlight.set(key, read)
-  return read
-}
+// Every run's record, running or ended, and what is kept of them between polls.
+const runs = runStore()
 
-/** Deletes each entry of `cache` whose name is not in `keep`, so a cache holds what the last poll read. */
-const prune = (cache: Map<string, unknown>, keep: ReadonlySet<string>): void => {
-  for (const name of [...cache.keys()]) if (!keep.has(name)) cache.delete(name)
-}
-
-// Progress files read for RECENT and BLOCKED, by name, kept while their mtime holds.
-const progressCache = new Map<string, { mtimeMs: number; text: string }>()
-// Records read for RECENT and BLOCKED, by run name, kept while their file's mtime holds.
-const recordCache = new Map<string, { mtimeMs: number; read: RecordRead }>()
-
-/**
- * The finished runs RECENT and BLOCKED read: the newest sittings', and each
- * brief's on `origin/main`, since a stop that waits for a person can be older
- * than every recent run. None that runs: a run truncates its file at start.
- * Each run's record is `<sources.log_dir>/<name>.run.json`, else what
- * `--print` prints for it; a run with neither, or with a newer record, is
- * not an ending. RECENT also lists each of `claims` with no progress file,
- * a sitting run by hand, no older than the oldest progress file read when
- * the candidate window is full.
- */
-async function readEndings(
-  $: EngineInterface,
-  ls: Listings,
-  dir: string,
-  sources: Sources,
-  ownerMs: number | null,
-  raw: RawStatus,
-  onMain: readonly string[],
-  claims: readonly ArchivedClaim[],
-): Promise<{ recent: Ended[]; endings: Ending[]; newer: string[]; picked: string[] }> {
-  const files = [...(await ls(dir))].map(([name, mtimeMs]) => ({ name, mtimeMs }))
-  // A failed listing reads as empty: with no file to check a claim against, no claim is a hand run.
-  const candidates = recentCandidates(files, raw.running.map(r => r.brief))
-  // A full window leaves older progress files unread, so a hand run older than the window's oldest is too.
-  const since = candidates.length < RECENT_LIMIT * 2 ? -Infinity : Math.min(...candidates.map(f => f.mtimeMs))
-  const hands = candidates.length === 0 ? [] : handRuns(claims, files.map(f => f.name), since)
-  const recordMtimes = await ls(sources.logDir)
-  const running = new Set(raw.running.map(r => `${baseName(r.brief)}.progress`))
-  const wanted = new Set(onMain.map(k => `${baseName(k)}.progress`))
-  const picked = new Map(candidates.map(f => [f.name, f]))
-  for (const f of files) if (wanted.has(f.name) && !running.has(f.name)) picked.set(f.name, f)
-  const endings: Ending[] = []
-  const newer: string[] = []
-  for (const f of picked.values()) {
-    const base = f.name.replace(/\.progress$/, '')
-    let hit = progressCache.get(f.name)
-    if (hit === undefined || hit.mtimeMs !== f.mtimeMs) {
-      hit = { mtimeMs: f.mtimeMs, text: await $.fs.read(`${dir}/${f.name}`).catch(() => '') }
-      progressCache.set(f.name, hit)
-    }
-    let read: RecordRead | null = null
-    // A record older than its progress file missed its last write: the progress file is the newer word.
-    const recordMs = recordMtimes.get(`${base}.run.json`)
-    if (recordMs !== undefined && recordMs >= f.mtimeMs) {
-      const known = recordCache.get(base)
-      if (known !== undefined && known.mtimeMs === recordMs) read = known.read
-      else {
-        const text = await $.fs.read(`${sources.logDir}/${base}.run.json`).catch(() => undefined)
-        read = text === undefined ? null : recordRead(text)
-        if (read !== null) recordCache.set(base, { mtimeMs: recordMs, read })
-      }
-    }
-    if (read === null || read.kind === 'none') read = await printedRecord($, ls, sources.main, dir, base, f.mtimeMs, ownerMs)
-    if (read?.kind === 'newer') newer.push(sittingOf(base).sitting)
-    if (read?.kind !== 'record') continue
-    endings.push({ base, text: hit.text, mtimeMs: f.mtimeMs, record: read.record })
+/** The run store's engine adapter: the poll's listings, `$.fs.read`, and `--print` run in the main checkout. */
+function enginePort($: EngineInterface, ls: Listings, main: string): RunPort {
+  return {
+    list: ls,
+    read: path => $.fs.read(path).catch(() => undefined),
+    print: (progress, brief) =>
+      $.process
+        .run(['node', `${main}/scripts/run-status.mjs`, '--print', progress, brief], { cwd: main, timeoutMs: 10000 })
+        .then(r => (r.exitCode === 0 ? r.stdout : undefined))
+        .catch(() => undefined),
   }
-  prune(progressCache, new Set(picked.keys()))
-  prune(recordCache, new Set([...picked.keys()].map(n => n.replace(/\.progress$/, ''))))
-  const bases = [...picked.keys()].map(n => n.replace(/\.progress$/, ''))
-  return { recent: recentOf(endings, raw.finished, new Set(claims.map(c => c.sitting)), hands), endings, newer, picked: bases }
 }
 
 /**
@@ -807,92 +721,6 @@ async function readBriefs($: EngineInterface, cwd: string, ownerMs: number | nul
 // seeds it, so loading the mod raises no toast for old runs.
 let seen: Set<number> | null = null
 
-// Records `--print` printed, by run name, each with the key it was printed
-// under: the progress file's mtime, the brief's path and mtime, and the
-// owner's mtime. A failed `--print` keeps no entry.
-const printCache = new Map<string, { key: string; value: RecordRead }>()
-// The `--print` in flight for each key, so an overlapping poll awaits it.
-const printInFlight = new Map<string, Promise<RecordRead | null>>()
-
-/**
- * The brief `--print` reads for the run named `base`, the first that exists:
- * `docs/briefs/<base>.md`, a directory brief's `docs/briefs/<base>/README.md`,
- * then the same two in the archive's `docs/archive/<name>/`, where the archive
- * keeps each brief under its name without `kickoff-sitting-`. Its mtime is
- * null when none exists, and `--print` then reads no brief.
- */
-async function briefOnDisk(ls: Listings, main: string, base: string): Promise<{ path: string; mtimeMs: number | null }> {
-  const archive = `${main}/docs/archive/${base.replace(/^kickoff-sitting-/, '')}`
-  const places: [string, string][] = [
-    [`${main}/docs/briefs`, `${base}.md`],
-    [`${main}/docs/briefs/${base}`, 'README.md'],
-    [archive, `${base}.md`],
-    [archive, 'README.md'],
-  ]
-  for (const [dir, file] of places) {
-    const mtimeMs = await mtimeOf(ls, dir, file)
-    if (mtimeMs !== null) return { path: `${dir}/${file}`, mtimeMs }
-  }
-  return { path: `${main}/docs/briefs/${base}.md`, mtimeMs: null }
-}
-
-/**
- * The record of a run with no record the board can read, from
- * `node <main>/scripts/run-status.mjs --print <progress> <brief>`, once per
- * key. A `--print` that exits non-zero, rejects, or prints no record of a
- * version the board knows or a newer one has failed, whatever its stdout
- * holds: null, and nothing is kept, so the next poll asks again.
- */
-async function printedRecord(
-  $: EngineInterface,
-  ls: Listings,
-  main: string,
-  dir: string,
-  base: string,
-  progressMs: number | null,
-  ownerMs: number | null,
-): Promise<RecordRead | null> {
-  if (ownerMs === null) return null
-  const brief = await briefOnDisk(ls, main, base)
-  return cachedRead(printCache, printInFlight, base, JSON.stringify([progressMs, brief.path, brief.mtimeMs, ownerMs]), async () => {
-    const r = await $.process.run(['node', `${main}/scripts/run-status.mjs`, '--print', `${dir}/${base}.progress`, brief.path], {
-      cwd: main,
-      timeoutMs: 10000,
-    })
-    const printed = r.exitCode === 0 ? recordRead(r.stdout) : null
-    return printed === null || printed.kind === 'none' ? null : printed
-  })
-}
-
-/**
- * Each running run's record, by brief: the file at its `run_record`, else
- * what `--print` prints for it, one run after another. A run whose record
- * has a version the board does not know reads `newer` and is not printed. A
- * run with neither is absent, and draws from status.json alone.
- */
-async function readRunningRecords(
-  $: EngineInterface,
-  ls: Listings,
-  main: string,
-  dir: string,
-  ownerMs: number | null,
-  raw: RawStatus,
-): Promise<Record<string, RecordRead>> {
-  const out: Record<string, RecordRead> = {}
-  for (const run of raw.running) {
-    const text = run.runRecord === undefined ? undefined : await $.fs.read(run.runRecord).catch(() => undefined)
-    const read = text === undefined ? null : recordRead(text)
-    if (read !== null && read.kind !== 'none') {
-      out[run.brief] = read
-      continue
-    }
-    const base = baseName(run.brief)
-    const printed = await printedRecord($, ls, main, dir, base, await mtimeOf(ls, dir, `${base}.progress`), ownerMs)
-    if (printed !== null) out[run.brief] = printed
-  }
-  return out
-}
-
 /**
  * The status.json the board draws from, or the notice it draws alone: the
  * file is newer than the board, or it, or its `sources`, is missing or
@@ -925,7 +753,16 @@ async function poll($: EngineInterface): Promise<void> {
     (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archivedClaims: [], planTitles: {} }),
   )
 
-  const records = await readRunningRecords($, ls, sources.main, dir, ownerMs, raw).catch(() => ({}))
+  const { records, endings, newer, window } = await runs.read(enginePort($, ls, sources.main), {
+    progressDir: dir,
+    recordDir: sources.logDir,
+    main: sources.main,
+    running: raw.running,
+    onMain: Object.keys(afters),
+  })
+  // A sitting run by hand has no progress file; RECENT lists one no older than the oldest it reads.
+  const hands = window === null ? [] : handRuns(archivedClaims, window.names, window.sinceMs)
+  const recent = recentOf(endings, raw.finished, new Set(archivedClaims.map(c => c.sitting)), hands)
   const tools: Record<string, string> = {}
   const marks: Record<string, string> = {}
   // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
@@ -958,14 +795,6 @@ async function poll($: EngineInterface): Promise<void> {
     isAsking = true
     readHealth($, sources.main, await $.clock.now())
   } else dropHealth()
-  const { recent, endings, newer, picked } = await readEndings($, ls, dir, sources, ownerMs, raw, Object.keys(afters), archivedClaims).catch(() => ({
-    recent: [] as Ended[],
-    endings: [] as Ending[],
-    newer: [] as string[],
-    picked: [] as string[],
-  }))
-  // The --print fallback keeps every run this poll read, running or not, a newer answer included.
-  prune(printCache, new Set([...raw.running.map(r => baseName(r.brief)), ...picked]))
   const now = await $.clock.now()
   const offset = $.process
     .run(['date', '+%z'], { timeoutMs: 5000 })

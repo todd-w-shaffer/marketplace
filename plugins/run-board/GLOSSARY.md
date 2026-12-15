@@ -30,3 +30,28 @@ The stuck sitting, or the red deploy run, that a held sitting traces back to. A 
 
 **Waits**:
 Every sitting a sitting launches after: those on its brief's `After:` line, the `--after` run the dispatcher names, and the run holding it off shared paths.
+
+## Run records
+
+**Run record**:
+What scripts/run-status.mjs derives for one run: its stage, phases, end and launch spans, in `<name>.run.json`. The launcher rewrites it after every progress line it writes.
+_Avoid_: status (status.json's word), summary
+
+**Progress file**:
+The launcher's own log of a run, `<name>.progress`, a line per step. The run record is derived from it.
+_Avoid_: log (the stream-json `<name>.log`)
+
+**Freshness**:
+Whether a run record can be drawn: a record older than its progress file missed its last write, and the board does not draw it.
+
+**Print fallback**:
+What `run-status.mjs --print <progress> <brief>` prints for a run whose record is missing, stale or of an old shape. It runs once per progress, brief and owner mtime.
+
+**Newer record**:
+A record whose version the board does not know. It draws no run, and the board says the record is newer than the board.
+
+**Ending**:
+A run that is not running, as the board read it: its progress file's text and mtime, and its record.
+
+**Run store**:
+The one reader of run records, for running and ended runs alike. It owns freshness, the print fallback, newer records, and what it keeps between polls, and reads through a port of three operations: list a directory, read a file, run `--print`.
