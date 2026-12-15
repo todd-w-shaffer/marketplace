@@ -15,8 +15,9 @@
 // Subcommands: commit, ship-begin, ship, record-session,
 // session-end, sweep, and report and stats, which are run by hand to read the
 // ledger back. The ship marker is lib/ship.js's: ship-run hands `ship --stdin`
-// the pushed range, and ship-begin and a bare `ship`, /ship's fallback, reach
-// the marker only through that module.
+// the pushed range. A bare `ship`, which ship-run calls when the session has
+// no open ship, and `ship-begin`, which opens an unrecorded ship by hand,
+// reach the marker only through that module.
 
 const fs = require('fs');
 const os = require('os');
@@ -690,9 +691,10 @@ async function cmdCommit(args) {
   process.stdout.write(costLine(s) + '\n');
 }
 
-// /ship's doc step commits without going through /commit, under the subject
-// lib/commit-format.js recognises, which the commit gate admits by too. A
-// ledger entry still wins over the subject (see cmdShip).
+// /ship's docs commit goes through `commit-run --ship-docs`, which records no
+// commit entry, under the subject lib/commit-format.js recognises, which the
+// commit gate admits by too. A ledger entry still wins over the subject (see
+// cmdShip).
 
 function cmdShipBegin() {
   const id = sessionId();

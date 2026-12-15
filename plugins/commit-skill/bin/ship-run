@@ -281,8 +281,8 @@ function changedSince(before, t) {
 
 /**
  * `token-ledger ship`'s block for the ship. This session's open ship on this branch hands the ledger its pushed range
- * and closes once the ledger has recorded it; with none open, the ledger finds the range itself, as /ship's fallback
- * does. Null when the ledger is missing or fails, which leaves the ship open.
+ * and closes once the ledger has recorded it; with none open, a bare `token-ledger ship` finds the range itself. Null
+ * when the ledger is missing or fails, which leaves the ship open.
  */
 function shipCost(root, session, branch) {
   if (!(session && ship.openShip(root, session, branch))) return ledger(['ship']);
