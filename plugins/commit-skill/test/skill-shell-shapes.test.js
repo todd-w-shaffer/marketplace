@@ -43,5 +43,7 @@ test('the ship skill pushes through ship-run in the background, with separate ca
   assert.match(text, /one Bash call to `ship-run`/);
   assert.match(text, /`run_in_background: true`/);
   assert.match(text, /`ship-run --finish`/);
+  assert.match(text, /^commit-run --ship-docs <path>\.\.\. <<'EOF'$/m);
+  assert.doesNotMatch(text, /`git (add|commit)\b/);
   assert.match(text, /`token-ledger ship-begin` as its own Bash call/);
 });

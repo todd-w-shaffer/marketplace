@@ -22,6 +22,10 @@ _Avoid_: before (ship-run's per-push field), the target's sha at any other momen
 The commits a ship's landings carried, oldest first, across the code push and `--finish`'s push. It is what the ledger prices.
 _Avoid_: base..HEAD (which also spans commits a rebase pulled in)
 
+**Docs commit**:
+The one commit a ship makes itself: step 6's sync of the docs its push made stale, under the subject `docs(<scope>): sync with …` (`lib/commit-format.js`). It goes through `commit-run --ship-docs` alone, which records no cost of its own: the ship's entry prices it, its spend in the ship's overhead. The gate admits it under the ship-docs token.
+_Avoid_: docs sync (the step, not the commit)
+
 **Open ship**:
 A ship of this session and branch whose first push has run and whose cost is not yet recorded. It stays open across a refused push and a rerun, and closes when the ledger records its cost.
 

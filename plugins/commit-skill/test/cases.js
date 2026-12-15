@@ -33,10 +33,9 @@ const NOT_SHIP_DOCS = [
 // template there and the matcher cannot drift apart unnoticed.
 function shipDocsSubjects() {
   const skill = fs.readFileSync(path.join(__dirname, '..', 'skills', 'ship', 'SKILL.md'), 'utf8');
-  // The subject is the first line of the code block after step 6's
-  // "Commit with the message format:".
-  const after = skill.slice(skill.indexOf('Commit with the message format:'));
-  const template = /```\n(.+)\n/.exec(after)?.[1];
+  // The subject is the message's first line, after step 6's
+  // `commit-run --ship-docs` line in its code block.
+  const template = /^commit-run --ship-docs .*<<'EOF'\n(.+)\n/m.exec(skill)?.[1];
   assert.ok(template, 'ship SKILL.md step 6 shows no docs commit subject');
   const filled = template.replace(/<[^>]+>$/, 'add a.txt');
   if (!filled.includes('(<scope>)')) return [filled];

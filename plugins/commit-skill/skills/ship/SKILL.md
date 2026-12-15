@@ -166,24 +166,23 @@ Make all edits using the Edit tool. Prefer surgical `old_string → new_string` 
 
 ### 6. Commit documentation updates
 
-If any files were changed in steps 3-4:
-
-1. Stage only the documentation/memory files that were updated.
-2. Commit with the message format:
+If any files were changed in steps 3-4, commit them with one Bash call to `commit-run --ship-docs`, naming only the documentation and memory files you updated and passing the message on stdin:
 
 ```
+commit-run --ship-docs <path>... <<'EOF'
 docs(<scope>): sync with <description from the code commit>
 
 Changes:
   <file> — <what was updated and why>
+EOF
 ```
 
    - Take the scope and description from the code commit's subject (`feat(cli): add --dry-run flag` gives `docs(cli): sync with add --dry-run flag`). If the code commit had no scope, write `docs: sync with …`. If several code commits were pushed, describe the one the docs changes follow from.
-   - Keep `sync with` word for word. token-ledger recognises /ship's own docs commit by that phrase, and in a repository with the commit gate installed (`commit-gate install`) git admits /ship's docs commit only under a subject the two recognise alike (`lib/commit-format.js`).
+   - Keep `sync with` word for word. `--ship-docs` refuses any other subject before it stages anything, token-ledger recognises /ship's docs commit by that phrase, and in a repository with the commit gate installed (`commit-gate install`) git admits /ship's docs commit only under that subject (`lib/commit-format.js`).
    - The subject stays under 70 characters. If it runs over, shorten the description, not the scope.
    - Never include `Co-Authored-By` lines, the same rule /commit follows.
 
-3. Push the documentation commit with step 6's `ship-run --finish` call below.
+`--ship-docs` runs no build and prints no Cost line: step 8's rollup prices the docs commit. It stages and commits; run nothing else around it. If the worktree isolation guard refuses the call as too complex to verify, write the message to a file and run the same `commit-run` with `< <file>` in place of the heredoc. A refused commit leaves the paths staged: fix the message and run it again with the same paths.
 
 If no files needed updating, skip the commit, not the call: run `ship-run --finish` regardless, since it runs steps 7 and 8 too.
 
