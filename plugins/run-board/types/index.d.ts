@@ -164,6 +164,8 @@ export type Block = {
   holds: Held[]
   next: string
   endedMs: number
+  /** When the root's run finished, from its progress file's finish line, else `endedMs`; null for a stopped node with no ending. */
+  finishedMs: number | null
   plan: PlanCost
   /** How many times the sitting launched, from its `.launches` file, or null without one. */
   launches: number | null

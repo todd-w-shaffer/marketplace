@@ -916,7 +916,7 @@ export function buildBoard(
   } = {},
 ): Board {
   const { loop = null, tools = {}, cycles = {}, utcOffset = '', spend = null, afters = {}, plans = null } = extra
-  const { blocks, drawn } = blockedOf({
+  const { blocks, drawn, sittings } = blockedOf({
     raw,
     endings: extra.endings ?? [],
     afters,
@@ -1027,8 +1027,8 @@ export function buildBoard(
       records: extra.records ?? {},
       endings: extra.endings ?? [],
       blocks,
+      sittings,
       onDeck,
-      afters,
       median: medianMinutes(recent),
       now,
       utcOffset,
@@ -1145,8 +1145,8 @@ function offsetMinutes(utcOffset: string): number | null {
  * the same paths. A wait that is itself queued or a `ready` brief projects
  * first, whatever its entry. An `After:` sitting that is not
  * running, queued or on `origin/main` waits on nothing; one that is but has
- * no bar leaves the brief undrawn. Every queued entry whose `cause` names a
- * hold, and every brief BLOCKED holds, counts once toward `held`.
+ * no bar leaves the brief undrawn. Every sitting `sittingsOf` finds held
+ * counts once toward `held`.
  */
 export function timelineOf(input: {
   raw: RawStatus
@@ -1156,14 +1156,15 @@ export function timelineOf(input: {
   records: Readonly<Record<string, RecordRead>>
   endings: readonly Ending[]
   blocks: readonly Block[]
+  /** Each live sitting's state and waits, as `sittingsOf` gives them. */
+  sittings: Readonly<Record<string, SittingState>>
   onDeck: readonly Deck[]
-  afters: Readonly<Record<string, string[]>>
   /** RECENT's median run time in minutes, or null when no run is timed. */
   median: number | null
   now: number
   utcOffset: string
 }): Timeline {
-  const { raw, records, endings, blocks, onDeck, afters, median, now } = input
+  const { raw, records, endings, blocks, sittings, onDeck, median, now } = input
   const startMs = now - TIMELINE_BACK_MS
   const endMs = now + TIMELINE_AHEAD_MS
   const medianMs = median === null ? null : median * MINUTE_MS
@@ -1270,31 +1271,22 @@ export function timelineOf(input: {
     if (u.tone === 'running') ends.set(u.sitting, u.endMs)
   }
 
-  // What BLOCKED holds and what a cause holds, each once.
-  const held = new Set<string>(blocks.flatMap(k => k.holds.map(h => h.sitting)))
-  for (const q of raw.queued) if (q.cause != null && holdsEntry(q.cause)) held.add(sittingOf(q.brief).sitting)
+  const held = Object.values(sittings).filter(k => k.state === 'held').length
 
   if (medianMs !== null) {
     const free = new Map(slots.map(k => [k, now]))
     for (const p of placed) if (p.bar.tone === 'running') free.set(p.slot, Math.max(free.get(p.slot) ?? now, p.bar.endMs))
-    const live = new Set([
-      ...raw.running.map(r => sittingOf(r.brief).sitting),
-      ...raw.queued.map(q => sittingOf(q.brief).sitting),
-      ...Object.keys(afters).map(k => sittingOf(k).sitting),
-      ...onDeck.map(d => d.sitting),
-    ])
+    const live = new Set([...Object.keys(sittings), ...onDeck.map(d => d.sitting)])
     type Pending = { sitting: string; after: readonly string[]; tone: BarTone }
-    // A block root is stuck, so it has no projected end and nothing after it projects.
-    const stuck = new Set(blocks.map(k => k.sitting))
-    // An entry held off a run's paths starts no earlier than that run's end, so the run counts as a wait.
+    // A held or stuck sitting has no projected end and nothing after it projects.
+    // An entry held off a run's paths starts no earlier than that run's end: the run is one of its waits.
     const pending: Pending[] = [
       ...[...raw.queued]
         .sort((a, b) => a.entry - b.entry)
-        .filter(q => !held.has(sittingOf(q.brief).sitting) && !stuck.has(sittingOf(q.brief).sitting))
-        .map(q => {
-          const peer = q.cause == null ? null : pathsPeer({ reason: q.reason, cause: q.cause })
-          const after = waitsOf(afters[briefKey(q.brief)] ?? [], q.cause)
-          return { sitting: sittingOf(q.brief).sitting, after: peer === null ? after : [...after, peer], tone: 'queued' as BarTone }
+        .map(q => sittingOf(q.brief).sitting)
+        .flatMap(sitting => {
+          const k = sittings[sitting]
+          return k === undefined || k.state === 'held' || k.state === 'stuck' ? [] : [{ sitting, after: k.waits, tone: 'queued' as BarTone }]
         }),
       ...onDeck.filter(d => d.mode === 'ready').map(d => ({ sitting: d.sitting, after: afterSittings(d.after), tone: 'deck' as BarTone })),
     ]
@@ -1328,22 +1320,9 @@ export function timelineOf(input: {
     for (const n of pending) project(n)
   }
 
-  // The oldest decision stop, from its finish to now. A sitting's ending is
-  // the one blockedOf reads: its newest by mtime that did not go live.
-  const endingOf = new Map<string, Ending>()
-  for (const e of endings) {
-    if (e.record.end === null || e.record.end.live) continue
-    const { sitting } = sittingOf(e.base)
-    const known = endingOf.get(sitting)
-    if (known === undefined || known.mtimeMs < e.mtimeMs) endingOf.set(sitting, e)
-  }
+  // The oldest decision stop, from its finish to now. A stopped node with no ending has no finish to draw from.
   const stops = blocks
-    // A stopped node with no ending has no finish to draw from.
-    .filter(k => k.kind === 'decision' && !(k.nodeNext !== null && !endingOf.has(k.sitting)))
-    .map(k => {
-      const e = endingOf.get(k.sitting)
-      return { sitting: k.sitting, sinceMs: (e === undefined ? null : finishedAt(e.text)) ?? k.endedMs }
-    })
+    .flatMap(k => (k.kind === 'decision' && k.finishedMs !== null ? [{ sitting: k.sitting, sinceMs: k.finishedMs }] : []))
     .sort((a, b) => a.sinceMs - b.sinceMs)
   const oldest = stops[0]
   const you =
@@ -1351,8 +1330,8 @@ export function timelineOf(input: {
       ? null
       : bar(`${oldest.sitting} ? ${elapsed(oldest.sinceMs, now)}${stops.length > 1 ? ` +${stops.length - 1}` : ''}`, 'stopped', oldest.sinceMs, now)
 
-  const heldMs = medianMs === null ? null : held.size * medianMs
-  const heldLabel = held.size === 0 ? '' : `${held.size} held${heldMs === null ? '' : ` · ~${hoursMinutes(heldMs / MINUTE_MS)}`}`
+  const heldMs = medianMs === null ? null : held * medianMs
+  const heldLabel = held === 0 ? '' : `${held} held${heldMs === null ? '' : ` · ~${hoursMinutes(heldMs / MINUTE_MS)}`}`
 
   const shift = (offsetMinutes(input.utcOffset) ?? 0) * MINUTE_MS
   const hours: Timeline['hours'] = []
@@ -1374,7 +1353,7 @@ export function timelineOf(input: {
         .sort((a, b) => a.startMs - b.startMs),
     })),
     you,
-    held: { label: heldLabel, count: held.size, ms: heldMs },
+    held: { label: heldLabel, count: held, ms: heldMs },
   }
 }
 
@@ -2417,13 +2396,17 @@ function queueModel(input: QueueInput): {
   const candidates = [...new Set([...queued.keys(), ...onMain.keys(), ...stuck.keys()])].filter(s => !running.has(s))
   for (const s of candidates) heldBy(s, new Set())
   const sittings: Record<string, SittingState> = {}
-  for (const s of running) sittings[s] = { state: 'running', root: null, waits: afterOf(s) }
-  for (const s of candidates) {
-    const root = held.get(s) ?? null
+  const waitsOfSitting = (s: string): string[] => {
     const q = queued.get(s)
     const peer = q === undefined ? null : pathsPeer(q)
     const waits = afterOf(s)
-    if (peer !== null && !waits.includes(peer)) waits.push(peer)
+    return peer === null || waits.includes(peer) ? waits : [...waits, peer]
+  }
+  for (const s of running) sittings[s] = { state: 'running', root: null, waits: waitsOfSitting(s) }
+  for (const s of candidates) {
+    const root = held.get(s) ?? null
+    const q = queued.get(s)
+    const waits = waitsOfSitting(s)
     const state: SittingState['state'] = root !== null ? 'held' : stuck.has(s) ? 'stuck' : q !== undefined ? 'waiting' : 'unqueued'
     sittings[s] = { state, root: state === 'stuck' ? s : root, waits }
   }
@@ -2431,8 +2414,9 @@ function queueModel(input: QueueInput): {
 }
 
 /**
- * The BLOCKED card: one block per root cause, most held first, and every
- * sitting the card draws, none of which the queue tree draws as an unqueued brief.
+ * The BLOCKED card: one block per root cause, most held first, every
+ * sitting the card draws, none of which the queue tree draws as an unqueued
+ * brief, and the `sittingsOf` answer the card is drawn from.
  *
  * Which sittings are stuck and what holds each is `sittingsOf`'s answer. A
  * stuck sitting that is held is a hold under its root, never a root of its
@@ -2451,7 +2435,7 @@ export function blockedOf(input: {
   liveDeploy?: string
   /** Each sitting's plan cost, or null when scripts/plan-costs.mjs could not be read. */
   plans?: Readonly<Record<string, number>> | null
-}): { blocks: Block[]; drawn: Set<string> } {
+}): { blocks: Block[]; drawn: Set<string>; sittings: Record<string, SittingState> } {
   const { handoffs = {}, deployStages = {}, plans = null } = input
   const { sittings, stuck, queued, slugOf, afterOf } = queueModel(input)
   const roots = new Map<string, string[]>()
@@ -2479,7 +2463,7 @@ export function blockedOf(input: {
   blocks.sort((a, b) => b.holds.length - a.holds.length || b.endedMs - a.endedMs)
   const drawn = new Set<string>()
   for (const b of blocks) for (const s of [b.sitting, ...b.holds.map(h => h.sitting)]) drawn.add(s)
-  return { blocks, drawn }
+  return { blocks, drawn, sittings }
 }
 
 /**
@@ -2588,7 +2572,10 @@ function blockWords(
   const strip = info?.end === undefined ? [] : stripOf(info.text, kind, deployStages[run] ?? '')
   const broke = strip.find(p => p.state === 'broke')?.stage
   const pushed = strip.some(p => p.stage === 'push' && p.state === 'done')
-  const base = { kind, sitting: root, slug: info?.slug ?? '', strip, holds, endedMs: info?.mtimeMs ?? 0 }
+  const endedMs = info?.mtimeMs ?? 0
+  // A stopped node with no ending has no finish.
+  const finishedMs = info === undefined ? endedMs : info.end === undefined ? null : (finishedAt(info.text) ?? endedMs)
+  const base = { kind, sitting: root, slug: info?.slug ?? '', strip, holds, endedMs, finishedMs }
   if (kind === 'deploy-red') {
     const releases = holds.length === 0 ? '' : holds.length === 1 ? ' and releases the one it holds' : ` and releases all ${holds.length}, in order`
     return {
