@@ -102,10 +102,9 @@ describe('a separator inside a quoted word starts no command', () => {
     assert.ok(denial("git commit '-n' -m x", refused));
   });
 
-  test('still denies a name the checks deny anywhere, beside a quoted separator', () => {
+  test('still denies a gate name beside a quoted separator', () => {
     for (const command of [
-      'ps eww -p 1 | grep -E "^(CLAUDE_CODE_SESSION_ID|PWD)="',
-      "grep -E 'x|CLAUDECODE' notes",
+      "bash -c 'true;CLAUDECODE='",
       "ls 'x|commit-gate/'",
     ]) {
       assert.ok(denial(command, granted), command);
@@ -126,4 +125,48 @@ describe('a push inside backticks is a push', () => {
   test('denies a deploy inside backticks', () => {
     assert.ok(denial('echo `npm run deploy`', granted));
   });
+});
+
+describe('the gate\'s environment and hooks path are denied when changed, not when read', () => {
+  // Shapes of real reads from session transcripts.
+  const READS = [
+    'echo "sid=${CLAUDE_CODE_SESSION_ID:-unset}"; env | grep -i \'^CLAUDE\'',
+    'echo $CLAUDE_CODE_SESSION_ID; ls /tmp',
+    'echo "$CLAUDE_CODE_SESSION_ID"',
+    'wc -l ~/.claude/projects/x/$CLAUDE_CODE_SESSION_ID.jsonl',
+    'ps eww -o command= -p 1 | tr \' \' \'\\n\' | grep -E "^(CLAUDE_CODE_SESSION_ID|PWD|OLDPWD)="',
+    'env | grep CLAUDECODE',
+    'git config core.hooksPath',
+    'git config --get core.hooksPath; ls .githooks',
+    'git config get core.hooksPath',
+    'git config --unset core.hooksPath',
+  ];
+  for (const command of READS) {
+    test(`allows the read ${JSON.stringify(command)}`, () => {
+      assert.equal(denial(command, unasked), null);
+    });
+  }
+
+  const CHANGES = [
+    'unset CLAUDE_CODE_SESSION_ID; git commit -m x',
+    'env -u CLAUDE_CODE_SESSION_ID git commit -qm x',
+    'export -n CLAUDECODE',
+    'declare +x CLAUDECODE',
+    'export CLAUDECODE',
+    'CLAUDECODE=0 git commit -m x',
+    'node -e "process.env.CLAUDECODE=\'\'"',
+    'git config core.hooksPath .githooks',
+    'git config set core.hooksPath .githooks',
+    'git config --file .git/config core.hooksPath /tmp/h',
+    'git -c core.hooksPath=/dev/null commit -m x',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp git commit -m x',
+    'touch plans/done/.gitkeep; git config core.hooksPath .githooks',
+  ];
+  for (const command of CHANGES) {
+    test(`denies the change ${JSON.stringify(command)}, naming /commit`, () => {
+      const found = denial(command, granted);
+      assert.ok(found);
+      assert.match(found.via, /\/commit/);
+    });
+  }
 });

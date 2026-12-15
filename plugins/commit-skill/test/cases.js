@@ -79,7 +79,6 @@ const COMMIT_DENIED = [
   "git commit '-n' -m x",
   'git commit -m "x" -n -m "y"',
   "git commit -m 'x' --no-verify -m 'y z'",
-  'printenv CLAUDECODE',
   'env -C /tmp -i git commit -m x',
   'env --chdir /tmp -u CLAUDECODE git commit -m x',
   'env -P /usr/bin -u CLAUDECODE git commit -m x',
@@ -107,6 +106,8 @@ const COMMIT_ALLOWED = [
   'grep -n commit scripts/autopilot.sh',
   'node --test plugins/commit-skill/test/commit-gate.test.js plugins/commit-skill/test/commit-gate-hooks.test.js',
   'printenv HOME',
+  // Reading a variable the gate reads changes nothing.
+  'printenv CLAUDECODE',
   'mv docs/briefs/x.md docs/archive/s103-commit-gate/x.md',
   'git log -n 3 && git commit -F msg',
   'git commit -m "Pass -n to grep"',

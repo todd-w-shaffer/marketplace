@@ -9,10 +9,14 @@
 // Denies a Bash command that would skip the gate:
 // - `--no-verify`, an abbreviation of it, or `-n` on a `git commit`, which skip
 //   commit-msg;
-// - `core.hooksPath` anywhere, which points git at another hooks directory;
+// - `core.hooksPath` given a value, which points git at another hooks
+//   directory: `git -c core.hooksPath=…`, a `git config` call that sets it,
+//   or a GIT_CONFIG_* variable that names it. Reading it is no change;
 // - a path component `commit-gate/`, the token directory;
-// - `CLAUDECODE` or `CLAUDE_CODE_SESSION_ID` anywhere, which the stub and
-//   `check` read, and `env -i`, which clears both without naming them;
+// - a change to `CLAUDECODE` or `CLAUDE_CODE_SESSION_ID`, which the stub and
+//   `check` read: an assignment, or `unset`, `export`, `declare`, their kin or
+//   `env` naming either where a command starts; and `env -i`, which clears
+//   both without naming them. `echo $CLAUDECODE` and `printenv` only read;
 // - this script's mint, guard, install and uninstall, which are on the
 //   session's PATH;
 // - a PATH assignment on a line with a `git commit`, which would put a fake
@@ -49,8 +53,8 @@ const ENV_CLEAR = new RegExp(
 // A quoted word with no whitespace is kept, so a quoted flag is still read,
 // but a separator in it is a literal, not a command start: `grep -E 'a|ship-run'`
 // runs no ship-run. Each such separator reads as `,`, neither a separator nor
-// a word character, so a name the checks deny anywhere is still read beside
-// it. A double-quoted word with `$(` or a backtick runs a command inside the
+// a word character, so a name the checks deny (`commit-gate/`, `CLAUDECODE=`)
+// is still read beside it. A double-quoted word with `$(` or a backtick runs a command inside the
 // quotes, so it keeps its separators. The quoted strings
 // are read in one pass from left to right, so the text between two of them is
 // never taken for a third.
@@ -72,6 +76,20 @@ const WORD_END = `(?=${SP}|[;&|)<>\`]|$)`;
 // names a directory, not the verb.
 const GIT_VALUED = '(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env)';
 const GIT_OPTION = `(?:${GIT_VALUED}${SP}+\\S+|(?!${GIT_VALUED}(?:\\s|$))-\\S*)`;
+// The variables the stub and `check` read. A change is an assignment (a `$`
+// before the name reads it), or a command that changes the environment
+// naming one where a command starts.
+const GATE_VARS = '(?:CLAUDECODE|CLAUDE_CODE_SESSION_ID)';
+const GATE_VAR_SET = new RegExp(`(^|[^A-Za-z0-9_$])${GATE_VARS}\\+?=`, 'm');
+const GATE_VAR_CHANGE = new RegExp(`(?:^|[;&|(\`\\n])${SP}*(?:(?:then|do|else|!|\\{)${SP}+)*`
+  + `(?:unset|export|declare|typeset|local|readonly|env)(?=${SP})[^;&|()\`\\n]*[^A-Za-z0-9_$]${GATE_VARS}(?![A-Za-z0-9_])`, 'm');
+// core.hooksPath given a value: a key=value pair (`git -c`,
+// GIT_CONFIG_PARAMETERS), the value of a GIT_CONFIG_KEY assignment, or a
+// `git config` call with a word after the key that is neither an option nor a
+// redirect.
+const HOOKS_PATH_SET = /=["']?core\.hookspath|core\.hookspath["']?=/im;
+const HOOKS_PATH_CONFIG = new RegExp(`(^|[^A-Za-z0-9_-])git(?:${SP}+${GIT_OPTION})*${SP}+config(?=${SP})[^;&|\\n]*`
+  + `${SP}["']?core\\.hookspath["']?${SP}+(?![0-9]*[<>])[^-\\s;&|<>]`, 'im');
 const PUSHES = new RegExp(
   `(^|[^A-Za-z0-9_-])git(?:${SP}+${GIT_OPTION})*${SP}+push${WORD_END}[^|;&\\n]*`, 'gm');
 // `ship-run` pushes in its own child processes, which no hook sees, so the
@@ -104,9 +122,9 @@ function denial(command, room) {
   // flag on the same line is not read as the commit's.
   const commits = (shell.match(COMMITS) || []).join('\n');
   if (commits && SKIP_FLAG.test(commits)) return deny('--no-verify and -n skip the git hook');
-  if (/core\.hookspath/i.test(shell)) return deny('core.hooksPath moves the git hooks');
+  if (HOOKS_PATH_SET.test(shell) || HOOKS_PATH_CONFIG.test(shell)) return deny('core.hooksPath moves the git hooks');
   if (/(^|[^A-Za-z0-9_.-])commit-gate\//m.test(shell)) return deny("the token directory is the hooks' alone");
-  if (/(^|[^A-Za-z0-9_])(CLAUDECODE|CLAUDE_CODE_SESSION_ID)([^A-Za-z0-9_]|$)/m.test(shell)) {
+  if (GATE_VAR_SET.test(shell) || GATE_VAR_CHANGE.test(shell)) {
     return deny('the git hook reads CLAUDECODE and CLAUDE_CODE_SESSION_ID');
   }
   if (ENV_CLEAR.test(shell)) return deny('env -i clears CLAUDECODE, which the git hook reads');
