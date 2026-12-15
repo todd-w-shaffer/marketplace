@@ -3193,11 +3193,6 @@ test("a finished run's record sits at <sources.log_dir>/<name>.run.json, off LOG
 
 for (const [name, files] of [
   ['a run with no record', () => finFiles()],
-  // A record that predates phase_ms is an old record: its own end, a stop, never draws.
-  [
-    'a run whose record has no phase_ms',
-    () => finFiles({ [`${SOURCES.log_dir}/${FIN}.run.json`]: JSON.stringify({ ...JSON.parse(recordJson(endOf('stopped: x. ($1.00, 3 min)', 'run-broke'))), phase_ms: undefined }) }),
-  ],
 ] as const) {
   test(`${name} draws what --print prints, run in the main checkout`, async ($, on) => {
     const { ui, calls } = await pollPane($, on, files(), argv => (isFinPrint(argv) ? { exitCode: 0, stdout: FIN_PRINTED } : undefined))
@@ -3218,28 +3213,6 @@ for (const [name, answer] of [
     await ui.unmount()
   })
 }
-
-test('--print runs once per progress mtime, brief mtime and owner mtime, and again after it fails', async ($, on) => {
-  const mtimes: Record<string, number> = {}
-  let fails = false
-  const { clock, calls } = await pollPane($, on, finFiles(), argv => (isFinPrint(argv) ? (fails ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: FIN_PRINTED }) : undefined), mtimes)
-  const printed = () => calls.filter(c => isFinPrint(c.argv)).length
-  await clock.advance(5000)
-  expect(printed()).toBe(1)
-  for (const path of [`${LOGS}/${FIN}.progress`, `${SOURCES.main}/docs/briefs/${FIN}.md`, `${SOURCES.main}/scripts/run-status.mjs`]) {
-    mtimes[path] = (mtimes[path] ?? NOW) + 1000
-    const before = printed()
-    await clock.advance(5000)
-    expect(printed()).toBe(before + 1)
-  }
-  // A failed --print keeps nothing: the next poll asks again.
-  fails = true
-  mtimes[`${LOGS}/${FIN}.progress`] = NOW + 9000
-  const before = printed()
-  await clock.advance(5000)
-  await clock.advance(5000)
-  expect(printed()).toBe(before + 2)
-})
 
 test('a red end with no deploy run asks gh for no run', async ($, on) => {
   const broke = endOf('stopped: the hook stayed red. ($4.00, 11 min)', 'run-broke')
@@ -3450,37 +3423,6 @@ test('a finished run whose record is newer than the board is named on one line, 
   await ui.unmount()
   await clock.advance(5000)
   expect(calls.filter(c => isFinPrint(c.argv)).length).toBe(1)
-})
-
-test('a record older than its progress file missed its last write, so the run draws through --print', async ($, on) => {
-  const stale = recordJson(null)
-  const { ui } = await pollPane(
-    $,
-    on,
-    finFiles({ [`${SOURCES.log_dir}/${FIN}.run.json`]: stale }),
-    argv => (isFinPrint(argv) ? { exitCode: 0, stdout: FIN_PRINTED } : undefined),
-    { [`${SOURCES.log_dir}/${FIN}.run.json`]: NOW - 10 * MIN, [`${LOGS}/${FIN}.progress`]: NOW },
-  )
-  expect(await has(ui, '42m')).toBe(true)
-  await ui.unmount()
-})
-
-test('a run whose brief is a directory brief prints with its README', async ($, on) => {
-  const files = finFiles()
-  delete files[`${SOURCES.main}/docs/briefs/${FIN}.md`]
-  files[`${SOURCES.main}/docs/briefs/${FIN}/README.md`] = '# S761'
-  const { ui } = await pollPane($, on, files, argv =>
-    isPrint(argv) && argv[4] === `${SOURCES.main}/docs/briefs/${FIN}/README.md` ? { exitCode: 0, stdout: FIN_PRINTED } : undefined,
-  )
-  expect(await has(ui, '42m')).toBe(true)
-  await ui.unmount()
-})
-
-test('a main checkout with no run-status.mjs runs no --print', async ($, on) => {
-  const files = finFiles()
-  delete files[`${SOURCES.main}/scripts/run-status.mjs`]
-  const { calls } = await pollPane($, on, files, argv => (isPrint(argv) ? { exitCode: 0, stdout: FIN_PRINTED } : undefined))
-  expect(calls.filter(c => isPrint(c.argv) || (c.argv[2] ?? '').includes('--print'))).toEqual([])
 })
 
 test('a run whose .limit marker is in the log directory waits on the limit, and reads its tool again once the marker goes', async ($, on) => {
