@@ -309,7 +309,7 @@ test('--to-default with no default branch to find exits 2 naming set-head', (t) 
   assert.match(r.stderr, /git remote set-head origin -a/);
 });
 
-test('a refused run then a landed one keeps the first ship-begin marker', (t) => {
+test('a refused run then a landed one keeps the ship the first run opened', (t) => {
   const { shipRun, commit, hook, marker } = setup(t);
   commit('a.txt');
   hook('exit 1');
@@ -319,7 +319,8 @@ test('a refused run then a landed one keeps the first ship-begin marker', (t) =>
   hook('exit 0');
   const r = shipRun();
   assert.equal(r.json.outcome, 'landed', r.stdout);
-  assert.deepEqual(marker(), first);
+  // The same ship, now with its landing recorded.
+  assert.deepEqual(marker(), { ...first, pushed: r.json.commits.map((c) => c.sha) });
 });
 
 test('a rerun after a landed push, the ship still open, answers landed', (t) => {
@@ -332,6 +333,60 @@ test('a rerun after a landed push, the ship still open, answers landed', (t) => 
   assert.equal(r.json.outcome, 'landed');
   assert.equal(r.json.before, before);
   assert.deepEqual(r.json.commits.map((c) => c.sha), [head]);
+});
+
+test('a landing records its base and commits, oldest first, in the open ship', (t) => {
+  const { repo, sb, shipRun, commit, marker } = setup(t);
+  const before = sb.git(repo, 'rev-parse', 'origin/main');
+  const a = commit('a.txt');
+  const b = commit('b.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  assert.equal(marker().base, before);
+  assert.deepEqual(marker().pushed, [a, b]);
+  assert.equal(marker().ref, 'origin/main');
+  const r = shipRun();
+  assert.equal(r.json.outcome, 'landed', 'a rerun reports the recorded landing');
+  assert.deepEqual(r.json.commits, [{ sha: a, subject: 'add a.txt' }, { sha: b, subject: 'add b.txt' }]);
+  assert.equal(r.json.before, before);
+});
+
+test('a rebased landing records git\'s pre-push sha as the base, and none of the commits the rebase pulled in', (t) => {
+  const { sb, shipRun, commit, pkg, teammate, marker, remoteSha } = setup(t);
+  pkg({ 'check:push': 'true' });
+  commit('a.txt');
+  teammate('t.txt');
+  const theirs = remoteSha();
+  const r = shipRun();
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.equal(marker().base, theirs);
+  assert.deepEqual(marker().pushed, r.json.commits.map((c) => c.sha));
+  assert.equal(marker().pushed.length, 2, 'package.json and a.txt, rebased');
+  assert.equal(sb.git(path.join(sb.root, 'teammate'), 'rev-parse', 'HEAD'), theirs);
+});
+
+test('a published branch records no base, and its own commits', (t) => {
+  const { repo, sb, shipRun, commit, marker } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  const head = commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  assert.equal(marker().base, null);
+  assert.deepEqual(marker().pushed, [head]);
+  assert.equal(marker().ref, 'origin/feature');
+});
+
+test('--finish adds its landing to the pushed range, which stays open while the ledger cannot price it', (t) => {
+  const { repo, sb, shipRun, commit, marker } = setup(t);
+  const before = sb.git(repo, 'rev-parse', 'origin/main');
+  const a = commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  const docs = commit('README', 'docs\n');
+  // No transcript in the sandbox: token-ledger ship fails, so the ship stays open.
+  const r = shipRun(['--finish']);
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.equal(r.json.ship_cost, null);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [docs]);
+  assert.equal(marker().base, before);
+  assert.deepEqual(marker().pushed, [a, docs]);
 });
 
 /** A transcript line for the session, so `token-ledger ship` has spend to bill. */

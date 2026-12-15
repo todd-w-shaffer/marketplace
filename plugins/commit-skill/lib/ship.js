@@ -90,6 +90,43 @@ function openShip(repo, session, branch) {
   return m && m.session === session && m.branch === branch ? m : null;
 }
 
+/**
+ * Opens `repo`'s ship to `target` (findTarget's), recorded: its base is the target's sha for now, and its pushed
+ * range starts empty. Each landing then records itself (recordLanding).
+ */
+function begin(repo, session, branch, target, cwd = repo) {
+  const markers = readMarkers();
+  markers[repo] = {
+    ref: target.ref,
+    base: gitOut(['rev-parse', '--verify', '--quiet', `refs/remotes/${target.ref}`], cwd),
+    branch,
+    session,
+    ts: new Date().toISOString(),
+    pushed: [],
+  };
+  writeMarkers(markers);
+  return markers[repo];
+}
+
+/** Whether `marker` holds a pushed range; one without is an unrecorded ship. */
+function isRecorded(marker) {
+  return Boolean(marker) && Array.isArray(marker.pushed);
+}
+
+/**
+ * Records a landing on `repo`'s recorded open ship: the first landing's `before`, git's own pre-push sha (null for a
+ * published branch), becomes the base, and `shas`, oldest first, join the pushed range. An unrecorded ship stays so.
+ */
+function recordLanding(repo, before, shas) {
+  const markers = readMarkers();
+  const m = markers[repo];
+  if (!isRecorded(m)) return null;
+  if (!m.pushed.length) m.base = before;
+  for (const sha of shas) if (!m.pushed.includes(sha)) m.pushed.push(sha);
+  writeMarkers(markers);
+  return m;
+}
+
 /** Opens an unrecorded ship of `repo`: its target by the unrecorded rule, and that target's sha now as its base. */
 function beginUnrecorded(repo, session, cwd = repo) {
   const ref = unrecordedTargetRef(cwd);
@@ -114,5 +151,6 @@ function close(repo) {
 }
 
 module.exports = {
-  markersFile, upstreamRemote, findTarget, unrecordedTargetRef, markerOf, openShip, beginUnrecorded, close,
+  markersFile, upstreamRemote, findTarget, unrecordedTargetRef,
+  markerOf, openShip, begin, beginUnrecorded, isRecorded, recordLanding, close,
 };

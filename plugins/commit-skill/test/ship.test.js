@@ -87,6 +87,27 @@ test('opening and closing one repo\'s ship keeps every other repo\'s marker', (t
   assert.deepEqual(ship.markerOf('/elsewhere'), old, 'a marker with no ref, from an older token-ledger, reads as written');
 });
 
+test('a recorded ship takes its base from the first landing and adds each landing\'s commits once', (t) => {
+  const { repo } = setup(t);
+  const target = ship.findTarget('main', false, repo);
+  const m = ship.begin(repo, 's1', 'main', target);
+  assert.ok(ship.isRecorded(m));
+  assert.deepEqual(m.pushed, []);
+  ship.recordLanding(repo, 'b1', ['c1', 'c2']);
+  ship.recordLanding(repo, 'b2', ['c2', 'c3']);
+  assert.equal(ship.markerOf(repo).base, 'b1');
+  assert.deepEqual(ship.markerOf(repo).pushed, ['c1', 'c2', 'c3']);
+});
+
+test('a landing on an unrecorded ship, or on none, records nothing', (t) => {
+  const { repo } = setup(t);
+  assert.equal(ship.recordLanding(repo, 'b1', ['c1']), null, 'no ship');
+  const m = ship.beginUnrecorded(repo, 's1');
+  assert.equal(ship.isRecorded(m), false);
+  assert.equal(ship.recordLanding(repo, 'b1', ['c1']), null);
+  assert.deepEqual(ship.markerOf(repo), m);
+});
+
 test('a missing or unreadable marker file is no open ship', (t) => {
   const { repo, markers } = setup(t);
   assert.equal(ship.markerOf(repo), null);

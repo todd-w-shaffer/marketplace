@@ -17,7 +17,9 @@
 //    remote's default branch (origin/HEAD, else origin/main, else
 //    origin/master), and its absence makes it origin/<branch>, published.
 // 3. Opens the ship (lib/ship.js), only while no ship of this session and
-//    branch is open, so a retry and --finish keep the first call's base.
+//    branch is open, so a retry and --finish keep the first call's ship. Each
+//    landing records its base and commits in the ship's marker, and a rerun
+//    after a landing reports that landing from it.
 // 4. The push: `npm run push:checked -- <remote> <refspec>` when package.json
 //    defines it; otherwise `npm run check:push` when defined, then `git push`,
 //    with one `git pull --rebase` first when pushing straight to the default
@@ -323,8 +325,13 @@ function main() {
   let report;
   if (!pending.length) {
     const head = gitOut(['rev-parse', 'HEAD']);
-    // A rerun while the ship is open, its push already landed: report that landing.
-    if (!args.finish && marker && marker.base && base.before && marker.base !== base.before
+    // A rerun while the ship is open, its push already landed: report that landing. commitsOf's --reverse turns
+    // the newest-first list back to oldest first.
+    if (!args.finish && ship.isRecorded(marker) && marker.pushed.length && isAncestor(head, t.ref)) {
+      report = { ...base, before: marker.base, outcome: 'landed', commits: commitsOf(['--no-walk=unsorted', ...[...marker.pushed].reverse()]) };
+      report.changed = changedSince(marker.base, t);
+    // An unrecorded ship, opened before ship-run recorded landings: its base to HEAD.
+    } else if (!args.finish && marker && marker.base && base.before && marker.base !== base.before
         && isAncestor(marker.base, base.before) && isAncestor(head, t.ref)) {
       report = { ...base, before: marker.base, outcome: 'landed', commits: commitsOf([`${marker.base}..HEAD`]) };
       report.changed = changedSince(marker.base, t);
@@ -333,7 +340,7 @@ function main() {
     }
   } else {
     // 3. Open the ship, only while none is.
-    if (!args.finish && !marker && session) ship.beginUnrecorded(root, session);
+    if (!args.finish && !marker && session) ship.begin(root, session, branch, t);
     // 4–5. Push
     const r = push(t, scripts(root), gitDir);
     report = { ...base, outcome: r.outcome, retries: r.retries, push_lines: r.pushLines };
@@ -342,6 +349,7 @@ function main() {
       report.commits = r.before ? commitsOf([`${r.before}..HEAD`])
         : commitsOf(['HEAD', '--not', `--exclude=${t.ref}`, `--remotes=${t.remote}`]);
       report.changed = changedSince(r.before, t);
+      if (session && ship.openShip(root, session, branch)) ship.recordLanding(root, r.before, report.commits.map((c) => c.sha));
     } else {
       report.commits = pending;
       report.output_tail = tail(r.output);
