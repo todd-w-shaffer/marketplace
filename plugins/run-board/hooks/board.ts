@@ -1,4 +1,4 @@
-import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
+import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
 // checked on read, since the file is another program's output.
@@ -2298,35 +2298,49 @@ export const handoffStops = (handoff: string): string[] => {
   return [...line.matchAll(/\d+/g)].map(m => m[0])
 }
 
-/**
- * The BLOCKED card: one block per root cause, most held first, and every
- * sitting the card draws, none of which the queue tree draws as an unqueued brief.
- *
- * A sitting is stuck when its last end is not live, nothing runs or queues
- * it, and either its brief is still on `origin/main`, or it is a red deploy
- * with no live run after it, whose run's latest attempt did not pass, and
- * whose run is not older than the newest deploy.yml run on main that went live. A queued entry is held by the cause the
- * dispatcher names; a record without the `cause` key, from a dispatcher older
- * than the field, is held when an `After:` sitting is stuck or held. A brief
- * on main that nothing runs or queues is held the same way. A stuck sitting
- * that is held is a hold under its cause, never a root of its own. The holds
- * are `heldChain`'s tree, which the queue card draws.
- */
-export function blockedOf(input: {
+/** A stuck sitting as BLOCKED draws it. `end` is absent for a stopped node with no ending, whose face reads `reason`. */
+type Stuck = { slug: string; base: string; text: string; mtimeMs: number; end?: RecordEnd; reason?: string; whyFromReason?: boolean; launches: number; kind: BlockKind; nodeNext: string | null }
+
+/** What the queue model reads: the poll's status, endings and briefs on main, and the deploy facts a red deploy is stuck by. */
+type QueueInput = {
   raw: RawStatus
   endings: readonly Ending[]
   /** Every brief on `origin/main` by its key, with the sittings on its `After:` line. */
   afters: Readonly<Record<string, string[]>>
-  /** Each stopped run's handoff text, by run name. */
-  handoffs?: Readonly<Record<string, string>>
   /** Each red deploy's failed strip stage, by run. */
   deployStages?: Readonly<Record<string, string>>
   /** The newest deploy.yml run on main that went live, or empty. */
   liveDeploy?: string
-  /** Each sitting's plan cost, or null when scripts/plan-costs.mjs could not be read. */
-  plans?: Readonly<Record<string, number>> | null
-}): { blocks: Block[]; drawn: Set<string> } {
-  const { raw, endings, afters, handoffs = {}, deployStages = {}, liveDeploy = '', plans = null } = input
+}
+
+/**
+ * Each live sitting's state, root and waits, as GLOSSARY.md defines them:
+ * every running, queued and on-main sitting, and every stuck one. Running
+ * outranks held, held outranks stuck, stuck outranks waiting, and waiting
+ * outranks unqueued. A sitting holds through a dispatcher cause that names a
+ * root, else through a stuck or held sitting it waits on; a paths hold is a
+ * wait on the run that holds it, never a hold.
+ */
+export const sittingsOf = (input: QueueInput): Record<string, SittingState> => queueModel(input).sittings
+
+/**
+ * A sitting is stuck when its last end is not live, nothing runs or queues
+ * it, and either its brief is still on `origin/main`, or it is a red deploy
+ * with no live run after it, whose run's latest attempt did not pass, and
+ * whose run is not older than the newest deploy.yml run on main that went live.
+ * A stopped node is stuck whatever main and the deploy say. A queued entry is
+ * held by the cause the dispatcher names; a record without the `cause` key,
+ * from a dispatcher older than the field, is held when an `After:` sitting is
+ * stuck or held. A brief on main that nothing runs or queues is held the same way.
+ */
+function queueModel(input: QueueInput): {
+  sittings: Record<string, SittingState>
+  stuck: ReadonlyMap<string, Stuck>
+  queued: ReadonlyMap<string, RawStatus['queued'][number]>
+  slugOf: ReadonlyMap<string, string>
+  afterOf: (s: string) => string[]
+} {
+  const { raw, endings, afters, deployStages = {}, liveDeploy = '' } = input
   const running = new Set(raw.running.map(r => sittingOf(r.brief).sitting))
   const queued = new Map(raw.queued.map(q => [sittingOf(q.brief).sitting, q]))
   const onMain = new Map(Object.keys(afters).map(k => [sittingOf(k).sitting, k]))
@@ -2337,9 +2351,7 @@ export function blockedOf(input: {
   const statusKind = new Map<string, string | null>()
   for (const f of [...raw.finished].sort((a, b) => a.entry - b.entry)) statusKind.set(baseName(f.brief), f.kind)
 
-  // `end` is absent for a stopped node with no ending, whose face reads `reason`.
-  type Info = { slug: string; base: string; text: string; mtimeMs: number; end?: RecordEnd; reason?: string; whyFromReason?: boolean; launches: number; kind: BlockKind; nodeNext: string | null }
-  const ends = new Map<string, Info>()
+  const ends = new Map<string, Stuck>()
   let newestLive = Number.NEGATIVE_INFINITY
   for (const e of endings) {
     const { end } = e.record
@@ -2355,7 +2367,7 @@ export function blockedOf(input: {
     const kind = blockKind(statusKind.get(e.base) ?? end.kind ?? '')
     ends.set(sitting, { slug, base: e.base, text: e.text, mtimeMs: e.mtimeMs, end, launches: e.record.launches, kind, nodeNext: null })
   }
-  const stuck = new Map<string, Info>()
+  const stuck = new Map<string, Stuck>()
   for (const [s, i] of ends) {
     if (running.has(s) || queued.has(s) || i.end === undefined) continue
     const run = deployRunOf(i.end)
@@ -2404,12 +2416,49 @@ export function blockedOf(input: {
 
   const candidates = [...new Set([...queued.keys(), ...onMain.keys(), ...stuck.keys()])].filter(s => !running.has(s))
   for (const s of candidates) heldBy(s, new Set())
-  const roots = new Map<string, string[]>()
-  for (const s of stuck.keys()) if ((held.get(s) ?? null) === null) roots.set(s, [])
+  const sittings: Record<string, SittingState> = {}
+  for (const s of running) sittings[s] = { state: 'running', root: null, waits: afterOf(s) }
   for (const s of candidates) {
-    const r = held.get(s) ?? null
-    if (r === null || roots.has(s)) continue
-    roots.set(r, [...(roots.get(r) ?? []), s])
+    const root = held.get(s) ?? null
+    const q = queued.get(s)
+    const peer = q === undefined ? null : pathsPeer(q)
+    const waits = afterOf(s)
+    if (peer !== null && !waits.includes(peer)) waits.push(peer)
+    const state: SittingState['state'] = root !== null ? 'held' : stuck.has(s) ? 'stuck' : q !== undefined ? 'waiting' : 'unqueued'
+    sittings[s] = { state, root: state === 'stuck' ? s : root, waits }
+  }
+  return { sittings, stuck, queued, slugOf, afterOf }
+}
+
+/**
+ * The BLOCKED card: one block per root cause, most held first, and every
+ * sitting the card draws, none of which the queue tree draws as an unqueued brief.
+ *
+ * Which sittings are stuck and what holds each is `sittingsOf`'s answer. A
+ * stuck sitting that is held is a hold under its root, never a root of its
+ * own. The holds are `heldChain`'s tree, which the queue card draws.
+ */
+export function blockedOf(input: {
+  raw: RawStatus
+  endings: readonly Ending[]
+  /** Every brief on `origin/main` by its key, with the sittings on its `After:` line. */
+  afters: Readonly<Record<string, string[]>>
+  /** Each stopped run's handoff text, by run name. */
+  handoffs?: Readonly<Record<string, string>>
+  /** Each red deploy's failed strip stage, by run. */
+  deployStages?: Readonly<Record<string, string>>
+  /** The newest deploy.yml run on main that went live, or empty. */
+  liveDeploy?: string
+  /** Each sitting's plan cost, or null when scripts/plan-costs.mjs could not be read. */
+  plans?: Readonly<Record<string, number>> | null
+}): { blocks: Block[]; drawn: Set<string> } {
+  const { handoffs = {}, deployStages = {}, plans = null } = input
+  const { sittings, stuck, queued, slugOf, afterOf } = queueModel(input)
+  const roots = new Map<string, string[]>()
+  for (const s of stuck.keys()) if (sittings[s]?.state === 'stuck') roots.set(s, [])
+  for (const [s, { state, root }] of Object.entries(sittings)) {
+    if (state === 'running' || root === null || roots.has(s)) continue
+    roots.set(root, [...(roots.get(root) ?? []), s])
   }
 
   const blocks: Block[] = []

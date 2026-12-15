@@ -118,6 +118,18 @@ export type BlockKind = 'decision' | 'split' | 'deploy-red' | 'run-broke'
 
 export type Stage = 'savor' | 'cycles' | 'push' | 'staging' | 'prod'
 
+/**
+ * A live sitting's one state at a poll, as GLOSSARY.md names them. `root` is
+ * the stuck sitting, or `run N` for a red deploy no stuck sitting names, that
+ * a held sitting traces back to; a stuck sitting nothing holds is its own
+ * root; any other state has none. `waits` is every sitting it launches after.
+ */
+export type SittingState = {
+  state: 'running' | 'held' | 'stuck' | 'waiting' | 'unqueued'
+  root: string | null
+  waits: string[]
+}
+
 /** A stage on a block's pipeline strip: done, where the run broke, still to come, or skipped (no step 0). */
 export type StripCell = { stage: Stage; state: 'done' | 'broke' | 'todo' | 'skip' }
 

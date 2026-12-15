@@ -78,9 +78,10 @@ import {
   recordedEpics,
   shortDollars,
   sparkGlyphs,
+  sittingsOf,
 } from '../hooks/board'
-import type { Deck, Ended, Run } from '../types'
-import type { BriefFacts, BriefHeader, Ending, RecordRead } from '../hooks/board'
+import type { Deck, Ended, Run, SittingState } from '../types'
+import type { BriefFacts, BriefHeader, Ending, RawStatus, RecordRead } from '../hooks/board'
 
 const STATUS = JSON.stringify({
   written: '2026-10-31T16:49:25Z',
@@ -1198,6 +1199,44 @@ const S625_ENDINGS = [
 /** A red deploy's end, naming deploy run `run`. */
 const redEnd = (text: string, run: number) => endOf(text, 'deploy-red', { deploy_run: run })
 const heldDeck = (sitting: string, slug: string): Deck => ({ sitting, slug, lane: 'epic', after: '', mode: 'ready' })
+
+test('each live sitting has one state, the root it traces back to, and its waits', async () => {
+  const q = (entry: number, slug: string, more: object = {}) => ({ entry, brief: `${BRIEFS}${slug}.md`, lane: '', reason: '', ...more })
+  const raw: RawStatus = {
+    dispatcher: 1,
+    running: [{ entry: 1, brief: `${BRIEFS}s700-run.md`, lane: '', pid: 1, started: '', cost: 0 }],
+    queued: [
+      q(2, 's701-free', { cause: null }),
+      q(3, 's702-paths', { cause: { kind: 'paths', peer: 'kickoff-sitting-s700-run' } }),
+      q(4, 's703-decision', { cause: { kind: 'decision', sitting: 'S625' } }),
+      q(5, 's704-deploy', { cause: { kind: 'deploy-red', run: 77 } }),
+      q(6, 's705-stopped', { cause: null, stop: 'decision' }),
+      q(7, 's706-after', { cause: { kind: 'after', waitsOn: 'kickoff-sitting-s707-other' } }),
+      // A dispatcher older than the cause field: held through its After: line.
+      q(8, 's708-old'),
+    ],
+    finished: [],
+  }
+  const afters = { ...S625_AFTERS, [`${BRIEFS}s708-old.md`]: ['S625'], [`${BRIEFS}s709-unqueued.md`]: [] }
+  const line = ([s, { state, root, waits }]: [string, SittingState]) => `${s} ${state} ${root ?? '-'} [${waits.join(',')}]`
+  expect(Object.entries(sittingsOf({ raw, endings: S625_ENDINGS, afters })).map(line).sort()).toEqual([
+    'S625 stuck S625 [S624]',
+    // S626's run broke too, but S625 holds it: held outranks stuck.
+    'S626 held S625 [S625]',
+    'S627 held S625 [S626]',
+    'S700 running - []',
+    'S701 waiting - []',
+    // A paths hold is a wait on the run that holds it, never a hold.
+    'S702 waiting - [S700]',
+    'S703 held S625 []',
+    // A red deploy no stuck sitting names is its own root.
+    'S704 held run 77 []',
+    'S705 stuck S705 []',
+    'S706 waiting - [S707]',
+    'S708 held S625 [S625]',
+    'S709 unqueued - []',
+  ])
+})
 
 test("S625's decision stop is one block that holds S626 and S627, which draw only under it", async () => {
   const b = buildBoard(S625_STATUS, new Set([927]), NOW, {
