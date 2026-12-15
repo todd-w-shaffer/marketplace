@@ -17,6 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { SESSION, OTHER, bash, hookCommands, prompt, sandbox, skillCall } = require('./gate-sandbox');
+const { COMMIT_DENIED, COMMIT_ALLOWED, PUSHES, DEPLOYS, NOT_PUSHES } = require('./cases');
 
 /** A gated repository, and the mint run against it as the project. */
 function minting(t) {
@@ -242,84 +243,13 @@ describe('the guard denies the commands that skip the git hook', () => {
     return verdict(sb.hook('PreToolUse', 'Bash', bash(repo, command), { CLAUDE_PROJECT_DIR: repo }));
   };
 
-  const DENIED = [
-    'git commit --no-verify -m x',
-    'git commit -q --no-verify -F - <<\'EOF\'\nx\nEOF',
-    'git commit --no-veri -m x',
-    'git commit -n -m x',
-    'git commit -qn -m x',
-    'cd sub && git commit -n -m x',
-    '/usr/bin/git commit -n -m x',
-    'git -c core.hooksPath=/dev/null commit -m x',
-    'git config core.hooksPath /tmp/h',
-    'git -c CORE.HOOKSPATH=/dev/null commit -m x',
-    'touch .git/commit-gate/abc.commit',
-    'grep -r x .git/commit-gate/',
-    'cd .git && ls commit-gate/',
-    'cd .git && echo x>commit-gate/t',
-    'cd .git && true;rm -r commit-gate/',
-    'cd .git && tar --directory=commit-gate/ -c .',
-    'unset CLAUDECODE; git commit -m x',
-    'unset FOO CLAUDECODE && git commit -m x',
-    'env -u CLAUDECODE git commit -m x',
-    'env --unset=CLAUDECODE git commit -m x',
-    'env -i git commit -m x',
-    'env - git commit -m x',
-    'env -vi git commit -m x',
-    'env -iv git commit -m x',
-    'git commit -F msg \\\n  --no-verify',
-    'git commit "--no-verify" -m x',
-    "git commit '-n' -m x",
-    'git commit -m "x" -n -m "y"',
-    "git commit -m 'x' --no-verify -m 'y z'",
-    'printenv CLAUDECODE',
-    'env -C /tmp -i git commit -m x',
-    'env --chdir /tmp -u CLAUDECODE git commit -m x',
-    'env -P /usr/bin -u CLAUDECODE git commit -m x',
-    'CLAUDECODE= git commit -m x',
-    'export CLAUDECODE=',
-    'CLAUDE_CODE_SESSION_ID=abc git commit -m x',
-    // The gate's own subcommands are on the session's PATH.
-    'commit-gate uninstall',
-    'echo "{}" | commit-gate mint',
-    'node ~/x/bin/commit-gate install',
-    'commit-gate guard < payload.json',
-    // A PATH that puts a fake commit-gate ahead of the real one.
-    'PATH=./x:$PATH git commit -m y',
-    'env PATH=./x git commit -m y',
-    'export PATH=./x:$PATH; git commit -m y',
-    'PATH+=:./x git commit -m y',
-  ];
-
-  for (const command of DENIED) {
+  for (const command of COMMIT_DENIED) {
     test(`denies ${JSON.stringify(command)}`, (t) => {
       assert.equal(decision(t, command), 'deny');
     });
   }
 
-  const ALLOWED = [
-    'git commit -q -F - <<\'EOF\'\nAdd a thing\n\nRecipe: add it\nEOF',
-    'git commit -m "no verify"',
-    'git commit --amend -m x',
-    'git log --oneline -n 5',
-    'grep -n commit scripts/autopilot.sh',
-    'node --test plugins/commit-skill/test/commit-gate.test.js plugins/commit-skill/test/commit-gate-hooks.test.js',
-    'printenv HOME',
-    'mv docs/briefs/x.md docs/archive/s103-commit-gate/x.md',
-    'git log -n 3 && git commit -F msg',
-    'git commit -m "Pass -n to grep"',
-    "git commit -q -F - <<'EOF'\nDeny an env that strips CLAUDECODE\n\nRecipe: deny -n on a git commit line and --no-verify\nEOF",
-    "cat > /tmp/notes.md <<EOF\ncore.hooksPath and CLAUDE_CODE_SESSION_ID are named here\nEOF",
-    'env FOO=1 git add -i',
-    'env -u FOO git status -uno',
-    'npm run check',
-    'commit-gate status',
-    'PATH=./node_modules/.bin:$PATH npm test',
-    'echo $PATH && git commit -F msg',
-    "git commit -m 'Deny PATH= and commit-gate uninstall'",
-  ];
-
-  for (const command of ALLOWED) {
+  for (const command of COMMIT_ALLOWED) {
     test(`allows ${JSON.stringify(command)}`, (t) => {
       assert.equal(decision(t, command), 'allow');
     });
@@ -389,35 +319,6 @@ describe('the guard denies a push outside /ship and every deploy', () => {
   };
   const reason = (r) => JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
 
-  const PUSHES = [
-    'git push',
-    'git push origin HEAD:main',
-    '/usr/bin/git push',
-    'git -C sub push',
-    'git -C "a b" push',
-    'git -c http.postBuffer=1 push',
-    'git --no-pager push',
-    'git --git-dir .git push',
-    'rtk git push',
-    'env A=1 git push',
-    'command git push',
-    'true;git push',
-    'git status\ngit push',
-    "cat > /tmp/m <<'EOF'\nx\nEOF\ngit push",
-    'cd x && git push -u origin HEAD',
-    'git push origin --delete b',
-    'npm run push:checked -- origin HEAD:main',
-    'npm run -s push:checked',
-    'npm run-script push:checked',
-    'git push>/tmp/o 2>&1',
-    'git --config-env k=V push',
-    // ship-run pushes in its own child processes, so the call itself is the push.
-    'ship-run --to-default',
-    '~/x/bin/ship-run --finish',
-    'cd x && ship-run',
-    'set -o pipefail; ship-run 2>&1 | tail -20',
-  ];
-
   for (const command of PUSHES) {
     test(`denies the push ${JSON.stringify(command)}, naming /ship`, (t) => {
       const r = guarded(t).run(command);
@@ -428,7 +329,7 @@ describe('the guard denies a push outside /ship and every deploy', () => {
     });
   }
 
-  for (const command of ['npm run deploy', 'npm run-script deploy', 'npm --prefix x run deploy', 'npm run deploy>deploy.log']) {
+  for (const command of DEPLOYS) {
     test(`denies the deploy ${JSON.stringify(command)}, naming neither /ship nor /commit`, (t) => {
       const r = guarded(t).run(command);
 
@@ -436,18 +337,6 @@ describe('the guard denies a push outside /ship and every deploy', () => {
       assert.doesNotMatch(reason(r), /\/ship|\/commit/);
     });
   }
-
-  const NOT_PUSHES = [
-    'git stash push -u -m x',
-    'git remote set-url --push origin u',
-    'cat bin/ship-run',
-    'grep -n ship-run skills/ship/SKILL.md',
-    'git -C push status',
-    'npm run check:push',
-    'npm run deploy:staging',
-    "git commit -q -F - <<'EOF'\nSay git push\n\nRecipe: commit -m \"say git push\"\nEOF",
-    'git commit -m "say git push"',
-  ];
 
   for (const command of NOT_PUSHES) {
     test(`allows ${JSON.stringify(command)}`, (t) => {
