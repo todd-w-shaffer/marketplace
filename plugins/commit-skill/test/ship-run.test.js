@@ -315,7 +315,7 @@ test('a refused run then a landed one keeps the ship the first run opened', (t) 
   hook('exit 1');
   assert.equal(shipRun().json.outcome, 'refused');
   const first = marker();
-  assert.ok(first, 'ship-begin wrote no marker');
+  assert.ok(first, 'the refused run opened no ship');
   hook('exit 0');
   const r = shipRun();
   assert.equal(r.json.outcome, 'landed', r.stdout);

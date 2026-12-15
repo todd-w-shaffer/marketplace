@@ -13,7 +13,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const BIN = path.join(__dirname, '..', 'bin', 'token-ledger');
-const { SHIP_DOCS, shipDocsSubjects } = require('./cases');
+const { SHIP_DOCS, shipDocsSubjects, writeUnrecorded } = require('./cases');
 const { baseSandbox, run } = require('./gate-sandbox');
 const ship = require('../lib/ship');
 
@@ -102,6 +102,12 @@ function sandbox(t) {
     marker(repo) {
       process.env.TOKEN_LEDGER_MARKERS = env.TOKEN_LEDGER_MARKERS;
       return ship.markerOf(repo);
+    },
+
+    // Opens an unrecorded ship of `repo`, as an older ship-run left one, in this sandbox's marker file.
+    unrecorded(repo, session) {
+      process.env.TOKEN_LEDGER_MARKERS = env.TOKEN_LEDGER_MARKERS;
+      return writeUnrecorded(repo, session);
     },
 
     // A bare remote with one commit on main, and a clone tracking it.
@@ -234,7 +240,7 @@ test('the models the harness runs on price at their published rates', (t) => {
 
 // ---------- ship ----------
 
-test('ship from a branch with an upstream, after ship-begin', (t) => {
+test('ship from a branch with an upstream, on an unrecorded ship', (t) => {
   const sb = sandbox(t);
   const dir = sb.repo();
   const base = sb.git(dir, 'rev-parse', 'origin/main');
@@ -242,9 +248,7 @@ test('ship from a branch with an upstream, after ship-begin', (t) => {
   sb.tracked(dir, 's1', 'a.txt');
   sb.tracked(dir, 's1', 'b.txt');
   sb.commit(dir, 'c.txt'); // outside /commit
-  sb.ledger(dir, 's1', 'ship-begin');
-  assert.equal(sb.marker(dir).ref, 'origin/main');
-  assert.equal(sb.marker(dir).base, base);
+  sb.unrecorded(dir, 's1');
 
   sb.git(dir, 'push', '-q');
   sb.spend('s1', { input_tokens: 2.5e5 });
@@ -271,14 +275,13 @@ function worktree(sb, branch = 'feature') {
   return { main, wt };
 }
 
-test('ship from a worktree branch with no upstream, after ship-begin: base is origin/HEAD', (t) => {
+test('ship from a worktree branch with no upstream, on an unrecorded ship: base is origin/HEAD', (t) => {
   const sb = sandbox(t);
   const { main, wt } = worktree(sb);
   const base = sb.git(wt, 'rev-parse', 'origin/main');
 
   const sha = sb.tracked(wt, 's1', 'a.txt');
-  sb.ledger(wt, 's1', 'ship-begin');
-  assert.deepEqual([sb.marker(wt).ref, sb.marker(wt).base], ['origin/main', base]);
+  sb.unrecorded(wt, 's1');
 
   sb.git(wt, 'push', '-q', 'origin', 'HEAD:main');
   sb.ledger(wt, 's1', 'ship');
@@ -291,7 +294,7 @@ test('ship from a worktree branch with no upstream, after ship-begin: base is or
   assert.equal(ship.branch, 'feature');
 });
 
-test('ship from a worktree branch with no upstream, without ship-begin: base is the reflog', (t) => {
+test('ship from a worktree branch with no upstream and no open ship: base is the reflog', (t) => {
   const sb = sandbox(t);
   const { wt } = worktree(sb);
   const base = sb.git(wt, 'rev-parse', 'origin/main');
@@ -314,7 +317,7 @@ test('ship --stdin prices exactly the range it is handed, and leaves the open sh
   const a = sb.tracked(dir, 's1', 'a.txt');
   const b = sb.commit(dir, 'b.txt');
   const c = sb.tracked(dir, 's1', 'c.txt', { input_tokens: 2e6 });
-  sb.ledger(dir, 's1', 'ship-begin');
+  sb.unrecorded(dir, 's1');
   sb.git(dir, 'push', '-q');
   const r = sb.ledgerRun(dir, 's1', ['ship', '--stdin'], { input: JSON.stringify({ before: base, commits: [a, c] }) });
   assert.equal(r.status, 0, r.stderr);
@@ -447,7 +450,7 @@ test('commit and ship take their phase and sitting from the main checkout\'s rul
   assert.equal(row.phase, 'plan');
   assert.equal(row.sitting, 581);
 
-  sb.ledger(wt, 's1', 'ship-begin');
+  sb.unrecorded(wt, 's1');
   sb.git(wt, 'push', '-q', 'origin', 'HEAD:main');
   sb.ledger(wt, 's1', 'ship');
   const ship = last(sb.rows(), 'ship');
@@ -844,21 +847,21 @@ test('report groups worktrees and legacy repo-only entries under one project roo
 
 // ---------- the rebase risk ----------
 //
-// /ship runs ship-begin first, then on a non-fast-forward rejection runs
-// `git pull --rebase` and pushes again. The marker's base is the pre-fetch
-// origin/main, so base..HEAD then spans the commits the rebase pulled in.
+// An unrecorded ship's marker holds the target's sha from before the push. On a
+// non-fast-forward rejection the ship runs `git pull --rebase` and pushes
+// again, so base..HEAD then spans the commits the rebase pulled in.
 
-function raceToMain(sb, { shipBegin }) {
+function raceToMain(sb, { unrecorded }) {
   const a = sb.repo('work-a');
   const b = sb.repo('work-b');
 
   // Session A commits first but has not pushed.
   sb.tracked(a, 'sA', 'a.txt');
-  if (shipBegin) sb.ledger(a, 'sA', 'ship-begin');
+  if (unrecorded) sb.unrecorded(a, 'sA');
 
   // Session B ships its own commit in the meantime.
   const bSha = sb.tracked(b, 'sB', 'b.txt', { input_tokens: 3e6 });
-  sb.ledger(b, 'sB', 'ship-begin');
+  sb.unrecorded(b, 'sB');
   sb.git(b, 'push', '-q');
   sb.ledger(b, 'sB', 'ship');
 
@@ -872,18 +875,18 @@ function raceToMain(sb, { shipBegin }) {
   return { bSha, shipA: ships.find((r) => r.session === 'sA'), shipB: ships.find((r) => r.session === 'sB') };
 }
 
-test('rebase between ship-begin and push: the ship claims only its own commits', (t) => {
+test('rebase between an unrecorded ship opening and its push: the ship claims only its own commits', (t) => {
   const sb = sandbox(t);
-  const { bSha, shipA } = raceToMain(sb, { shipBegin: true });
+  const { bSha, shipA } = raceToMain(sb, { unrecorded: true });
   assert.ok(!shipA.commits.some((c) => c.sha === bSha));
   assert.equal(shipA.commits.length, 1);
   assert.equal(shipA.skipped, 1);
   assert.equal(shipA.cost.usd, 1);
 });
 
-test('rebase before the push without ship-begin: the reflog base claims only its own commits', (t) => {
+test('rebase before the push with no open ship: the reflog base claims only its own commits', (t) => {
   const sb = sandbox(t);
-  const { bSha, shipA, shipB } = raceToMain(sb, { shipBegin: false });
+  const { bSha, shipA, shipB } = raceToMain(sb, { unrecorded: false });
   assert.equal(shipB.commits.length, 1);
   assert.equal(shipA.commits.length, 1);
   assert.ok(!shipA.commits.some((c) => c.sha === bSha));
@@ -898,13 +901,13 @@ test('a branch stacked on a shipped branch claims only its own commits', (t) => 
 
   sb.git(dir, 'checkout', '-q', '-b', 'parent');
   sb.tracked(dir, 's1', 'p.txt', { input_tokens: 3e6 });
-  sb.ledger(dir, 's1', 'ship-begin');
+  sb.unrecorded(dir, 's1');
   sb.git(dir, 'push', '-q', '-u', 'origin', 'parent');
   sb.ledger(dir, 's1', 'ship');
 
   sb.git(dir, 'checkout', '-q', '-b', 'child');
   const c = sb.tracked(dir, 's1', 'c.txt');
-  sb.ledger(dir, 's1', 'ship-begin');
+  sb.unrecorded(dir, 's1');
   sb.git(dir, 'push', '-q', 'origin', 'HEAD:child');
   const out = sb.ledger(dir, 's1', 'ship');
 
@@ -920,7 +923,7 @@ for (const subject of new Set([...shipDocsSubjects(), ...SHIP_DOCS])) {
     const dir = sb.repo();
 
     sb.tracked(dir, 's1', 'a.txt');
-    sb.ledger(dir, 's1', 'ship-begin');
+    sb.unrecorded(dir, 's1');
     sb.git(dir, 'push', '-q');
     fs.writeFileSync(path.join(dir, 'README'), 'updated\n');
     sb.git(dir, 'commit', '-q', '-am', subject);
@@ -944,7 +947,7 @@ test('a /commit docs commit that says "sync with" is still paid for, not taken a
   sb.git(dir, 'add', 'README');
   sb.git(dir, 'commit', '-q', '-m', 'docs(readme): sync with upstream API');
   sb.ledger(dir, 's1', 'commit', '--sha', sb.git(dir, 'rev-parse', 'HEAD'));
-  sb.ledger(dir, 's1', 'ship-begin');
+  sb.unrecorded(dir, 's1');
   sb.git(dir, 'push', '-q');
   const out = sb.ledger(dir, 's1', 'ship');
 
@@ -959,7 +962,7 @@ test('a docs commit that is not /ship\'s sync is still untracked', (t) => {
   const dir = sb.repo();
 
   sb.tracked(dir, 's1', 'a.txt');
-  sb.ledger(dir, 's1', 'ship-begin');
+  sb.unrecorded(dir, 's1');
   fs.writeFileSync(path.join(dir, 'README'), 'updated\n');
   sb.git(dir, 'commit', '-q', '-am', 'docs(readme): fix a typo');
   sb.git(dir, 'push', '-q');
@@ -989,7 +992,7 @@ test('a repo without origin/HEAD: a new branch ships from origin/main', (t) => {
   const base = sb.git(wt, 'rev-parse', 'origin/main');
 
   const sha = sb.tracked(wt, 's1', 'a.txt');
-  sb.ledger(wt, 's1', 'ship-begin');
+  sb.unrecorded(wt, 's1');
   sb.git(wt, 'push', '-q', '-u', 'origin', 'feature');
   sb.ledger(wt, 's1', 'ship');
 
@@ -1005,7 +1008,7 @@ test('one ledger entry is claimed once per ship, even when a later commit repeat
   sb.tracked(dir, 's1', 'a.txt');
   sb.git(dir, 'revert', '--no-edit', 'HEAD');
   sb.commit(dir, 'a.txt'); // the same patch again, outside /commit
-  sb.ledger(dir, 's1', 'ship-begin');
+  sb.unrecorded(dir, 's1');
   sb.git(dir, 'push', '-q');
   sb.ledger(dir, 's1', 'ship');
 

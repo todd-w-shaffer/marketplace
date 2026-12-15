@@ -42,4 +42,31 @@ function shipDocsSubjects() {
   return [filled.replace('<scope>', 'a'), filled.replace('(<scope>)', '')];
 }
 
-module.exports = { SHIP_DOCS, NOT_SHIP_DOCS, shipDocsSubjects };
+// An unrecorded ship's marker, as an older ship-run or token-ledger wrote it
+// and as many still sit on disk: the target by the unrecorded rule and its sha
+// then as the base, with no pushed range. Written into lib/ship.js's marker
+// file, which the caller has pointed at the sandbox.
+function writeUnrecorded(repo, session) {
+  const ship = require('../lib/ship');
+  const { spawnSync } = require('child_process');
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    return r.status === 0 ? r.stdout.trim() : null;
+  };
+  const ref = ship.unrecordedTargetRef(repo);
+  const marker = {
+    ref,
+    base: ref ? git('rev-parse', ref) : null,
+    branch: git('rev-parse', '--abbrev-ref', 'HEAD'),
+    session,
+    ts: new Date().toISOString(),
+  };
+  const file = ship.markersFile();
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
+  all[repo] = marker;
+  fs.writeFileSync(file, JSON.stringify(all, null, 2));
+  return marker;
+}
+
+module.exports = { SHIP_DOCS, NOT_SHIP_DOCS, shipDocsSubjects, writeUnrecorded };

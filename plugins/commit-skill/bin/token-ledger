@@ -12,12 +12,11 @@
 // `session` entry: the SessionEnd hook runs `session-end`, which starts
 // `record-session` detached, and `sweep` records every session the hook missed.
 //
-// Subcommands: commit, ship-begin, ship, record-session,
+// Subcommands: commit, ship, record-session,
 // session-end, sweep, and report and stats, which are run by hand to read the
 // ledger back. The ship marker is lib/ship.js's: ship-run hands `ship --stdin`
 // the pushed range. A bare `ship`, which ship-run calls when the session has
-// no open ship, and `ship-begin`, which opens an unrecorded ship by hand,
-// reach the marker only through that module.
+// no open ship, reaches the marker only through that module.
 
 const fs = require('fs');
 const os = require('os');
@@ -696,12 +695,6 @@ async function cmdCommit(args) {
 // commit gate admits by too. A ledger entry still wins over the subject (see
 // cmdShip).
 
-function cmdShipBegin() {
-  const id = sessionId();
-  const { repo } = hereRoots();
-  ship.beginUnrecorded(repo, id, process.cwd());
-}
-
 // A ship's commits matched to the ledger's `rows`: each commit, oldest first as
 // `{sha, patchId, subject}`, is paid for by its own commit entry, or is /ship's
 // docs commit, or is untracked. A commit an earlier ship already paid for is
@@ -776,7 +769,7 @@ async function cmdShip(args) {
   const { id, sess, repo, project, branch } = currentSession();
   const given = args.stdin ? await rangeFromStdin() : null;
   const range = given || ship.pushedRange(repo, process.cwd());
-  if (!range) throw new Error('no ship base: run `token-ledger ship-begin` before pushing');
+  if (!range) throw new Error('no ship base: no open ship, and no push to the target to read it from');
   const head = given ? range.commits.at(-1) || null : git(['rev-parse', 'HEAD']);
   // A recorded range is a list of commits, so the entry's range names it only
   // when it has a base: a published branch's has none.
@@ -1038,7 +1031,6 @@ async function main() {
   const args = parseArgs(argv.slice(1));
   switch (cmd) {
     case 'commit': return cmdCommit(args);
-    case 'ship-begin': return cmdShipBegin();
     case 'ship': return cmdShip(args);
     case 'report': return cmdReport(args);
     case 'stats': return cmdStats(args);
@@ -1046,7 +1038,7 @@ async function main() {
     case 'session-end': return cmdSessionEnd();
     case 'sweep': return cmdSweep(args);
     default:
-      process.stderr.write('usage: token-ledger <commit|ship-begin|ship|report|stats|record-session|session-end|sweep> [options]\n');
+      process.stderr.write('usage: token-ledger <commit|ship|report|stats|record-session|session-end|sweep> [options]\n');
       process.exitCode = 2;
   }
 }

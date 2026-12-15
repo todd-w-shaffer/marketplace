@@ -145,21 +145,6 @@ function pushedRange(repo, cwd = repo) {
   return { before, commits: out ? out.split('\n') : [] };
 }
 
-/** Opens an unrecorded ship of `repo`: its target by the unrecorded rule, and that target's sha now as its base. */
-function beginUnrecorded(repo, session, cwd = repo) {
-  const ref = unrecordedTargetRef(cwd);
-  const markers = readMarkers();
-  markers[repo] = {
-    ref,
-    base: ref ? gitOut(['rev-parse', ref], cwd) : null,
-    branch: gitOut(['rev-parse', '--abbrev-ref', 'HEAD'], cwd),
-    session,
-    ts: new Date().toISOString(),
-  };
-  writeMarkers(markers);
-  return markers[repo];
-}
-
 /** Closes `repo`'s open ship, if any. */
 function close(repo) {
   const markers = readMarkers();
@@ -170,5 +155,5 @@ function close(repo) {
 
 module.exports = {
   markersFile, upstreamRemote, findTarget, unrecordedTargetRef,
-  markerOf, openShip, begin, beginUnrecorded, isRecorded, recordLanding, pushedRange, close,
+  markerOf, openShip, begin, isRecorded, recordLanding, pushedRange, close,
 };

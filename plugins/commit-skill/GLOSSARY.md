@@ -33,7 +33,7 @@ A ship of this session and branch whose first push has run and whose cost is not
 The record of an open ship: its target, base and pushed range, one per worktree in `~/.claude/token-ledger-ship-markers.json`. Only `lib/ship.js` reads or writes it.
 
 **Unrecorded ship**:
-An open ship whose marker holds no pushed range: one opened by `token-ledger ship-begin` or by a token-ledger older than `lib/ship.js`. Its range is reconstructed: the marker's base to HEAD, else the target's reflog, less any commit an earlier ship already paid for.
+An open ship whose marker holds no pushed range: one an older ship-run or token-ledger opened. Its range is reconstructed: the marker's base to HEAD, else the target's reflog, less any commit an earlier ship already paid for.
 
 ## Gate
 

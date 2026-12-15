@@ -12,6 +12,7 @@ const path = require('path');
 
 const { baseSandbox } = require('./gate-sandbox');
 const ship = require('../lib/ship');
+const { writeUnrecorded } = require('./cases');
 
 function setup(t) {
   const sb = baseSandbox(t, { prefix: 'ship-' });
@@ -65,7 +66,7 @@ test('the unrecorded target is the upstream, else origin/HEAD, else origin/main'
 test('an open ship is this session\'s on this branch only, until it closes', (t) => {
   const { sb, repo } = setup(t);
   assert.equal(ship.openShip(repo, 's1', 'main'), null, 'none yet');
-  const m = ship.beginUnrecorded(repo, 's1');
+  const m = ship.begin(repo, 's1', 'main', ship.findTarget('main', false, repo));
   assert.equal(m.ref, 'origin/main');
   assert.equal(m.base, sb.git(repo, 'rev-parse', 'origin/main'));
   assert.deepEqual(ship.openShip(repo, 's1', 'main'), m);
@@ -80,7 +81,7 @@ test('opening and closing one repo\'s ship keeps every other repo\'s marker', (t
   const { repo, markers, file } = setup(t);
   const old = { base: 'abc', branch: 'b', session: 'sX', ts: '2026-09-23T12:44:09.616Z' };
   fs.writeFileSync(markers, JSON.stringify({ '/elsewhere': old }));
-  ship.beginUnrecorded(repo, 's1');
+  ship.begin(repo, 's1', 'main', ship.findTarget('main', false, repo));
   assert.deepEqual(Object.keys(file()).sort(), ['/elsewhere', repo].sort());
   ship.close(repo);
   assert.deepEqual(file(), { '/elsewhere': old });
@@ -102,7 +103,7 @@ test('a recorded ship takes its base from the first landing and adds each landin
 test('a landing on an unrecorded ship, or on none, records nothing', (t) => {
   const { repo } = setup(t);
   assert.equal(ship.recordLanding(repo, 'b1', ['c1']), null, 'no ship');
-  const m = ship.beginUnrecorded(repo, 's1');
+  const m = writeUnrecorded(repo, 's1');
   assert.equal(ship.isRecorded(m), false);
   assert.equal(ship.recordLanding(repo, 'b1', ['c1']), null);
   assert.deepEqual(ship.markerOf(repo), m);
