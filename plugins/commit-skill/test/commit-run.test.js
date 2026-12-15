@@ -10,7 +10,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { PATH_ENV, RECIPE, NO_TOKEN, claude, run, sandbox, which } = require('./gate-sandbox');
+const { PATH_ENV, RECIPE, NO_TOKEN, SESSION, claude, run, sandbox, which } = require('./gate-sandbox');
+const { SHIP_DOCS, NOT_SHIP_DOCS } = require('./cases');
 
 const BIN = path.join(__dirname, '..', 'bin', 'commit-run');
 
@@ -201,4 +202,83 @@ test('the commit gate admits it under a /commit token and refuses it without one
   const r = commitRun(['a.txt'], { env: claude() });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(sb.git(repo, 'log', '-1', '--format=%s'), 'Add a thing');
+});
+
+// ---------- --ship-docs: /ship's docs commit ----------
+
+const DOCS = 'docs(a): sync with add a.txt\n\nChanges:\n  a.txt — says a exists\n';
+
+test('--ship-docs commits each docs subject the ledger and the gate read as /ship\'s', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  for (const [i, subject] of SHIP_DOCS.entries()) {
+    write(`d${i}.txt`);
+    const r = commitRun(['--ship-docs', `d${i}.txt`], { input: `${subject}\n` });
+    assert.equal(r.status, 0, `${subject}\n${r.stdout}${r.stderr}`);
+    assert.equal(sb.git(repo, 'log', '-1', '--format=%s'), subject);
+  }
+});
+
+test('--ship-docs refuses any other subject before it stages anything', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  write('a.txt');
+  const before = sb.git(repo, 'rev-parse', 'HEAD');
+  for (const subject of [...NOT_SHIP_DOCS, '# a comment\n\ndocs(readme): fix a typo']) {
+    const r = commitRun(['--ship-docs', 'a.txt'], { input: `${subject}\n\nRecipe: x\n` });
+    assert.equal(r.status, 1, subject);
+    assert.match(r.stdout, /is not \/ship's docs subject.*nothing was staged or committed/, subject);
+    assert.equal(sb.git(repo, 'rev-parse', 'HEAD'), before, subject);
+    assert.equal(sb.git(repo, 'diff', '--cached', '--name-only'), '', subject);
+  }
+});
+
+test('--ship-docs runs no build, and takes no build flag', (t) => {
+  const { commitRun, write } = setup(t, { gated: false });
+  write('build.sh', 'exit 1\n');
+  write('a.txt');
+  for (const flag of [['--build', 'true'], ['--no-build']]) {
+    assert.equal(commitRun(['--ship-docs', ...flag, 'a.txt'], { input: DOCS }).status, 2, flag.join(' '));
+  }
+  const r = commitRun(['--ship-docs', 'a.txt'], { input: DOCS });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^build: none$/m);
+});
+
+test('in a gated repo, --ship-docs passes under the ship-docs token and leaves the ledger to the ship', (t) => {
+  const { sb, repo, commitRun, write } = setup(t);
+  // A transcript for the session, so token-ledger commit has spend to price.
+  const projects = path.join(sb.home, '.claude', 'projects', '-sandbox');
+  fs.mkdirSync(projects, { recursive: true });
+  const transcript = path.join(projects, `${SESSION}.jsonl`);
+  let id = 0;
+  const spend = () => fs.appendFileSync(transcript, JSON.stringify({
+    type: 'assistant', timestamp: new Date().toISOString(), cwd: repo, gitBranch: 'main',
+    message: { id: `msg_${++id}`, model: 'claude-haiku-4-5', usage: { input_tokens: 1e6 } },
+  }) + '\n');
+  const ledger = path.join(sb.home, '.claude', 'token-ledger.jsonl');
+  const entries = () => (fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8').split('\n').filter(Boolean).length : 0);
+
+  // The same docs commit without the flag: its own Cost line and ledger entry.
+  spend();
+  write('a.txt');
+  sb.mint(repo, 'ship-docs');
+  const plain = commitRun(['--no-build', 'a.txt'], { input: DOCS, env: claude() });
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.match(plain.stdout, /^\*\*Cost:\*\*/m);
+  assert.equal(entries(), 1);
+
+  spend();
+  write('b.txt');
+  sb.mint(repo, 'ship-docs');
+  const r = commitRun(['--ship-docs', 'b.txt'], { input: DOCS, env: claude() });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-only', '--format=', 'HEAD'), 'b.txt');
+  assert.equal(fs.existsSync(sb.token(repo, 'ship-docs')), false, 'the token was not spent');
+  assert.doesNotMatch(r.stdout, /Cost:/);
+  assert.equal(entries(), 1);
+
+  // With no token left, the gate refuses it as it would any commit.
+  write('c.txt');
+  const refused = commitRun(['--ship-docs', 'c.txt'], { input: DOCS, env: claude() });
+  assert.equal(refused.status, 1);
+  assert.ok(refused.stdout.includes(NO_TOKEN));
 });

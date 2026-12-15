@@ -8,6 +8,12 @@
 //   commit-run [--no-build | --build '<cmd>'] <path>... <<'EOF'
 //   <message>
 //   EOF
+//   commit-run --ship-docs <path>... <<'EOF'   /ship's docs commit
+//
+// --ship-docs is /ship's docs commit: no build, a subject lib/commit-format.js
+// reads as /ship's docs subject or nothing is staged, and no tally, since the
+// ship's rollup prices the docs commit. The commit gate admits it under the
+// ship-docs token as it would any commit with that subject.
 //
 // 1. Build, from the repository root. The command is `--build`'s, else
 //    `npm run build` when package.json has a build script, else `sh build.sh`,
@@ -21,8 +27,9 @@
 //    other path goes to `git add --`, which runs first, so a typo fails in
 //    git's own words with nothing staged.
 // 3. Prints the commit, the files it holds, what is left in the tree, any
-//    build warnings, and `token-ledger commit`'s Cost line. A missing or failed
-//    ledger drops the Cost line and nothing else.
+//    build warnings, and `token-ledger commit`'s Cost line, which --ship-docs
+//    leaves out. A missing or failed ledger drops the Cost line and nothing
+//    else.
 //
 // Exits 0 when the commit landed, 1 when the build, the stage or the commit
 // failed, 2 on bad usage.
@@ -30,13 +37,14 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { isShipDocs, subjectOf } = require('../lib/commit-format');
 
 const TAIL = 20;
 const MAX_WARNINGS = 20;
 
 function usage(why) {
   process.stderr.write(`commit-run: ${why}\n`
-    + "usage: commit-run [--no-build | --build '<cmd>'] <path>... <<'EOF'\n<message>\nEOF\n");
+    + "usage: commit-run [--no-build | --build '<cmd>' | --ship-docs] <path>... <<'EOF'\n<message>\nEOF\n");
   return 2;
 }
 
@@ -64,11 +72,12 @@ function detectBuild(root) {
 }
 
 function parseArgs(argv) {
-  const out = { build: undefined, paths: [] };
+  const out = { build: undefined, shipDocs: false, paths: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--') { out.paths.push(...argv.slice(i + 1)); break; }
     if (a === '--no-build') out.build = null;
+    else if (a === '--ship-docs') out.shipDocs = true;
     else if (a === '--build') {
       if (!argv[i + 1]) return { error: '--build needs a command' };
       out.build = argv[++i];
@@ -90,18 +99,24 @@ function ledgerLine() {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.error) return usage(args.error);
+  if (args.shipDocs && args.build !== undefined) return usage('--ship-docs runs no build; drop --build and --no-build');
   if (!args.paths.length) return usage('name the paths to commit');
 
   let message = '';
   try { message = fs.readFileSync(0, 'utf8'); } catch { /* no stdin */ }
   if (!message.trim()) return usage('the commit message goes on stdin');
+  if (args.shipDocs && !isShipDocs(subjectOf(message))) {
+    process.stdout.write(`--ship-docs: "${subjectOf(message)}" is not /ship's docs subject (docs(<scope>): sync with <description>); `
+      + 'nothing was staged or committed.\n');
+    return 1;
+  }
 
   const top = git(['rev-parse', '--show-toplevel']);
   if (top.status !== 0) return usage('not in a git repository');
   const root = top.stdout.trim();
 
   // 1. Build
-  const build = args.build === undefined ? detectBuild(root) : args.build;
+  const build = args.shipDocs ? null : args.build === undefined ? detectBuild(root) : args.build;
   let warnings = [];
   if (build) {
     const r = sh('/bin/sh', ['-c', build], { cwd: root });
@@ -159,7 +174,7 @@ function main() {
     left ? `left in the tree:\n${left.split('\n').map((l) => `  ${l}`).join('\n')}` : 'tree: clean',
   ];
   if (warnings.length) lines.push(`warnings:\n${warnings.map((w) => `  ${w}`).join('\n')}`);
-  const cost = ledgerLine();
+  const cost = args.shipDocs ? null : ledgerLine();
   if (cost) lines.push(cost);
   process.stdout.write(lines.join('\n') + '\n');
   return 0;

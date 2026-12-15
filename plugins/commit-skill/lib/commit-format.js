@@ -14,6 +14,13 @@ function isShipDocs(subject) {
   return SHIP_DOCS_SUBJECT.test(subject || '');
 }
 
+// The message file can hold comment lines, so the subject is the first line
+// that is neither blank nor a comment. `#` is fixed, as git's default;
+// core.commentChar is not read.
+function subjectOf(message) {
+  return String(message).split('\n').find((line) => !line.startsWith('#') && !/^\s*$/.test(line)) || '';
+}
+
 /**
  * Whether `message` has a line starting with `Recipe:`, read as `grep
  * '^Recipe:'` reads it: lines end at "\n" only, and a comment line counts as a
@@ -24,4 +31,4 @@ function hasRecipe(message) {
   return String(message).split('\n').some((line) => line.startsWith('Recipe:'));
 }
 
-module.exports = { isShipDocs, hasRecipe };
+module.exports = { isShipDocs, subjectOf, hasRecipe };
