@@ -708,6 +708,60 @@ function cmdShipOpen() {
   if (m) process.stdout.write(JSON.stringify(m) + '\n');
 }
 
+// A ship's commits matched to the ledger's `rows`: each commit, oldest first as
+// `{sha, patchId, subject}`, is paid for by its own commit entry, or is /ship's
+// docs commit, or is untracked. A commit an earlier ship already paid for is
+// skipped: an unrecorded ship's base..HEAD reaches back over it after a pull
+// --rebase, or when its branch was stacked on one that shipped first, and a
+// recorded ship's range repeats one when the ledger wrote the entry but the
+// ship never closed. A sha is the same commit in any clone; a patch-id can recur
+// in an unrelated repo, so it only counts within `project`.
+function priceShip(rows, shipCommits, project) {
+  const byPatch = new Map();
+  const bySha = new Map();
+  const shipped = new Set();
+  for (const r of rows) {
+    if (r.kind === 'ship') {
+      const here = inProject(r, project);
+      for (const c of r.commits || []) {
+        if (c.sha) shipped.add(c.sha);
+        if (c.patch_id && here) shipped.add(c.patch_id);
+      }
+    }
+    if (r.kind !== 'commit') continue;
+    if (r.patch_id) byPatch.set(r.patch_id, r);
+    if (r.sha) bySha.set(r.sha, r);
+  }
+
+  const commits = [];
+  const claimed = new Set();
+  let usd = 0; let leadUsd = 0; let subUsd = 0; let untracked = 0; let skipped = 0;
+  let partial = false;
+  for (const { sha, patchId: pid, subject } of shipCommits) {
+    if (shipped.has(sha) || (pid && shipped.has(pid))) { skipped++; continue; }
+    // Each entry pays once: a later commit that repeats its patch is untracked.
+    let entry = (pid && byPatch.get(pid)) || bySha.get(sha) || null;
+    if (entry && claimed.has(entry)) entry = null;
+    // A ledger entry wins over the subject: /commit can write a docs commit
+    // that reads like /ship's own.
+    if (!entry && isShipDocs(subject)) {
+      commits.push({ sha, patch_id: pid, matched: false, usd: null, docs: true });
+      continue;
+    }
+    if (entry) {
+      claimed.add(entry);
+      usd += entry.cost.usd;
+      leadUsd += entry.cost.lead_usd;
+      subUsd += entry.cost.sub_usd;
+      if (entry.cost.partial) partial = true;
+    } else {
+      untracked++;
+    }
+    commits.push({ sha, patch_id: pid, matched: Boolean(entry), usd: entry ? entry.cost.usd : null });
+  }
+  return { commits, usd, leadUsd, subUsd, partial, untracked, skipped };
+}
+
 async function cmdShip() {
   const { id, sess, repo, project, branch } = currentSession();
   const marker = ship.markerOf(repo);
@@ -736,61 +790,16 @@ async function cmdShip() {
     const rows = readLedger();
     const w = await scanWindow(sess, id, { rows, prev: scan0 });
     const { lead, sub } = w;
-    const byPatch = new Map();
-    const bySha = new Map();
-    // A commit an earlier ship already claimed is not this ship's: base..HEAD
-    // reaches back over it when a pull --rebase lands after ship-begin, or when
-    // this branch was stacked on one that shipped first. A sha is the same
-    // commit in any clone; a patch-id can recur in an unrelated repo, so it
-    // only counts within this project.
-    const shipped = new Set();
-    for (const r of rows) {
-      if (r.kind === 'ship') {
-        const here = inProject(r, project);
-        for (const c of r.commits || []) {
-          if (c.sha) shipped.add(c.sha);
-          if (c.patch_id && here) shipped.add(c.patch_id);
-        }
-      }
-      if (r.kind !== 'commit') continue;
-      if (r.patch_id) byPatch.set(r.patch_id, r);
-      if (r.sha) bySha.set(r.sha, r);
-    }
-
-    const commits = [];
-    const claimed = new Set();
-    let matchedUsd = 0; let matchedLead = 0; let matchedSub = 0; let untracked = 0; let skipped = 0;
-    let partial = false;
-    for (const sha of shas) {
-      const pid = patchIds.get(sha);
-      if (shipped.has(sha) || (pid && shipped.has(pid))) { skipped++; continue; }
-      // Each entry pays once: a later commit that repeats its patch is untracked.
-      let entry = (pid && byPatch.get(pid)) || bySha.get(sha) || null;
-      if (entry && claimed.has(entry)) entry = null;
-      // A ledger entry wins over the subject: /commit can write a docs commit
-      // that reads like /ship's own.
-      if (!entry && isShipDocs(subjects.get(sha))) {
-        commits.push({ sha, patch_id: pid, matched: false, usd: null, docs: true });
-        continue;
-      }
-      if (entry) {
-        claimed.add(entry);
-        matchedUsd += entry.cost.usd;
-        matchedLead += entry.cost.lead_usd;
-        matchedSub += entry.cost.sub_usd;
-        if (entry.cost.partial) partial = true;
-      } else {
-        untracked++;
-      }
-      commits.push({ sha, patch_id: pid, matched: Boolean(entry), usd: entry ? entry.cost.usd : null });
-    }
+    const priced = priceShip(rows, shas.map((sha) => ({ sha, patchId: patchIds.get(sha), subject: subjects.get(sha) })), project);
+    const { commits, untracked, skipped } = priced;
+    let { partial } = priced;
 
     const o = summarise(lead, sub);
     if (o.unknown.length) partial = true;
 
-    const total = matchedUsd + o.usd;
-    const leadUsd = matchedLead + o.leadUsd;
-    const subUsd = matchedSub + o.subUsd;
+    const total = priced.usd + o.usd;
+    const leadUsd = priced.leadUsd + o.leadUsd;
+    const subUsd = priced.subUsd + o.subUsd;
     const plus = partial ? '+' : '';
 
     appendLedger({
@@ -1032,7 +1041,12 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  process.stderr.write('token-ledger: ' + (err && err.message ? err.message : String(err)) + '\n');
-  process.exitCode = 1;
-});
+// Run as a script, it is the CLI; required, as the tests require it, it only exports.
+if (require.main === module) {
+  main().catch((err) => {
+    process.stderr.write('token-ledger: ' + (err && err.message ? err.message : String(err)) + '\n');
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { priceShip };

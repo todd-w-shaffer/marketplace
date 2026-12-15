@@ -334,6 +334,53 @@ test('ship with no marker and nothing pushed refuses rather than guessing', (t) 
   assert.match(r.stderr, /no ship base/);
 });
 
+// ---------- priceShip, in-process ----------
+
+const { priceShip } = require(BIN);
+
+const entry = (sha, patch_id, usd, extra = {}) => ({
+  kind: 'commit', sha, patch_id, cost: { usd, lead_usd: usd, sub_usd: 0, partial: false }, ...extra,
+});
+const shipped = (project, commits) => ({ kind: 'ship', project, commits });
+
+test('priceShip matches by patch-id, then by sha, and leaves the rest untracked', () => {
+  const rows = [entry('a1', 'pA', 1), entry('b1', null, 2), entry('zz', 'pZ', 9)];
+  const p = priceShip(rows, [
+    { sha: 'a2', patchId: 'pA', subject: 'add a' }, // rebased: same patch, new sha
+    { sha: 'b1', patchId: 'pB', subject: 'add b' },
+    { sha: 'c1', patchId: 'pC', subject: 'add c' },
+  ], '/p');
+  assert.deepEqual(p.commits.map((c) => [c.sha, c.matched, c.usd]), [['a2', true, 1], ['b1', true, 2], ['c1', false, null]]);
+  assert.deepEqual([p.usd, p.leadUsd, p.subUsd, p.untracked, p.skipped, p.partial], [3, 3, 0, 1, 0, false]);
+});
+
+test('priceShip skips a commit an earlier ship paid for: by sha anywhere, by patch-id in this project only', () => {
+  const rows = [
+    entry('a1', 'pA', 1), entry('b1', 'pB', 2), entry('c1', 'pC', 4),
+    shipped('/p', [{ sha: 'a1', patch_id: 'pA' }]),
+    shipped('/other', [{ sha: 'x', patch_id: 'pB' }, { sha: 'c1', patch_id: 'pC' }]),
+  ];
+  const p = priceShip(rows, [
+    { sha: 'a9', patchId: 'pA', subject: 'a' },
+    { sha: 'b1', patchId: 'pB', subject: 'b' },
+    { sha: 'c1', patchId: 'pC', subject: 'c' },
+  ], '/p');
+  assert.deepEqual(p.commits.map((c) => c.sha), ['b1']);
+  assert.equal(p.skipped, 2);
+  assert.equal(p.usd, 2);
+});
+
+test('priceShip pays each entry once, and takes an unmatched sync-with subject as /ship\'s docs commit', () => {
+  const rows = [entry('a1', 'pA', 1, { cost: { usd: 1, lead_usd: 0.5, sub_usd: 0.5, partial: true } })];
+  const p = priceShip(rows, [
+    { sha: 'a1', patchId: 'pA', subject: 'add a' },
+    { sha: 'a3', patchId: 'pA', subject: 'add a again' },
+    { sha: 'd1', patchId: 'pD', subject: 'docs(x): sync with add a' },
+  ], '/p');
+  assert.deepEqual(p.commits.map((c) => [c.sha, c.matched, Boolean(c.docs)]), [['a1', true, false], ['a3', false, false], ['d1', false, true]]);
+  assert.deepEqual([p.usd, p.leadUsd, p.subUsd, p.untracked, p.partial], [1, 0.5, 0.5, 1, true]);
+});
+
 // ---------- phase and sitting ----------
 
 const RULES = {
