@@ -18,7 +18,9 @@ const SKILL_DIR = path.join(__dirname, '..', 'skills', 'savor');
 // commit of its own, so each rise is a decision someone made.
 const PHASE3_BUDGET_BYTES = 9000;
 
-const LEAD_ROWS = ['full-mode lead', 'decision lead', 'launch lead'];
+// The leads that may launch the historical reviewer; decision mode launches none.
+const REVIEWING_LEADS = ['full-mode lead', 'launch lead'];
+const LEAD_ROWS = [...REVIEWING_LEADS, 'decision lead'];
 const READERS = [...LEAD_ROWS, 'historical reviewer', 'Phase 3 agent'];
 
 function skillFiles() {
@@ -97,23 +99,26 @@ function readerTable() {
   return table;
 }
 
-function rowOf(reader) {
+function tableOrFail() {
   const table = readerTable();
   assert.ok(table, `§ Modes in SKILL.md holds no table with the header ${HEADER}`);
+  return table;
+}
+
+function rowOf(reader) {
+  const table = tableOrFail();
   assert.ok(table[reader], `the reader table has no row for ${reader}`);
   return table[reader];
 }
 
 describe('the savor reader table', () => {
   it('has one row for each reader', () => {
-    const table = readerTable();
-    assert.ok(table, `§ Modes in SKILL.md holds no table with the header ${HEADER}`);
+    const table = tableOrFail();
     assert.deepEqual(Object.keys(table).sort(), [...READERS].sort());
   });
 
   it('names only files that exist in the skill directory', () => {
-    const table = readerTable();
-    assert.ok(table, `§ Modes in SKILL.md holds no table with the header ${HEADER}`);
+    const table = tableOrFail();
     const present = new Set(skillFiles());
     for (const [reader, { whole, when }] of Object.entries(table)) {
       assert.ok(whole.length > 0, `${reader} loads no file whole`);
@@ -144,7 +149,7 @@ describe('the savor reader table', () => {
     for (const reader of LEAD_ROWS) {
       const { whole, when } = rowOf(reader);
       assert.ok(!whole.includes(brief[0]), `${reader} loads ${brief[0]} whole`);
-      assert.ok(when.includes(brief[0]), `${reader} does not list ${brief[0]} under Loads when`);
+      if (REVIEWING_LEADS.includes(reader)) assert.ok(when.includes(brief[0]), `${reader} does not list ${brief[0]} under Loads when`);
     }
   });
 });

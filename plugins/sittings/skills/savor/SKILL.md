@@ -41,7 +41,7 @@ starts, and each file in "Loads when" only when that row's condition holds.
 | Reader | Loads whole | Loads when |
 |---|---|---|
 | full-mode lead | `SKILL.md`, `synthesis.md`, `rules.md` | `historical-reviewer.md`, when the historical reviewer triggers |
-| decision lead | `SKILL.md`, `decision.md`, `product-critique.md`, `rules.md` | `historical-reviewer.md`, never: decision mode launches no historical reviewer |
+| decision lead | `SKILL.md`, `decision.md`, `product-critique.md`, `rules.md` | none: decision mode launches no historical reviewer |
 | launch lead | `SKILL.md`, `launch.md`, `launch-findings.md`, `synthesis.md`, `rules.md` | `historical-reviewer.md`, when the historical reviewer triggers |
 | historical reviewer | `historical-reviewer.md`, as the lead passes it | none |
 | Phase 3 agent | `synthesis.md`, `launch-findings.md`, `rules.md` | `product-critique.md`, when a finding would add a decision |
