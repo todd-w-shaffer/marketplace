@@ -12,10 +12,11 @@
 // `session` entry: the SessionEnd hook runs `session-end`, which starts
 // `record-session` detached, and `sweep` records every session the hook missed.
 //
-// Subcommands: commit, ship-begin, ship-open, ship, record-session,
+// Subcommands: commit, ship-begin, ship, record-session,
 // session-end, sweep, and report and stats, which are run by hand to read the
-// ledger back. The ship marker is lib/ship.js's; ship-begin, ship-open and
-// ship reach it only through that module.
+// ledger back. The ship marker is lib/ship.js's: ship-run hands `ship --stdin`
+// the pushed range, and ship-begin and a bare `ship`, /ship's fallback, reach
+// the marker only through that module.
 
 const fs = require('fs');
 const os = require('os');
@@ -699,15 +700,6 @@ function cmdShipBegin() {
   ship.beginUnrecorded(repo, id, process.cwd());
 }
 
-// This session's open ship on this branch, as ship-begin recorded it, as one
-// JSON line; nothing when there is none.
-function cmdShipOpen() {
-  const id = sessionId();
-  const { repo } = hereRoots();
-  const m = ship.openShip(repo, id, gitSafe(['rev-parse', '--abbrev-ref', 'HEAD']));
-  if (m) process.stdout.write(JSON.stringify(m) + '\n');
-}
-
 // A ship's commits matched to the ledger's `rows`: each commit, oldest first as
 // `{sha, patchId, subject}`, is paid for by its own commit entry, or is /ship's
 // docs commit, or is untracked. A commit an earlier ship already paid for is
@@ -762,23 +754,40 @@ function priceShip(rows, shipCommits, project) {
   return { commits, usd, leadUsd, subUsd, partial, untracked, skipped };
 }
 
-async function cmdShip() {
+const SHA = /^[0-9a-f]{40,64}$/;
+
+// The pushed range handed in on stdin, `{"before": sha|null, "commits": [sha…]}`,
+// oldest first, as ship-run sends it.
+async function rangeFromStdin() {
+  let r;
+  try { r = JSON.parse(await readStdin()); } catch { throw new Error('ship --stdin: stdin is not JSON'); }
+  const ok = r && (r.before === null || SHA.test(r.before)) && Array.isArray(r.commits) && r.commits.every((c) => SHA.test(c));
+  if (!ok) throw new Error('ship --stdin: expected {"before": sha|null, "commits": [sha...]}');
+  return r;
+}
+
+// Prices a ship and records it. With --stdin it prices the pushed range it is
+// handed and leaves the open ship to its caller. Without, it takes the range
+// from lib/ship.js (an unrecorded ship's rule, or a recorded ship's marker)
+// and closes the ship once the entry is written.
+async function cmdShip(args) {
   const { id, sess, repo, project, branch } = currentSession();
-  const marker = ship.markerOf(repo);
-  const head = git(['rev-parse', 'HEAD']);
-  // With no marker, a push that moved the tracking ref to HEAD left the
-  // pre-push tip one entry back in that ref's reflog.
-  const ref = (marker && marker.ref) || ship.unrecordedTargetRef(process.cwd());
-  const pushed = ref && gitSafe(['rev-parse', ref]) === head ? gitSafe(['rev-parse', `${ref}@{1}`]) : null;
-  const base = (marker && marker.base) || pushed;
-  if (!base) throw new Error('no ship base: run `token-ledger ship-begin` before pushing');
-  // Oldest first. The trim drops the space after the last commit's subject when it is empty.
-  const subjects = new Map();
-  for (const line of (gitSafe(['log', '--reverse', '--format=%H %s', `${base}..${head}`]) || '').split('\n')) {
-    const m = /^([0-9a-f]+)(?: (.*))?$/.exec(line);
-    if (m) subjects.set(m[1], m[2]);
+  const given = args.stdin ? await rangeFromStdin() : null;
+  const range = given || ship.pushedRange(repo, process.cwd());
+  if (!range) throw new Error('no ship base: run `token-ledger ship-begin` before pushing');
+  const head = given ? range.commits.at(-1) || null : git(['rev-parse', 'HEAD']);
+  // A recorded range is a list of commits, so the entry's range names it only
+  // when it has a base: a published branch's has none.
+  const rangeText = range.before && head ? `${range.before}..${head}` : null;
+  // Subjects in the range's own order. The trim drops the space after a commit's subject when it is empty.
+  const subjects = new Map(range.commits.map((sha) => [sha, undefined]));
+  if (range.commits.length) {
+    for (const line of (gitSafe(['log', '--no-walk=unsorted', '--format=%H %s', ...range.commits]) || '').split('\n')) {
+      const m = /^([0-9a-f]+)(?: (.*))?$/.exec(line);
+      if (m && subjects.has(m[1])) subjects.set(m[1], m[2]);
+    }
   }
-  const shas = [...subjects.keys()];
+  const shas = range.commits;
   const patchIds = new Map(shas.map((sha) => [sha, patchIdOf(sha)]));
   const tags = tagsFor({ repo, branch }, project);
   // Everything since this session's last ledger entry is the ship's own cost.
@@ -810,7 +819,7 @@ async function cmdShip() {
       project,
       branch,
       ...tags,
-      range: `${base}..${head}`,
+      range: rangeText,
       session: id,
       window: windowOf(w),
       commits,
@@ -829,7 +838,7 @@ async function cmdShip() {
       skipped,
     });
 
-    if (marker) ship.close(repo);
+    if (!given) ship.close(repo);
 
     const n = codeCommits(commits);
     let out = `**Ship cost:** ${fmtUsd(total)}${plus} across ${plural(n, 'commit')}`
@@ -1028,15 +1037,14 @@ async function main() {
   switch (cmd) {
     case 'commit': return cmdCommit(args);
     case 'ship-begin': return cmdShipBegin();
-    case 'ship-open': return cmdShipOpen();
-    case 'ship': return cmdShip();
+    case 'ship': return cmdShip(args);
     case 'report': return cmdReport(args);
     case 'stats': return cmdStats(args);
     case 'record-session': return cmdRecordSession(args);
     case 'session-end': return cmdSessionEnd();
     case 'sweep': return cmdSweep(args);
     default:
-      process.stderr.write('usage: token-ledger <commit|ship-begin|ship-open|ship|report|stats|record-session|session-end|sweep> [options]\n');
+      process.stderr.write('usage: token-ledger <commit|ship-begin|ship|report|stats|record-session|session-end|sweep> [options]\n');
       process.exitCode = 2;
   }
 }

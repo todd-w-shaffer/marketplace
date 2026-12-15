@@ -15,6 +15,7 @@ const { spawnSync } = require('child_process');
 const BIN = path.join(__dirname, '..', 'bin', 'token-ledger');
 const { SHIP_DOCS, shipDocsSubjects } = require('./cases');
 const { baseSandbox, run } = require('./gate-sandbox');
+const ship = require('../lib/ship');
 
 // ---------- sandbox ----------
 
@@ -97,8 +98,10 @@ function sandbox(t) {
       fs.writeFileSync(env.TOKEN_LEDGER_FILE, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     },
 
-    markers() {
-      try { return JSON.parse(fs.readFileSync(env.TOKEN_LEDGER_MARKERS, 'utf8')); } catch { return {}; }
+    // The repo's open ship, read through lib/ship.js against this sandbox's marker file.
+    marker(repo) {
+      process.env.TOKEN_LEDGER_MARKERS = env.TOKEN_LEDGER_MARKERS;
+      return ship.markerOf(repo);
     },
 
     // A bare remote with one commit on main, and a clone tracking it.
@@ -240,8 +243,8 @@ test('ship from a branch with an upstream, after ship-begin', (t) => {
   sb.tracked(dir, 's1', 'b.txt');
   sb.commit(dir, 'c.txt'); // outside /commit
   sb.ledger(dir, 's1', 'ship-begin');
-  assert.equal(sb.markers()[dir].ref, 'origin/main');
-  assert.equal(sb.markers()[dir].base, base);
+  assert.equal(sb.marker(dir).ref, 'origin/main');
+  assert.equal(sb.marker(dir).base, base);
 
   sb.git(dir, 'push', '-q');
   sb.spend('s1', { input_tokens: 2.5e5 });
@@ -256,7 +259,7 @@ test('ship from a branch with an upstream, after ship-begin', (t) => {
   assert.deepEqual(ship.commits.map((c) => c.matched), [true, true, false]);
   assert.equal(ship.untracked, 1);
   assert.equal(ship.cost.usd, 2.25);
-  assert.equal(sb.markers()[dir], undefined, 'ship clears its marker');
+  assert.equal(sb.marker(dir), null, 'ship clears its marker');
 });
 
 function worktree(sb, branch = 'feature') {
@@ -275,7 +278,7 @@ test('ship from a worktree branch with no upstream, after ship-begin: base is or
 
   const sha = sb.tracked(wt, 's1', 'a.txt');
   sb.ledger(wt, 's1', 'ship-begin');
-  assert.deepEqual([sb.markers()[wt].ref, sb.markers()[wt].base], ['origin/main', base]);
+  assert.deepEqual([sb.marker(wt).ref, sb.marker(wt).base], ['origin/main', base]);
 
   sb.git(wt, 'push', '-q', 'origin', 'HEAD:main');
   sb.ledger(wt, 's1', 'ship');
@@ -304,24 +307,61 @@ test('ship from a worktree branch with no upstream, without ship-begin: base is 
   assert.ok(ship.commits.every((c) => c.matched));
 });
 
-test('ship-open prints the open ship for this session and branch, and nothing otherwise', (t) => {
+test('ship --stdin prices exactly the range it is handed, and leaves the open ship to its caller', (t) => {
   const sb = sandbox(t);
   const dir = sb.repo();
-  assert.equal(sb.ledger(dir, 's1', 'ship-open'), '', 'no marker yet');
-
+  const base = sb.git(dir, 'rev-parse', 'origin/main');
+  const a = sb.tracked(dir, 's1', 'a.txt');
+  const b = sb.commit(dir, 'b.txt');
+  const c = sb.tracked(dir, 's1', 'c.txt', { input_tokens: 2e6 });
   sb.ledger(dir, 's1', 'ship-begin');
-  assert.deepEqual(JSON.parse(sb.ledger(dir, 's1', 'ship-open')), sb.markers()[dir]);
-  assert.equal(sb.ledger(dir, 's2', 'ship-open'), '', 'another session');
-
-  sb.git(dir, 'checkout', '-q', '-b', 'other');
-  assert.equal(sb.ledger(dir, 's1', 'ship-open'), '', 'another branch');
-  sb.git(dir, 'checkout', '-q', 'main');
-
-  sb.tracked(dir, 's1', 'a.txt');
   sb.git(dir, 'push', '-q');
-  sb.spend('s1', { input_tokens: 1e5 });
+  const r = sb.ledgerRun(dir, 's1', ['ship', '--stdin'], { input: JSON.stringify({ before: base, commits: [a, c] }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^\*\*Ship cost:\*\* \$3\.00 across 2 commits /);
+  const ship = last(sb.rows(), 'ship');
+  assert.deepEqual(ship.commits.map((x) => x.sha), [a, c], `not ${b}, which the range left out`);
+  assert.equal(ship.range, `${base}..${c}`);
+  assert.equal(ship.untracked, 0);
+  assert.ok(sb.marker(dir), 'the caller closes the ship');
+});
+
+test('ship --stdin for a published branch records no range text', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+  const a = sb.tracked(dir, 's1', 'a.txt');
+  sb.ledgerRun(dir, 's1', ['ship', '--stdin'], { input: JSON.stringify({ before: null, commits: [a] }) });
+  const ship = last(sb.rows(), 'ship');
+  assert.equal(ship.range, null);
+  assert.deepEqual(ship.commits.map((x) => [x.sha, x.matched]), [[a, true]]);
+});
+
+test('ship --stdin refuses a range that is not {before, commits} and writes nothing', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+  sb.tracked(dir, 's1', 'a.txt');
+  for (const input of ['nope', JSON.stringify({ before: 'HEAD', commits: [] }), JSON.stringify({ before: null, commits: ['main'] })]) {
+    const r = sb.ledgerRun(dir, 's1', ['ship', '--stdin'], { input });
+    assert.equal(r.status, 1, input);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /ship --stdin/);
+  }
+  assert.equal(sb.rows().filter((x) => x.kind === 'ship').length, 0);
+});
+
+test('a bare ship on a ship ship-run recorded prices the recorded range and closes it', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+  const base = sb.git(dir, 'rev-parse', 'origin/main');
+  const a = sb.tracked(dir, 's1', 'a.txt');
+  process.env.TOKEN_LEDGER_MARKERS = sb.env.TOKEN_LEDGER_MARKERS;
+  ship.begin(dir, 's1', 'main', ship.findTarget('main', false, dir));
+  sb.git(dir, 'push', '-q');
+  ship.recordLanding(dir, base, [a]);
+  sb.commit(dir, 'later.txt'); // on HEAD, but never pushed by this ship
   sb.ledger(dir, 's1', 'ship');
-  assert.equal(sb.ledger(dir, 's1', 'ship-open'), '', 'ship closed it');
+  assert.deepEqual(last(sb.rows(), 'ship').commits.map((x) => x.sha), [a]);
+  assert.equal(sb.marker(dir), null);
 });
 
 test('ship with no marker and nothing pushed refuses rather than guessing', (t) => {

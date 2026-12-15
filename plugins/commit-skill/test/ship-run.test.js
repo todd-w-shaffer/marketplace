@@ -415,6 +415,50 @@ test('--finish pushes the docs commit and adds staleness and the ship cost', (t)
   assert.equal(marker(), null, 'ship closes the marker');
 });
 
+/** The ledger's last ship entry. */
+function lastShip(sb) {
+  const rows = fs.readFileSync(path.join(sb.root, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return rows.filter((r) => r.kind === 'ship').at(-1);
+}
+
+test('the ship bills only its own pushes: not a teammate\'s commit a rebase pulled in', (t) => {
+  const { sb, shipRun, commit, pkg, marker, gitShim } = setup(t);
+  pkg({ 'check:push': 'true' });
+  commit('a.txt');
+  // The teammate's commit lands after the ship opens, during its first push: the case an opening base misses.
+  const other = sb.clone('teammate');
+  const theirs = commit('t.txt', 't\n', other);
+  const env = gitShim(`if [ $n = 1 ]; then '${REAL_GIT}' -C '${other}' push -q origin HEAD:main; fi`);
+  spend(sb);
+  const first = shipRun([], { env });
+  assert.equal(first.json.retries.rebase, 1, first.stdout);
+  assert.equal(marker().base, theirs);
+  const r = shipRun(['--finish']);
+  assert.match(r.json.ship_cost, /across 2 commits/, r.stdout);
+  const entry = lastShip(sb);
+  assert.deepEqual(entry.commits.map((c) => c.sha), first.json.commits.map((c) => c.sha));
+  assert.ok(!entry.commits.some((c) => c.sha === theirs));
+  assert.equal(entry.untracked, 2);
+  assert.equal(entry.skipped, 0);
+  assert.equal(entry.range, `${theirs}..${first.json.commits.at(-1).sha}`);
+  assert.equal(marker(), null);
+});
+
+test('a published branch cut from another pushed branch bills only its own commits', (t) => {
+  const { repo, sb, shipRun, commit } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'other');
+  commit('o.txt');
+  sb.git(repo, 'push', '-q', '-u', 'origin', 'other');
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  const mine = commit('f.txt');
+  spend(sb);
+  assert.equal(shipRun().json.outcome, 'landed');
+  const r = shipRun(['--finish']);
+  assert.match(r.json.ship_cost, /across 1 commit /, r.stdout);
+  assert.deepEqual(lastShip(sb).commits.map((c) => c.sha), [mine]);
+  assert.equal(lastShip(sb).range, null);
+});
+
 test('--finish whose push is refused skips the ledger and staleness and keeps the marker', (t) => {
   const { sb, shipRun, commit, hook, marker } = setup(t);
   commit('scripts/staleness.mjs', "console.log('2 docs stale')\n");

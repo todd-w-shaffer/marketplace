@@ -127,6 +127,24 @@ function recordLanding(repo, before, shas) {
   return m;
 }
 
+/**
+ * `repo`'s pushed range, `{before, commits}` with commits oldest first, or null when there is no base to measure
+ * from. A recorded ship with a landing answers from its marker. Otherwise the unrecorded rule: the marker's base,
+ * else, when a push moved the target to HEAD, the target's previous sha from its reflog; then every commit from there
+ * to HEAD, which can reach back over commits a pull --rebase brought in.
+ */
+function pushedRange(repo, cwd = repo) {
+  const m = markerOf(repo);
+  if (isRecorded(m) && m.pushed.length) return { before: m.base, commits: [...m.pushed] };
+  const head = gitOut(['rev-parse', 'HEAD'], cwd);
+  const ref = (m && m.ref) || unrecordedTargetRef(cwd);
+  const moved = ref && gitOut(['rev-parse', ref], cwd) === head ? gitOut(['rev-parse', `${ref}@{1}`], cwd) : null;
+  const before = (m && m.base) || moved;
+  if (!before || !head) return null;
+  const out = gitOut(['rev-list', '--reverse', `${before}..${head}`], cwd);
+  return { before, commits: out ? out.split('\n') : [] };
+}
+
 /** Opens an unrecorded ship of `repo`: its target by the unrecorded rule, and that target's sha now as its base. */
 function beginUnrecorded(repo, session, cwd = repo) {
   const ref = unrecordedTargetRef(cwd);
@@ -152,5 +170,5 @@ function close(repo) {
 
 module.exports = {
   markersFile, upstreamRemote, findTarget, unrecordedTargetRef,
-  markerOf, openShip, begin, beginUnrecorded, isRecorded, recordLanding, close,
+  markerOf, openShip, begin, beginUnrecorded, isRecorded, recordLanding, pushedRange, close,
 };

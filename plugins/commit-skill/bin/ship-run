@@ -32,8 +32,10 @@
 //    retries up to 3 times with a larger http.postBuffer, then `transport`;
 //    anything else is `refused`.
 // 6. --finish, once its push lands or there is nothing to push, adds
-//    `staleness` (scripts/staleness.mjs's output) and `ship_cost`
-//    (`token-ledger ship`'s); either is null when missing or failing.
+//    `staleness` (scripts/staleness.mjs's output) and `ship_cost`: the open
+//    ship's pushed range priced by `token-ledger ship --stdin`, after which the
+//    ship closes. Either is null when missing or failing, and the ship stays
+//    open.
 //
 // Exits 0 for landed and nothing-to-push, 1 for refused, conflict and
 // transport, 2 for bad usage, a dirty tree and no target.
@@ -101,10 +103,11 @@ function print(obj, code) {
   return code;
 }
 
-/** token-ledger beside this script, PATH as the fallback, as commit-run finds it. */
-function ledger(args) {
+/** token-ledger beside this script, PATH as the fallback, as commit-run finds it. `input` goes to its stdin. */
+function ledger(args, input) {
   const local = path.join(__dirname, 'token-ledger');
-  const r = fs.existsSync(local) ? sh(process.execPath, [local, ...args]) : sh('token-ledger', args);
+  const opts = input === undefined ? {} : { input };
+  const r = fs.existsSync(local) ? sh(process.execPath, [local, ...args], opts) : sh('token-ledger', args, opts);
   if (r.error || r.status !== 0) return null;
   return r.stdout.trim() || null;
 }
@@ -276,6 +279,20 @@ function changedSince(before, t) {
   });
 }
 
+/**
+ * `token-ledger ship`'s block for the ship. This session's open ship on this branch hands the ledger its pushed range
+ * and closes once the ledger has recorded it; with none open, the ledger finds the range itself, as /ship's fallback
+ * does. Null when the ledger is missing or fails, which leaves the ship open.
+ */
+function shipCost(root, session, branch) {
+  if (!(session && ship.openShip(root, session, branch))) return ledger(['ship']);
+  const range = ship.pushedRange(root);
+  if (!range) return null;
+  const out = ledger(['ship', '--stdin'], JSON.stringify(range));
+  if (out) ship.close(root);
+  return out;
+}
+
 function untrackedPaths() {
   const out = git(['status', '--porcelain', '--untracked-files=all']).stdout || '';
   return out.split('\n').filter((l) => l.startsWith('?? ')).map((l) => l.slice(3));
@@ -366,7 +383,7 @@ function main() {
       if (!s.error && s.status === 0) staleness = s.stdout.trim() || null;
     }
     report.staleness = staleness;
-    report.ship_cost = done ? ledger(['ship']) : null;
+    report.ship_cost = done ? shipCost(root, session, branch) : null;
   }
 
   return print(report, done ? 0 : 1);
