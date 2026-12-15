@@ -42,7 +42,7 @@ lib/command.js's `denial(command, room)`: why a Bash command is denied, read fro
 _Avoid_: prefilter (the word list the guard once ran before it; nothing runs before the classifier now)
 
 **Readable command**:
-The command as the classifier reads it: each backslash-newline joined, each heredoc body dropped, and each quoted string that holds whitespace emptied, so a commit message may name what the guard denies.
+The command as the classifier reads it: each backslash-newline joined, each heredoc body dropped, and each quoted string that holds whitespace emptied, so a commit message may name what the guard denies. A quoted word with no whitespace stays, so a quoted flag is still read, but a separator inside it starts no command: `grep -E 'a|ship-run'` runs no push. A double-quoted word with `$(` or a backtick keeps its separators, since the shell runs a command there.
 
 **Push**:
 To the guard, a Bash call that pushes: `git push` behind any path and git's own options, `npm run push:checked`, or `ship-run` where a command starts. run-board's push line is a different question, whether a run reached its push stage, read from the launcher's progress lines: it counts `push:checked` and `ship-run` only. The difference is a rule, not drift.

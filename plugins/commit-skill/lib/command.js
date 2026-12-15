@@ -46,13 +46,23 @@ const ENV_CLEAR = new RegExp(
 
 // The command as the checks read it: each backslash-newline joined, each
 // heredoc body dropped, and each quoted string that holds whitespace emptied.
-// The quoted strings are read in one pass from left to right, so the text
-// between two of them is never taken for a third.
+// A quoted word with no whitespace is kept, so a quoted flag is still read,
+// but a separator in it is a literal, not a command start: `grep -E 'a|ship-run'`
+// runs no ship-run. Each such separator reads as `,`, neither a separator nor
+// a word character, so a name the checks deny anywhere is still read beside
+// it. A double-quoted word with `$(` or a backtick runs a command inside the
+// quotes, so it keeps its separators. The quoted strings
+// are read in one pass from left to right, so the text between two of them is
+// never taken for a third.
 function readable(command) {
   return command
     .replace(/\\\n/g, ' ')
     .replace(/(<<-?[ \t]*["']?(\w+)["']?[^\n]*\n)(?:[\s\S]*?\n)?[ \t]*\2[ \t]*(?:\n|$)/g, '$1')
-    .replace(/"[^"]*"|'[^']*'/g, (q) => (/\s/.test(q) ? q[0] + q[0] : q));
+    .replace(/"[^"]*"|'[^']*'/g, (q) => {
+      if (/\s/.test(q)) return q[0] + q[0];
+      if (q[0] === '"' && /\$\(|`/.test(q)) return q;
+      return q.replace(/[;&|()<>`]/g, ',');
+    });
 }
 
 // Where a word ends: a blank, a separator, a redirect, or the end.

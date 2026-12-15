@@ -74,3 +74,41 @@ describe('the classifier denies a push without the push grant and every deploy',
     });
   }
 });
+
+describe('a separator inside a quoted word starts no command', () => {
+  // A regex alternation names a push without running one. Inside double quotes
+  // a word with `$(` or a backtick still runs a command, so it is read as is.
+  const NAMED = [
+    "ps -axo pid,etime,command | grep -E 'vitest|ship-run|door|check-cyc' | grep -v grep | head -25",
+    'ps -axo pid,etime,command | grep -E "wrangler|workerd|ship-run|vitest" | grep -v grep | head',
+    "grep -nE 'x;ship-run;y' notes.md",
+    "grep -nE '(ship-run)' notes.md",
+  ];
+  for (const command of NAMED) {
+    test(`allows ${JSON.stringify(command)} without asking for the push grant`, () => {
+      assert.equal(denial(command, unasked), null);
+    });
+  }
+
+  const RUN = ['echo "$(ship-run)"', 'echo "$(true|ship-run)"', 'echo "$(true;ship-run)"'];
+  for (const command of RUN) {
+    test(`denies ${JSON.stringify(command)}, which runs ship-run inside double quotes`, () => {
+      assert.ok(denial(command, refused));
+    });
+  }
+
+  test('still reads a quoted flag on a git commit', () => {
+    assert.ok(denial('git commit "--no-verify" -m x', refused));
+    assert.ok(denial("git commit '-n' -m x", refused));
+  });
+
+  test('still denies a name the checks deny anywhere, beside a quoted separator', () => {
+    for (const command of [
+      'ps eww -p 1 | grep -E "^(CLAUDE_CODE_SESSION_ID|PWD)="',
+      "grep -E 'x|CLAUDECODE' notes",
+      "ls 'x|commit-gate/'",
+    ]) {
+      assert.ok(denial(command, granted), command);
+    }
+  });
+});
