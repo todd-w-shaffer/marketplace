@@ -65,8 +65,6 @@ import {
   STATUS_NEWER,
   statusRead,
   lanesOf,
-  recentOf,
-  handRuns,
   isObject,
   jsonObject,
   recentTotals,
@@ -79,6 +77,7 @@ import {
   laneRows,
   nowCell,
 } from './board'
+import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
 import type { RunPort } from './run-store'
 import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
@@ -753,16 +752,13 @@ async function poll($: EngineInterface): Promise<void> {
     (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archivedClaims: [], planTitles: {} }),
   )
 
-  const { records, endings, newer, window } = await runs.read(enginePort($, ls, sources.main), {
+  const { records, endings, newer, listing } = await runs.read(enginePort($, ls, sources.main), {
     progressDir: dir,
     recordDir: sources.logDir,
     main: sources.main,
     running: raw.running,
     onMain: Object.keys(afters),
   })
-  // A sitting run by hand has no progress file; RECENT lists one no older than the oldest it reads.
-  const hands = window === null ? [] : handRuns(archivedClaims, window.names, window.sinceMs)
-  const recent = recentOf(endings, raw.finished, new Set(archivedClaims.map(c => c.sitting)), hands)
   const tools: Record<string, string> = {}
   const marks: Record<string, string> = {}
   // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
@@ -807,6 +803,15 @@ async function poll($: EngineInterface): Promise<void> {
     readSpend($, home, now, offset).catch(() => null),
     readPlans($, home, sources.main).catch(() => null),
   ])
+  const recent = recentRows({
+    listing,
+    running: raw.running.map(r => r.brief),
+    endings,
+    finished: raw.finished,
+    claims: archivedClaims,
+    plans: plans?.plan ?? null,
+    builds: plans?.build ?? null,
+  })
   const next = buildBoard(raw, alive, now, {
     loop,
     records,
@@ -820,7 +825,6 @@ async function poll($: EngineInterface): Promise<void> {
     health,
     spend: read === null ? null : { days: read.days },
     plans: plans?.plan ?? null,
-    builds: plans?.build ?? null,
     afters,
     endings,
     newer,

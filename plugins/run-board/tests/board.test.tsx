@@ -2,8 +2,6 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import {
   archivedClaims,
-  RECENT_LIMIT,
-  handRuns,
   laneRows,
   afterSittings,
   holdsEntry,
@@ -53,8 +51,6 @@ import {
   recordRead,
   queueTree,
   parseStatus,
-  recentCandidates,
-  recentOf,
   segmentWidth,
   runStartedMs,
   stripOf,
@@ -80,6 +76,7 @@ import {
   sparkGlyphs,
   sittingsOf,
 } from '../hooks/board'
+import { handRuns, RECENT_LIMIT, recentCandidates, recentOf } from '../hooks/recent'
 import type { Deck, Ended, Run, SittingState } from '../types'
 import type { BriefFacts, BriefHeader, Ending, RawStatus, RecordRead } from '../hooks/board'
 
@@ -1828,6 +1825,8 @@ test('recent draws each run as a phase split, and a file with no times as the gr
 // build commit at $8 and build ship overhead at $4.
 const PLAN_COSTS_STDOUT = '{"plan":{"S682":6,"S683":40},"build":{"S958":12}}\n'
 const PLAN_COSTS: Record<string, number> = JSON.parse(PLAN_COSTS_STDOUT).plan
+/** RECENT's rows with their plan costs as recentRows sets them from PLAN_COSTS. */
+const planned = (recent: Ended[]): Ended[] => recent.map(d => ({ ...d, plan: PLAN_COSTS[d.sitting] ?? 'none' }))
 /** Whether argv runs the main checkout's plan-costs.mjs. */
 const isPlanCosts = (argv: readonly string[]): boolean => argv[0] === 'node' && (argv[1] ?? '').endsWith('/scripts/plan-costs.mjs')
 // The sha a stub answers for `origin/main`.
@@ -1844,8 +1843,8 @@ const PLAN_LEDGER = [
 ].join('\n')
 
 test('recent draws each run its plan cost, dim, bright past the build cost, and +— with none', async ($, on) => {
-  const recent = endedOf(PROPOSED_RECENT.slice(0, 3))
-  const { ui } = await mountBoard($, on, recentBoard(recent, { plans: PLAN_COSTS }))
+  const recent = planned(endedOf(PROPOSED_RECENT.slice(0, 3)))
+  const { ui } = await mountBoard($, on, recentBoard(recent))
   expect(await coloursOf(ui, '+$6')).toEqual(['#8087a2'])
   // S683's plan cost passes its $34 build.
   expect(await coloursOf(ui, '+$40')).toEqual(['#cad3f5'])
@@ -2357,8 +2356,8 @@ test('a running record whose slot_taken does not parse draws on its slot from it
 })
 
 test("recent's totals put the time and cost under the rows' columns when plan cells show", async ($, on) => {
-  const recent = endedOf(PROPOSED_RECENT.slice(0, 3))
-  const { ui } = await mountBoard($, on, recentBoard(recent, { plans: PLAN_COSTS }))
+  const recent = planned(endedOf(PROPOSED_RECENT.slice(0, 3)))
+  const { ui } = await mountBoard($, on, recentBoard(recent))
   const texts = (await (ui as Ui).findAll({ type: 'Text' })).map(t => t.text ?? '')
   // How many cells follow a figure's last cell in its line.
   const after = (line: string | undefined, figure: string): number => (line === undefined ? -1 : line.length - (line.indexOf(figure) + figure.length))

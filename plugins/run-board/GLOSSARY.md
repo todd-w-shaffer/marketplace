@@ -55,3 +55,31 @@ A run that is not running, as the board read it: its progress file's text and mt
 
 **Run store**:
 The one reader of run records, for running and ended runs alike. It owns freshness, the print fallback, newer records, and what it keeps between polls, and reads through a port of three operations: list a directory, read a file, run `--print`.
+
+## RECENT
+
+**RECENT**:
+The pane's list of the newest finished sittings, at most RECENT_LIMIT (10): each row a sitting live in production, rescued, or a hand run, with its plan cost. hooks/recent.ts makes the rows from what one poll read.
+_Avoid_: finished (status.json's list, which empties when the dispatcher restarts)
+
+**Sitting progress file**:
+A progress file named `<brief name>.progress` whose name holds `s<number>-`. An early savor's `<brief name>.early.progress` belongs to no run, and `README.progress` and other strays are not sittings'.
+
+**Old progress form**:
+The launcher's first name, `kickoff-sitting-636-<slug>.progress`, with no `s` before the number. It counts as a launch of its sitting, so that sitting is no hand run, but it is never a candidate, so RECENT never lists it.
+
+**Candidate**:
+A sitting progress file whose sitting is not running. The run store reads the newest RECENT_LIMIT × 2 of them, which leaves room for runs that did not go live.
+
+**RECENT window**:
+The candidates the run store reads. It is full when it holds RECENT_LIMIT × 2.
+_Avoid_: recent (the pane)
+
+**Window floor**:
+The oldest mtime in a full RECENT window. Older progress files go unread, so a hand run archived before the floor is left out too, or it would take the place of a newer launcher run. A window that is not full has no floor.
+
+**Hand run**:
+A sitting archived in `sittings.json` with no sitting progress file and no old-form file of its own in the listing: run by hand, never by the launcher. It is placed at its `archived` time, which must be a full UTC second (`2026-12-13T22:38:06Z`), and costs its build's usd from plan-costs.mjs. With no candidate there is no window, and no hand run.
+
+**Rescued**:
+A run that stopped, or whose deploy went red, and whose sitting was then archived by hand. RECENT lists it at its stop time with the stopped run's time and cost. Any `archived` string counts, a bare day included.

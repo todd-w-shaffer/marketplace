@@ -1,5 +1,7 @@
-import { baseName, recentCandidates, recordRead, RECENT_LIMIT, sittingOf } from './board'
-import type { Ending, ProgressFile, RecordRead } from './board'
+import { baseName, recordRead, sittingOf } from './board'
+import type { Ending, RecordRead } from './board'
+import { recentCandidates } from './recent'
+import type { ProgressFile } from './recent'
 
 /**
  * What the run store reads through: the launcher's files and `--print`. The
@@ -41,15 +43,11 @@ export type RunsRead = {
   endings: Ending[]
   /** The runs that are not running whose record is a version the board does not know, by sitting. */
   newer: string[]
-  /**
-   * The progress directory's file names and the oldest mtime RECENT reads
-   * back to, so a hand run older than that is left out; null when no
-   * progress file is a candidate.
-   */
-  window: { names: string[]; sinceMs: number } | null
+  /** Each file in the progress directory with its mtime, as this read listed it; empty when the listing failed. */
+  listing: ProgressFile[]
 }
 
-const EMPTY_ENDINGS = { endings: [] as Ending[], newer: [] as string[], window: null, picked: [] as string[] }
+const EMPTY_ENDINGS = { endings: [] as Ending[], newer: [] as string[], listing: [] as ProgressFile[], picked: [] as string[] }
 
 /**
  * A read kept under `name` with the `key` it was read for: the kept value
@@ -188,18 +186,13 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
   }
 
   /**
-   * The runs that are not running: the newest sittings', and each brief's on
-   * `origin/main`, each record as `recordOf` reads it. A run with none, or
+   * The runs that are not running: the newest sittings', as RECENT's
+   * `recentCandidates` picks them, and each brief's on `origin/main`, each record as `recordOf` reads it. A run with none, or
    * with a newer record, is not an ending.
    */
   async function readEnded(port: RunPort, q: RunsQuery, ownerMs: number | null): Promise<Omit<RunsRead, 'records'> & { picked: string[] }> {
     const files: ProgressFile[] = [...(await port.list(q.progressDir))].map(([name, mtimeMs]) => ({ name, mtimeMs }))
     const candidates = recentCandidates(files, q.running.map(r => r.brief))
-    // A full window leaves older progress files unread, so a hand run older than the window's oldest is too.
-    const window =
-      candidates.length === 0
-        ? null
-        : { names: files.map(f => f.name), sinceMs: candidates.length < RECENT_LIMIT * 2 ? -Infinity : Math.min(...candidates.map(f => f.mtimeMs)) }
     const recordMtimes = await port.list(q.recordDir)
     const running = new Set(q.running.map(r => `${baseName(r.brief)}.progress`))
     const wanted = new Set(q.onMain.map(k => `${baseName(k)}.progress`))
@@ -221,7 +214,7 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
     }
     const bases = [...picked.keys()].map(n => n.replace(/\.progress$/, ''))
     prune(progressCache, new Set(picked.keys()))
-    return { endings, newer, window, picked: bases }
+    return { endings, newer, listing: files, picked: bases }
   }
 
   return {

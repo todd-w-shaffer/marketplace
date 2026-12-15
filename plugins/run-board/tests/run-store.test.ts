@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { RECENT_LIMIT } from '../hooks/board'
+import { RECENT_LIMIT } from '../hooks/recent'
 import { runStore } from '../hooks/run-store'
 import type { RunPort, RunsQuery } from '../hooks/run-store'
 
@@ -201,14 +201,15 @@ test("the ended runs are the newest progress files and each brief's on main, nev
   const read = r.endings.map(e => Number(/s(\d+)-/.exec(e.base)?.[1])).sort((a, b) => a - b)
   // The window is the newest RECENT_LIMIT * 2 that do not run; s1 is older than all of them, and on main.
   expect(read).toEqual([1, ...Array.from({ length: RECENT_LIMIT * 2 }, (_, i) => total - 1 - RECENT_LIMIT * 2 + 1 + i)])
-  expect(r.window?.sinceMs).toBe(T + 2)
+  // The listing is every progress file, the running one and those older than the window included.
+  expect(r.listing.length).toBe(total)
 })
 
-test('the window reaches back to any time while it is not full, and is null with no candidate', async () => {
+test('the listing is each file in the progress directory with its mtime, and empty when the directory holds none', async () => {
   const { port } = memoryPort(endedFiles(record(live('x')), T))
-  expect((await runStore().read(port, query())).window).toEqual({ names: [`${S1}.progress`], sinceMs: -Infinity })
+  expect((await runStore().read(port, query())).listing).toEqual([{ name: `${S1}.progress`, mtimeMs: T }])
   const empty = memoryPort({ [OWNER]: { text: '', mtimeMs: T } })
-  expect((await runStore().read(empty.port, query())).window).toBeNull()
+  expect((await runStore().read(empty.port, query())).listing).toEqual([])
 })
 
 /** A running run's progress file and its record by name, with the owner in the main checkout. */

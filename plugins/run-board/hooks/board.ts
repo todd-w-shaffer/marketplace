@@ -878,6 +878,7 @@ export function buildBoard(
     loop?: Loop | null
     /** Each running brief's record as the board read it; a brief with no read is absent. */
     records?: Readonly<Record<string, RecordRead>>
+    /** RECENT's rows as recentRows gives them, costs included. */
     recent?: Ended[]
     onDeck?: Deck[]
     /** Each running brief's newest tool call, read from its log. */
@@ -908,8 +909,6 @@ export function buildBoard(
     liveDeploy?: string
     /** Each sitting's plan cost by sitting, the `plan` part scripts/plan-costs.mjs prints, or null when it could not be read. */
     plans?: Readonly<Record<string, number>> | null
-    /** Each sitting's build cost by sitting, the `build` part scripts/plan-costs.mjs prints, or null when it could not be read. */
-    builds?: Readonly<Record<string, number>> | null
     /** How many briefs were split from each sitting, by sitting. */
     splits?: Readonly<Record<string, number>>
     /** Each brief's `Epic:` value by its key: every brief on `origin/main`, and each running one after its archive. */
@@ -930,12 +929,7 @@ export function buildBoard(
     liveDeploy: extra.liveDeploy,
     plans,
   })
-  const builds = extra.builds ?? null
-  const recent = (extra.recent ?? []).map(d => ({
-    ...d,
-    plan: planOf(plans, d.sitting),
-    usd: d.hand === true ? (builds?.[d.sitting] ?? null) : d.usd,
-  }))
+  const recent = extra.recent ?? []
   // A held brief, and a stopped one, sits under BLOCKED and never in the tree as unqueued.
   const allDeck = extra.onDeck ?? []
   const onDeck = allDeck.filter(d => !drawn.has(d.sitting))
@@ -1496,7 +1490,7 @@ export function axisCells(t: Timeline, cells: number): string {
 export const nowCell = (t: Timeline, cells: number): number => Math.min(Math.max(0, cellOf(t, t.nowMs, cells)), Math.max(0, cells - 1))
 
 /** A sitting's plan cost from `plans`: `unread` when the ledger could not be read, `none` when it holds none. */
-const planOf = (plans: Readonly<Record<string, number>> | null, sitting: string): PlanCost =>
+export const planOf = (plans: Readonly<Record<string, number>> | null, sitting: string): PlanCost =>
   plans === null ? 'unread' : (plans[sitting] ?? 'none')
 
 /** A blob in `git ls-tree -r origin/main docs/briefs/ docs/plans/`: its path and id. */
@@ -1658,39 +1652,6 @@ export function archivedClaims(claims: Readonly<Record<string, unknown>>): Archi
     const archived = obj(obj(claim)?.record)?.archived
     const slug = obj(claim)?.slug
     return typeof archived === 'string' ? [{ sitting: afterSittings(id)[0] ?? id, slug: typeof slug === 'string' ? slug : '', archived }] : []
-  })
-}
-
-/** A sitting finished with no launcher run: its sitting, slug and the time its archive landed. */
-export type HandRun = { sitting: string; slug: string; endedMs: number }
-
-// An `archived` time as scripts/record-sitting.sh writes it. A bare day, an
-// offset or a fraction is no time the board places.
-const ARCHIVED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
-
-// A progress file in the launcher's first form, `kickoff-sitting-636-<slug>`,
-// with no `s` before the number, which SITTING_PROGRESS does not match.
-const OLD_PROGRESS = /^kickoff-sitting-(\d+)-.+?(?<!\.early)\.progress$/
-
-/**
- * The archived claims with no progress file for their sitting among `names`,
- * the log directory's file names: sittings run by hand, never by the
- * launcher. A claim whose `archived` is not a time is left out, and so is one
- * archived before `sinceMs`: RECENT reads launcher runs only that far back, so
- * an older hand run would take the place of a newer launcher run.
- */
-export function handRuns(claims: readonly ArchivedClaim[], names: readonly string[], sinceMs = -Infinity): HandRun[] {
-  const launched = new Set<string>()
-  for (const name of names) {
-    const m = SITTING_PROGRESS.exec(name)
-    if (m !== null) launched.add(sittingOf(m[1] ?? '').sitting)
-    const old = OLD_PROGRESS.exec(name)
-    if (old !== null) launched.add(`S${old[1] ?? ''}`)
-  }
-  return claims.flatMap(c => {
-    // The pattern passes a month 13 or an hour 25, which Date.parse refuses.
-    const endedMs = ARCHIVED_TIME.test(c.archived) ? Date.parse(c.archived) : NaN
-    return Number.isFinite(endedMs) && endedMs >= sinceMs && !launched.has(c.sitting) ? [{ sitting: c.sitting, slug: c.slug, endedMs }] : []
   })
 }
 
@@ -2094,82 +2055,6 @@ export function queueTree(
     holdBranch(k.sitting, '')
   }
   return rows
-}
-
-// How many finished sittings the pane lists under RECENT.
-export const RECENT_LIMIT = 10
-
-/** A progress file in the log directory: `<brief name>.progress`. */
-export type ProgressFile = { name: string; mtimeMs: number }
-
-// A sitting's progress file. `README.progress` and other strays are not, and
-// neither is an early savor's `<brief name>.early.progress`, which belongs to
-// no run.
-const SITTING_PROGRESS = /^(.*s\d+-.+?)(?<!\.early)\.progress$/
-
-/**
- * The progress files to read for RECENT, newest first: sittings only, no
- * early savor, none that is running. A run truncates its file when it starts,
- * so a running sitting's file holds no outcome yet. Twice the limit leaves room for files
- * that end on no `finished:` line.
- */
-export function recentCandidates(files: readonly ProgressFile[], running: readonly string[]): ProgressFile[] {
-  const live = new Set(running.map(baseName))
-  return files
-    .filter(f => {
-      const m = SITTING_PROGRESS.exec(f.name)
-      return m !== null && !live.has(m[1] ?? '')
-    })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(0, RECENT_LIMIT * 2)
-}
-
-/**
- * The newest sittings live in production, one each, from their records'
- * `end`. A stop and a red deploy are left out: they belong to BLOCKED. A run
- * that did not go live but whose sitting is in `archived` was finished by
- * hand: it is listed as `rescued`, with the totals of the run that stopped.
- * Each of `hands`, `handRuns`' answer, is listed as `hand` at its archive
- * time, and every row sorts by time before the newest RECENT_LIMIT are kept.
- * The records outlive the dispatcher, whose finished list starts empty each
- * time one starts. The lane comes from that list while it still holds the
- * run, and the cycle count from the record's `named_cycles`.
- */
-export function recentOf(
-  endings: readonly Ending[],
-  finished: RawStatus['finished'],
-  archived: ReadonlySet<string> = new Set(),
-  hands: readonly HandRun[] = [],
-): Ended[] {
-  const laneOf = new Map<string, string>()
-  for (const f of [...finished].sort((a, b) => a.entry - b.entry)) laneOf.set(baseName(f.brief), f.lane)
-  const out: Ended[] = []
-  for (const e of [...endings].sort((a, b) => b.mtimeMs - a.mtimeMs)) {
-    const { end } = e.record
-    if (end === null) continue
-    const sitting = sittingOf(e.base)
-    if (!end.live && !archived.has(sitting.sitting)) continue
-    const totals = TOTALS.exec(end.text)
-    out.push({
-      ...sitting,
-      lane: laneOf.get(e.base) ?? '',
-      detail: outcomeDetail(end.live ? end.text : `rescued${totals?.[0] ?? ''}`),
-      minutes: totals === null ? null : Number(totals[2]),
-      usd: totals === null ? null : Number(totals[1]),
-      endedMs: e.mtimeMs,
-      split: splitCells(e.record.phaseSplit),
-      phaseMs: Object.fromEntries(e.record.phaseMs.map(p => [p.label, p.ms])),
-      plan: 'unread',
-      cycles: e.record.namedCycles,
-    })
-  }
-  // A hand run has no progress file: no time, no phase split and no cycles.
-  // Its cost is its build's, which buildBoard sets from plan-costs.mjs.
-  // Hands are many and only the newest can reach the cut, so only those are drawn.
-  for (const h of [...hands].sort((a, b) => b.endedMs - a.endedMs).slice(0, RECENT_LIMIT)) {
-    out.push({ ...h, lane: '', detail: 'hand', minutes: null, usd: null, split: null, phaseMs: {}, plan: 'unread', cycles: 0, hand: true })
-  }
-  return out.sort((a, b) => b.endedMs - a.endedMs).slice(0, RECENT_LIMIT)
 }
 
 /** A run's end as its record states it. */
@@ -2623,7 +2508,7 @@ export function ago(fromMs: number, toMs: number): string {
 // ` ($27.53, 158 min)`, or ` ($27.53, 158 min, peak 385k context)`, then an
 // optional effort clause: `, effort medium`, `, effort medium-high, agents
 // low-xhigh`, or `, effort unknown` when no transcript named a level.
-const TOTALS =
+export const TOTALS =
   /\s*\(\$([0-9]+(?:\.[0-9]+)?), ([0-9]+) min(?:, peak ([0-9]+k) context)?(?:, effort ([a-z]+(?:-[a-z]+)?)(?:, agents ([a-z]+(?:-[a-z]+)?))?)?\)$/
 // A ship, and the launcher's migration clause when it applied a brief's one
 // migration: `; Migrate Production applied migrations/0050_<slug>.sql (run N)`.
