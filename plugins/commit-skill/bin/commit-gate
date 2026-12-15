@@ -31,7 +31,8 @@
 // - A `ship` token, written beside `ship-docs`, admits the session's pushes
 //   until the next prompt that is not a task notification. No push spends it,
 //   so a ship's code push and docs push both pass. The guard reads it; git
-//   does not.
+//   does not. It is the push grant (GLOSSARY.md), a permission: whether a ship
+//   is open is lib/ship.js's marker, which outlives the grant.
 //
 // **What it does not see.** `git revert`, `cherry-pick` and `rebase` run no
 // commit-msg hook, and `commit-tree` runs no hook at all. A non-fast-forward
@@ -322,7 +323,7 @@ function denial(command, room) {
   return null;
 }
 
-/** Whether the session holds a `ship` token, read where the mint writes it. */
+/** Whether the session holds a `ship` token, its push grant, read where the mint writes it. */
 function holdsShip(p) {
   const sid = process.env.CLAUDE_CODE_SESSION_ID || p.session_id || '';
   if (!SESSION_ID.test(sid)) return false;

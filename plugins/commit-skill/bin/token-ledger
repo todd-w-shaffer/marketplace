@@ -3,8 +3,8 @@
 
 // Records what a commit and a ship cost, in estimated API dollars, from the
 // token usage Claude Code writes to its session transcripts. /commit calls
-// `commit` and /ship calls `ship-begin` (silent) and `ship`, pasting stdout
-// into their summary; a failure prints to stderr and leaves stdout empty, so
+// `commit` through commit-run and /ship calls `ship` through ship-run, and
+// each pastes stdout into its summary; a failure prints to stderr and leaves stdout empty, so
 // the summary loses a line and nothing else. /ship lives in this plugin too,
 // and finds this script on PATH.
 //
@@ -793,7 +793,7 @@ async function cmdShip(args) {
   // Everything since this session's last ledger entry is the ship's own cost.
   const scan0 = await scanWindow(sess, id);
 
-  // The matching, the entry and the marker cleanup sit between the lock's
+  // The matching, the entry and closing the ship sit between the lock's
   // ledger read and its append.
   const out = await withLock(async () => {
     const rows = readLedger();

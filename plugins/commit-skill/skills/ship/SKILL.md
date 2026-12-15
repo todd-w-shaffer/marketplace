@@ -23,7 +23,7 @@ ship-run [--to-default]
 
 Pass `--to-default` when the branch has no upstream and the repo's CLAUDE.md says work goes straight to the default branch; that is the one judgement here. Run it with `run_in_background: true` and the Bash tool's longest timeout (`600000`), then wait for its completion notification. Do not poll or sleep: a pre-push check can take ten minutes or more, and a foreground call meets the 2-minute default and kills the push mid-check. While it runs, if `coolant` is on PATH, run `coolant queue` once and print one status line from it: whether the check is running or waiting, the jobs ahead of it and whose they are, and its elapsed time against the estimate. Do not run `token-ledger ship-begin`, `git fetch`, `git status`, `git log` or `git push` yourself around it.
 
-It finds the target, opens the ship's cost window, pushes with the project's command (`push:checked`, else `check:push` then `git push`), decides the outcome by fetching, rebases once where a check reruns on the rebased commit, and retries transport failures. It prints one JSON object:
+It finds the target, opens the ship (it stays open, recording each push that lands, until its cost is recorded), pushes with the project's command (`push:checked`, else `check:push` then `git push`), decides the outcome by fetching, rebases once where a check reruns on the rebased commit, and retries transport failures. It prints one JSON object:
 
 - `outcome` `landed`: go on to step 2. `before` is the pre-push sha step 2 diffs from (`null` for a branch it just published), `commits` the pushed commits oldest first, and `changed` the files they change.
 - `outcome` `nothing-to-push`: say so and stop.
@@ -187,7 +187,7 @@ Changes:
 
 If no files needed updating, skip the commit, not the call: run `ship-run --finish` regardless, since it runs steps 7 and 8 too.
 
-**Run `ship-run --finish`**, with the same `--to-default` as the first call, as one Bash call with `run_in_background: true` and the Bash tool's longest timeout. It pushes any commit `HEAD` holds past the target, the docs commit, the same way as the first call, and reports the same fields. Once that push lands, or there was nothing to push, it adds `staleness` (step 7's output, or `null`) and `ship_cost` (step 8's block, or `null`), so do not run `scripts/staleness.mjs` or `token-ledger ship` yourself. When the push does not land, both are `null` and the ship stays open: apply step 1's rules to its outcome, then run `ship-run --finish` again or STOP. Without `ship-run`, push the docs commit as the fallback in step 1 does, then run steps 7 and 8 by hand.
+**Run `ship-run --finish`**, with the same `--to-default` as the first call, as one Bash call with `run_in_background: true` and the Bash tool's longest timeout. It pushes any commit `HEAD` holds past the target, the docs commit, the same way as the first call, and reports the same fields. Once that push lands, or there was nothing to push, it adds `staleness` (step 7's output, or `null`) and `ship_cost` (step 8's block, or `null`), so do not run `scripts/staleness.mjs` or `token-ledger ship` yourself. When the push does not land, both are `null` and the ship stays open, its landed pushes kept for the next `--finish`: apply step 1's rules to its outcome, then run `ship-run --finish` again or STOP. Without `ship-run`, push the docs commit as the fallback in step 1 does, then run steps 7 and 8 by hand.
 
 ### 7. Staleness nudge (only if the project opts in)
 
