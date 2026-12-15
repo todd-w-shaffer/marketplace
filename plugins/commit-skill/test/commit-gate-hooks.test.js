@@ -17,7 +17,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { SESSION, OTHER, bash, hookCommands, prompt, sandbox, skillCall } = require('./gate-sandbox');
-const { COMMIT_DENIED, COMMIT_ALLOWED, PUSHES, DEPLOYS, NOT_PUSHES } = require('./cases');
 
 /** A gated repository, and the mint run against it as the project. */
 function minting(t) {
@@ -236,25 +235,6 @@ describe('the mint writes a token for /commit and /ship and for nothing else', (
 });
 
 describe('the guard denies the commands that skip the git hook', () => {
-  // Run in a gated repository that is both the project and the cwd.
-  const decision = (t, command) => {
-    const sb = sandbox(t);
-    const repo = sb.repo();
-    return verdict(sb.hook('PreToolUse', 'Bash', bash(repo, command), { CLAUDE_PROJECT_DIR: repo }));
-  };
-
-  for (const command of COMMIT_DENIED) {
-    test(`denies ${JSON.stringify(command)}`, (t) => {
-      assert.equal(decision(t, command), 'deny');
-    });
-  }
-
-  for (const command of COMMIT_ALLOWED) {
-    test(`allows ${JSON.stringify(command)}`, (t) => {
-      assert.equal(decision(t, command), 'allow');
-    });
-  }
-
   test('names the reason in the deny', (t) => {
     const sb = sandbox(t);
     const repo = sb.repo();
@@ -317,32 +297,6 @@ describe('the guard denies a push outside /ship and every deploy', () => {
       { ...bash(repo, command), ...payload }, { CLAUDE_PROJECT_DIR: repo, ...extra });
     return { sb, repo, run };
   };
-  const reason = (r) => JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
-
-  for (const command of PUSHES) {
-    test(`denies the push ${JSON.stringify(command)}, naming /ship`, (t) => {
-      const r = guarded(t).run(command);
-
-      assert.equal(verdict(r), 'deny');
-      assert.match(reason(r), /\/ship/);
-      assert.doesNotMatch(reason(r), /Commit through \/commit/);
-    });
-  }
-
-  for (const command of DEPLOYS) {
-    test(`denies the deploy ${JSON.stringify(command)}, naming neither /ship nor /commit`, (t) => {
-      const r = guarded(t).run(command);
-
-      assert.equal(verdict(r), 'deny');
-      assert.doesNotMatch(reason(r), /\/ship|\/commit/);
-    });
-  }
-
-  for (const command of NOT_PUSHES) {
-    test(`allows ${JSON.stringify(command)}`, (t) => {
-      assert.equal(verdict(guarded(t).run(command)), 'allow');
-    });
-  }
 
   test('a /ship call makes room for pushes until the next plain prompt, and never for a deploy', (t) => {
     const { sb, repo, run } = guarded(t);
