@@ -35,7 +35,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   know draws no bar, and the card reads `the record is newer than the board`. A run with no record the board can read
   draws what `node <main>/scripts/run-status.mjs --print <progress> <brief>` prints for it, once per key (the progress
   file's mtime, the brief's path and mtime, and `run-status.mjs`'s mtime), and with neither it draws from status.json
-  alone, its stage `starting`. Under the bar, the phase line reads `committing · Bash: Run the focused check`: the
+  alone, its stage `starting`. A record older than its progress file missed its last write, so a running run draws
+  through `--print` too, as a finished one does. Under the bar, the phase line reads `committing · Bash: Run the focused check`: the
   stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call, read from the last 256 KiB of the run's
   stream-json `.log` with `tail -c`, because the log can pass the 4 MiB read cap.
 - **Phase fill.** The block in flight fills left to right, each cell climbing `⣀⣤⣶⣿`, from the run's stream-json `.log`:

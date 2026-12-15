@@ -238,3 +238,17 @@ test("a running run's record is read once per mtime while it runs", async () => 
   await store.read(port, query(RUNNING))
   expect(reads.filter(p => p === `${RECORDS}/${S1}.run.json`).length).toBe(1)
 })
+
+test('a running record older than its progress file missed its last write, so the run draws what --print prints', async () => {
+  const { port, prints } = memoryPort(runningFiles(record(null, { stage: 'committing' }), T - 1000, T), () => record(null, { stage: 'shipping' }))
+  expect(stageOf(await runStore().read(port, query(RUNNING)))).toBe('shipping')
+  expect(prints).toEqual([{ progress: `${PROGRESS}/${S1}.progress`, brief: `${MAIN}/docs/briefs/${S1}.md` }])
+})
+
+test('a running run whose progress file is not listed draws its record, which has nothing to be older than', async () => {
+  const files = runningFiles(record(null, { stage: 'committing' }))
+  delete files[`${PROGRESS}/${S1}.progress`]
+  const { port, prints } = memoryPort(files, () => record(null, { stage: 'printed' }))
+  expect(stageOf(await runStore().read(port, query(RUNNING)))).toBe('committing')
+  expect(prints).toEqual([])
+})
