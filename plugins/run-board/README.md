@@ -136,7 +136,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   file's mtime; a run that names no slot goes
   on the lowest slot free over its span. `you` is a red bar from the oldest decision stop's finish to now,
   `S684 ? 19m`, with `+N` for each other one. `held` is a dashed yellow strip from now, `3 held · ~3h12m`: every
-  brief BLOCKED holds and every queued entry a `cause` holds, at the median each. With no median there are no
+  sitting a stuck root holds, through a `cause` or an `After:` line, at the median each (see GLOSSARY.md). With no median there are no
   projected bars and `held` reads its count alone.
   Under the queue, RECENT: the last 10 sittings live in production, newest first, one ledger row each: a green `●`,
   the sitting and its whole name where the pane is wide enough, then its time, a six-cell phase split (savor
