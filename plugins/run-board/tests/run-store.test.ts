@@ -174,8 +174,12 @@ test('a run the last read did not read is forgotten: when it comes back, its rec
   await store.read(port, query())
   await store.read(port, query())
   expect(recordReads()).toBe(1)
-  // S2 runs again: the store reads it as running, not as an ending, and keeps no record of its end.
-  await store.read(port, query({ running: [{ brief: `docs/briefs/${S2}.md` }] }))
+  // S2's progress file leaves the listing for one read, so no read reads S2, and the store forgets it.
+  const progress = files[`${PROGRESS}/${S2}.progress`]
+  if (progress === undefined) throw new Error('progress missing')
+  delete files[`${PROGRESS}/${S2}.progress`]
+  await store.read(port, query())
+  files[`${PROGRESS}/${S2}.progress`] = progress
   const back = await store.read(port, query())
   expect(endsOf(back)).toEqual([`${S1} shipped A`, `${S2} shipped B`])
   expect(recordReads()).toBe(2)
@@ -205,4 +209,32 @@ test('the window reaches back to any time while it is not full, and is null with
   expect((await runStore().read(port, query())).window).toEqual({ names: [`${S1}.progress`], sinceMs: -Infinity })
   const empty = memoryPort({ [OWNER]: { text: '', mtimeMs: T } })
   expect((await runStore().read(empty.port, query())).window).toBeNull()
+})
+
+/** A running run's progress file and its record by name, with the owner in the main checkout. */
+const runningFiles = (recordText: string, recordMs = T, progressMs = T): Files => ({
+  [`${PROGRESS}/${S1}.progress`]: { text: 'skill: commit-skill:ship', mtimeMs: progressMs },
+  [`${RECORDS}/${S1}.run.json`]: { text: recordText, mtimeMs: recordMs },
+  [OWNER]: { text: '', mtimeMs: T },
+  [`${MAIN}/docs/briefs/${S1}.md`]: { text: '# S901', mtimeMs: T },
+})
+const RUNNING = { running: [{ brief: `docs/briefs/${S1}.md` }] }
+const stageOf = (r: { records: Record<string, { kind: string; record?: { stage: string } }> }) => {
+  const read = r.records[`docs/briefs/${S1}.md`]
+  return read === undefined ? 'absent' : read.kind === 'record' ? (read.record?.stage ?? '') : read.kind
+}
+
+test('a running run reads its record by name in the record directory, as an ended run does, and prints nothing', async () => {
+  const { port, prints } = memoryPort(runningFiles(record(null, { stage: 'committing' })), () => record(null, { stage: 'printed' }))
+  expect(stageOf(await runStore().read(port, query(RUNNING)))).toBe('committing')
+  expect(prints).toEqual([])
+})
+
+test("a running run's record is read once per mtime while it runs", async () => {
+  const files = runningFiles(record(null, { stage: 'committing' }))
+  const { port, reads } = memoryPort(files)
+  const store = runStore()
+  await store.read(port, query(RUNNING))
+  await store.read(port, query(RUNNING))
+  expect(reads.filter(p => p === `${RECORDS}/${S1}.run.json`).length).toBe(1)
 })

@@ -2921,7 +2921,8 @@ test('a running brief whose Epic line leaves origin/main leaves the epics card',
 const SOURCES = { main: '/src/main', log_dir: '/src/logs', archloop_log_dir: '/src/loop' }
 const S758 = 'kickoff-sitting-s758-run-board-reads-record'
 const S758_BRIEF = `docs/briefs/${S758}.md`
-const S758_RECORD = '/src/records/s758.run.json'
+// S758's record, found by name in `sources.log_dir`; status.json's `run_record` names another path, which the board does not read.
+const S758_RECORD = `${SOURCES.log_dir}/${S758}.run.json`
 /** A status.json with one running run, S758, whose record sits at S758_RECORD. */
 const runningStatus = (more: object = {}, run: object = {}) =>
   JSON.stringify({
@@ -2929,7 +2930,7 @@ const runningStatus = (more: object = {}, run: object = {}) =>
     sources: SOURCES,
     dispatcher: 1,
     running: [
-      { entry: 9, brief: S758_BRIEF, lane: '1', pid: 11, started: iso(NOW - 30 * MIN), session_cost: 2, slot: 1, slot_taken: iso(NOW - 30 * MIN), slot_released: null, run_record: S758_RECORD, ...run },
+      { entry: 9, brief: S758_BRIEF, lane: '1', pid: 11, started: iso(NOW - 30 * MIN), session_cost: 2, slot: 1, slot_taken: iso(NOW - 30 * MIN), slot_released: null, run_record: '/src/records/s758.run.json', ...run },
     ],
     queued: [],
     finished: [],

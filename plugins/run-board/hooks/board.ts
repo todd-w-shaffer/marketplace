@@ -4,7 +4,7 @@ import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode
 // checked on read, since the file is another program's output.
 export type RawStatus = {
   dispatcher: number | null
-  running: ({ entry: number; brief: string; lane: string; pid: number | null; started: string; cost: number; runRecord?: string } & SlotFields)[]
+  running: ({ entry: number; brief: string; lane: string; pid: number | null; started: string; cost: number } & SlotFields)[]
   queued: { entry: number; brief: string; lane: string; reason: string; cause?: Cause | null; next?: string; mode?: string; stop?: string | null }[]
   finished: ({ entry: number; brief: string; lane: string; status: number; outcome: string; kind: string | null } & SlotFields)[]
 }
@@ -97,7 +97,6 @@ function statusFields(d: Record<string, unknown>): RawStatus {
       pid: num(r.pid),
       started: str(r.started),
       cost: num(r.session_cost) ?? 0,
-      ...(typeof r.run_record === 'string' && r.run_record !== '' ? { runRecord: r.run_record } : {}),
       ...parseSlot(r),
     })),
     queued: list(d.queued).map(q => ({

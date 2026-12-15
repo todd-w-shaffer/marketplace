@@ -27,7 +27,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   last answer. A main checkout with no script draws nothing. The board ends no process.
 - **Progress bar.** Each run's card has a braille block per phase of its run record's `phases`, in the record's order: step 0's `savor` when the run has one,
   each cycle, then `⋮` where session 2 takes over, simplify, the xhigh review, the ship and the archive. The record is
-  `<name>.run.json`, at the running entry's `run_record` in status.json, and `scripts/run-status.mjs` in the
+  `<sources.log_dir>/<name>.run.json`, found by name as a finished run's is, and `scripts/run-status.mjs` in the
   shoots.film repo owns it: its header states each field and when each phase closes, and the board shows the record's
   `stage`, `phases` and `phase_since` as written. A block is a full `⣿` run in green when done, a
   peach block in flight filled to how far the phase has come (see **Phase fill**), and a grey `⣀` baseline to come, and the bar ends in a `⡇` cap. The lane's name is a

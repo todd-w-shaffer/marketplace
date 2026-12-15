@@ -28,7 +28,7 @@ export type RunsQuery = {
   /** The main checkout, which holds `scripts/run-status.mjs` and the briefs. */
   main: string
   /** status.json's running runs. */
-  running: readonly { brief: string; runRecord?: string }[]
+  running: readonly { brief: string }[]
   /** Every brief on `origin/main`, by its key: a stop that waits for a person can be older than every recent run. */
   onMain: readonly string[]
 }
@@ -141,23 +141,33 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
   }
 
   /**
-   * Each running run's record, by brief: the file at its `run_record`, else
-   * what `--print` prints for it. A record of a version the board does not
-   * know reads `newer` and is not printed.
+   * The record at `<recordDir>/<base>.run.json`, whose listing gave it
+   * `recordMs`, read once per mtime; null when it cannot be read.
+   */
+  async function stored(port: RunPort, q: RunsQuery, base: string, recordMs: number): Promise<RecordRead | null> {
+    const known = recordCache.get(base)
+    if (known !== undefined && known.mtimeMs === recordMs) return known.read
+    const text = await port.read(`${q.recordDir}/${base}.run.json`)
+    const read = text === undefined ? null : recordRead(text)
+    if (read !== null) recordCache.set(base, { mtimeMs: recordMs, read })
+    return read
+  }
+
+  /**
+   * Each running run's record, by brief: `<recordDir>/<name>.run.json`, found
+   * by name as an ended run's is, else what `--print` prints for it. A record
+   * of a version the board does not know reads `newer` and is not printed.
    */
   async function readRunning(port: RunPort, q: RunsQuery, ownerMs: number | null): Promise<Record<string, RecordRead>> {
     const out: Record<string, RecordRead> = {}
     const progress = await port.list(q.progressDir)
+    const recordMtimes = await port.list(q.recordDir)
     for (const run of q.running) {
-      const text = run.runRecord === undefined ? undefined : await port.read(run.runRecord)
-      const read = text === undefined ? null : recordRead(text)
-      if (read !== null && read.kind !== 'none') {
-        out[run.brief] = read
-        continue
-      }
       const base = baseName(run.brief)
-      const p = await printed(port, q, base, progress.get(`${base}.progress`) ?? null, ownerMs)
-      if (p !== null) out[run.brief] = p
+      const recordMs = recordMtimes.get(`${base}.run.json`)
+      let read = recordMs === undefined ? null : await stored(port, q, base, recordMs)
+      if (read === null || read.kind === 'none') read = await printed(port, q, base, progress.get(`${base}.progress`) ?? null, ownerMs)
+      if (read !== null) out[run.brief] = read
     }
     return out
   }
@@ -194,15 +204,7 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
       let read: RecordRead | null = null
       // A record older than its progress file missed its last write: the progress file is the newer word.
       const recordMs = recordMtimes.get(`${base}.run.json`)
-      if (recordMs !== undefined && recordMs >= f.mtimeMs) {
-        const known = recordCache.get(base)
-        if (known !== undefined && known.mtimeMs === recordMs) read = known.read
-        else {
-          const text = await port.read(`${q.recordDir}/${base}.run.json`)
-          read = text === undefined ? null : recordRead(text)
-          if (read !== null) recordCache.set(base, { mtimeMs: recordMs, read })
-        }
-      }
+      if (recordMs !== undefined && recordMs >= f.mtimeMs) read = await stored(port, q, base, recordMs)
       if (read === null || read.kind === 'none') read = await printed(port, q, base, f.mtimeMs, ownerMs)
       if (read?.kind === 'newer') newer.push(sittingOf(base).sitting)
       if (read?.kind !== 'record') continue
@@ -210,7 +212,6 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
     }
     const bases = [...picked.keys()].map(n => n.replace(/\.progress$/, ''))
     prune(progressCache, new Set(picked.keys()))
-    prune(recordCache, new Set(bases))
     return { endings, newer, window, picked: bases }
   }
 
@@ -219,8 +220,10 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
       const ownerMs = (await port.list(`${q.main}/scripts`)).get('run-status.mjs') ?? null
       const records = await readRunning(port, q, ownerMs).catch(() => ({}))
       const { picked, ...ended } = await readEnded(port, q, ownerMs).catch(() => EMPTY_ENDINGS)
-      // The --print fallback keeps every run this read read, running or not, a newer answer included.
-      prune(printCache, new Set([...q.running.map(r => baseName(r.brief)), ...picked]))
+      // The records and the --print fallback keep every run this read read, running or not, a newer answer included.
+      const read = new Set([...q.running.map(r => baseName(r.brief)), ...picked])
+      prune(recordCache, read)
+      prune(printCache, read)
       return { records, ...ended }
     },
   }
