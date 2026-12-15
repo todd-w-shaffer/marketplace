@@ -112,3 +112,18 @@ describe('a separator inside a quoted word starts no command', () => {
     }
   });
 });
+
+describe('a push inside backticks is a push', () => {
+  // A backtick ends a command substitution, so it ends the word before it.
+  for (const command of ['echo `git push`', 'echo `ship-run`', 'echo "`ship-run`"', 'x=`npm run push:checked`']) {
+    test(`denies ${JSON.stringify(command)} without the grant, naming /ship`, () => {
+      const found = denial(command, refused);
+      assert.ok(found);
+      assert.match(found.via, /\/ship/);
+    });
+  }
+
+  test('denies a deploy inside backticks', () => {
+    assert.ok(denial('echo `npm run deploy`', granted));
+  });
+});

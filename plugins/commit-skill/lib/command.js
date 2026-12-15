@@ -65,8 +65,8 @@ function readable(command) {
     });
 }
 
-// Where a word ends: a blank, a separator, a redirect, or the end.
-const WORD_END = `(?=${SP}|[;&|)<>]|$)`;
+// Where a word ends: a blank, a separator, a redirect, a backtick, or the end.
+const WORD_END = `(?=${SP}|[;&|)<>\`]|$)`;
 // A push is git's `push` verb: `git`, then git's own options, then `push`.
 // These options take the next word as their value, so `git -C push status`
 // names a directory, not the verb.
