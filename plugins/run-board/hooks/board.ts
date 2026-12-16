@@ -1,4 +1,7 @@
 import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
+import { baseName, briefKey, sittingOf } from './run-name'
+
+export { baseName, briefKey, sittingOf }
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
 // checked on read, since the file is another program's output.
@@ -267,27 +270,9 @@ export function recordRead(text: string): RecordRead {
   }
 }
 
-/** `docs/briefs/kickoff-sitting-s299-one-full-check.md` → `kickoff-sitting-s299-one-full-check`. */
-export function baseName(brief: string): string {
-  return brief.replace(/^.*\//, '').replace(/\.md$/, '')
-}
-
 /** A finished record's outcome without the launcher's `autopilot: ` prefix and the run name before the sentence. */
 const outcomeOf = (f: { brief: string; outcome: string }): string =>
   f.outcome.replace(/^autopilot: /, '').replace(`${baseName(f.brief)} `, '')
-
-/**
- * Splits a brief path or run name into the sitting label the whole board
- * names it by, and its slug: `S299`, `one-full-check`, or `#527`,
- * `gallery-race` for an issue brief, `kickoff-527-gallery-race`.
- */
-export function sittingOf(brief: string): { sitting: string; slug: string } {
-  const base = baseName(brief)
-  const issue = /^kickoff-(\d+)-(.+)$/.exec(base)
-  if (issue) return { sitting: `#${issue[1] ?? ''}`, slug: issue[2] ?? '' }
-  const m = /s(\d+)-(.+)$/.exec(base)
-  return m ? { sitting: `S${m[1] ?? ''}`, slug: m[2] ?? '' } : { sitting: base, slug: '' }
-}
 
 /**
  * The sittings a queued entry waits on, each once: those on its brief's
@@ -1517,16 +1502,6 @@ export function briefFiles(blobs: readonly TreeBlob[]): TreeBlob[] {
     const dir = DIR_BRIEF.exec(path)
     return FILE_BRIEF.test(path) || (dir !== null && dir[1] !== 'rules')
   })
-}
-
-/**
- * A brief path as the queue would name it, from `docs/briefs/` on: a file
- * brief keeps its path, a directory brief is its directory.
- */
-export function briefKey(path: string): string {
-  const at = path.indexOf('docs/briefs/')
-  const rel = at === -1 ? path : path.slice(at)
-  return rel.replace(/\/README\.md$/, '').replace(/\/$/, '')
 }
 
 /**
