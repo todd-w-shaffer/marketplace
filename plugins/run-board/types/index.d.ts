@@ -187,6 +187,51 @@ export type Loop = {
   cost: number
 }
 
+/** A stage of a build loop's round. */
+export type BuildStageKind = 'check' | 'plan' | 'build' | 'review'
+
+/** `ms` is a done stage's time, and `guessMs` the median of the stage over earlier rounds, or null with none. */
+export type BuildStage = { kind: BuildStageKind; state: PhaseState; ms: number | null; guessMs: number | null }
+
+/** A finished round, from its `round:` line; `name` is its brief's slug in words. */
+export type BuildRound = { n: number; name: string; closed: number; left: number; ms: number; cost: number }
+
+/** The newest run of the build loop, live or ended, as its card draws it. */
+export type BuildLoop = {
+  /** The slice it builds, or empty before its first check. */
+  slice: string
+  /** `gone` when its process died with no `finished:` line. */
+  state: 'running' | 'finished' | 'stopped' | 'gone'
+  /** What the `finished:` line says, or empty without one. */
+  reason: string
+  startedMs: number
+  endedMs: number | null
+  /** The first failing count the slice ever had, across launches, or null when none is known. */
+  total: number | null
+  /** The failing rows at the last finished round, or null when unknown. */
+  left: number | null
+  /** This launch's finished rounds of the slice, oldest first. */
+  rounds: BuildRound[]
+  /** The round in flight, or the one a stop cut short; `sitting` once its brief is named. */
+  live: { n: number; name: string; sitting: string | null; startedMs: number; cost: number } | null
+  /** The round's stages, done, live and to come. */
+  stages: BuildStage[]
+  stageSinceMs: number | null
+  /** The loop's spend, a sitting's only once its run ends. */
+  cost: number
+  /** The slices after this one; empty when the order could not be read. */
+  next: string[]
+  /** The open findings, or null when they could not be read. */
+  findings: number | null
+  /** The questions parked for Todd, or null when they could not be read. */
+  questions: string[] | null
+  /** When the live stage's log was last written, once that is QUIET_MS back, else null. */
+  quietSinceMs: number | null
+  /** Why the live check is hung, as its log says, else null. */
+  hung: string | null
+  lastLogged: { ms: number; text: string } | null
+}
+
 /** A brief on `origin/main` in `docs/briefs/` that no run holds and the queue does not list: an unqueued node in the queue tree. */
 export type Deck = {
   sitting: string
@@ -291,6 +336,8 @@ export type Board = {
   spend: { days: number[] } | null
   isDispatcherLive: boolean
   loop: Loop | null
+  /** The build loop's newest run, which stays once it ends; null with none. */
+  buildLoop: BuildLoop | null
   running: Run[]
   queued: Waiting[]
   finished: Done[]

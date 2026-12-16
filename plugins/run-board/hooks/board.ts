@@ -1,4 +1,4 @@
-import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
+import type { BarTone, Block, BlockKind, Board, BriefCost, BuildLoop, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
 import { baseName, briefKey, sittingOf } from './run-name'
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
@@ -782,15 +782,17 @@ export const livePhase = (phases: readonly Phase[]): string => phases.find(p => 
 // not loop runs.
 const RUN_DIR = /^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(?:-(\d+))?$/
 
-/** The newest loop run directory among `names`, or null. */
-export function newestRunDir(names: readonly string[]): string | null {
+/** The loop run directories among `names`, newest first. */
+export function loopRunDirs(names: readonly string[]): string[] {
   const key = (n: string): string => {
     const m = RUN_DIR.exec(n)
     return m ? `${m[1]}${m[2]}${m[3]}-${(m[4] ?? '1').padStart(4, '0')}` : ''
   }
-  const runs = names.filter(n => RUN_DIR.test(n)).sort((a, b) => (key(a) < key(b) ? 1 : -1))
-  return runs[0] ?? null
+  return names.filter(n => RUN_DIR.test(n)).sort((a, b) => (key(a) < key(b) ? 1 : -1))
 }
+
+/** The newest loop run directory among `names`, or null. */
+export const newestRunDir = (names: readonly string[]): string | null => loopRunDirs(names)[0] ?? null
 
 /** When the run named `name` launched, from its UTC date and minute. */
 export function runStartedMs(name: string): number | null {
@@ -862,6 +864,8 @@ export function buildBoard(
   now: number,
   extra: {
     loop?: Loop | null
+    /** The build loop's newest run, or null with none. */
+    buildLoop?: BuildLoop | null
     /** Each running brief's record as the board read it; a brief with no read is absent. */
     records?: Readonly<Record<string, RecordRead>>
     /** RECENT's rows as recentRows gives them, costs included. */
@@ -989,6 +993,7 @@ export function buildBoard(
     spend,
     isDispatcherLive: raw.dispatcher !== null && alive.has(raw.dispatcher),
     loop,
+    buildLoop: extra.buildLoop ?? null,
     running,
     queued,
     finished,
@@ -2726,7 +2731,7 @@ export type RecentTotals = {
 }
 
 /** The median of `xs`: an even count's is the unrounded mean of the two middle values. Null when `xs` is empty. */
-function medianOf(xs: readonly number[]): number | null {
+export function medianOf(xs: readonly number[]): number | null {
   const sorted = [...xs].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
   if (sorted.length === 0) return null

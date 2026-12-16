@@ -74,6 +74,33 @@ The file a run's stop writes for the person or split that answers it, `handoff/<
 **Run store**:
 The one reader of run records, for running and ended runs alike. It owns freshness, the print fallback, newer records, and what it keeps between polls, and reads through a port of three operations: list a directory, read a file, run `--print`.
 
+## Build loop
+
+hooks/build-loop.ts holds these. The loop is scripts/pageloop.sh in the shootsfilm repo.
+
+**Build loop**:
+The loop that builds a page slice by slice, with a sitting per round. The board draws its newest run on one card, live or ended.
+_Avoid_: loop alone (the architecture loop, on the hint line and the fix lane)
+
+**Slice**:
+One part of the page, with its own design check. The loop works on the newest slice its progress names.
+
+**Round**:
+One plan, build, check and review of a slice. It is done once the loop writes its `round:` line.
+
+**Checks**:
+The slice's rows in its design check. The total is the first failing count the slice ever had, across launches; a count that holds `differences` is no count of rows.
+
+**Quiet**:
+A live check, plan or review whose log was last written QUIET_MS ago or more. It says nothing of why.
+_Avoid_: hung
+
+**Hung**:
+A live check whose log's last line says a wait `stays open`.
+
+**Gone**:
+A build loop whose process died with no `finished:` line.
+
 ## RECENT
 
 **RECENT**:

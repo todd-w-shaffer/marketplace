@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BlockKind, Board, BriefCost, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
+import type { BlockKind, Board, BriefCost, BuildLoop, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
 import {
   clipLabel,
   epicCellsShown,
@@ -54,6 +54,7 @@ import {
   sparkGlyphs,
   dollars,
   money,
+  loopRunDirs,
   newestRunDir,
   queueTree,
   noticeBoard,
@@ -75,6 +76,8 @@ import {
   laneRows,
   nowCell,
 } from './board'
+import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, newestParked, openFindings, parkedQuestions } from './build-loop'
+import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
 import type { RunPort } from './run-store'
@@ -116,6 +119,23 @@ const CARD = {
   backgroundColor: F.mantle,
   paddingX: 1,
 } as const
+
+// Each tone of the build loop's card. A name on its own step is mantle on the step's green.
+const LOOP_COLOR: Record<LoopTone, string> = {
+  text: F.text,
+  sub: F.subtext0,
+  dim: F.overlay0,
+  faint: F.overlay2,
+  line: F.surface2,
+  mark: F.mauve,
+  closed: F.green,
+  inside: F.mantle,
+  live: F.peach,
+  late: F.red,
+  warn: F.yellow,
+  stop: F.red,
+  yours: F.red,
+}
 
 // Each lane's colour, on its card's pill.
 const LANE_COLOR: Record<string, string> = { epic: F.pink, fix: F.teal }
@@ -177,6 +197,8 @@ const POLL_MS = 5000
 // The least time between two health reads. A read costs about a third of a
 // second of CPU in each open session, and a jam lasts for minutes.
 const HEALTH_GAP_MS = 30_000
+// How much of a check's log one read takes, which holds its last line.
+const CHECK_TAIL_BYTES = 4096
 // scripts/dispatch.sh's default LOG_DIR, under $HOME, where the board finds
 // status.json. The main checkout and the archloop's log directory come from
 // its `sources`. The main checkout's `origin/main` holds the briefs; every
@@ -185,7 +207,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-19' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-20' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -237,6 +259,62 @@ async function readLoop($: EngineInterface, dir: string): Promise<Loop | null> {
   }
   const progress = await $.fs.read(`${run}/progress`).catch(() => '')
   return buildLoop(name, files, progress, await $.clock.now())
+}
+
+// The build slices in their order, under the mtime of the file that names them.
+const sliceCache = new Map<string, { key: string; value: string[] }>()
+const sliceReads = new Map<string, Promise<string[] | null>>()
+
+/** BUILD_SLICES as the main checkout's your-page-clicks.mjs exports it, or null when it could not be read. */
+async function readSliceOrder($: EngineInterface, ls: Listings, main: string): Promise<string[] | null> {
+  const dir = `${main}/scripts/lib`
+  const mtimeMs = await mtimeOf(ls, dir, 'your-page-clicks.mjs')
+  if (mtimeMs === null) return null
+  const script = 'const { BUILD_SLICES } = await import(process.argv[1]); console.log(BUILD_SLICES.join("\\n"))'
+  return cachedRead(sliceCache, sliceReads, dir, `${dir}#${mtimeMs}`, async () => {
+    const r = await $.process.run(['node', '--input-type=module', '-e', script, `${dir}/your-page-clicks.mjs`], { cwd: main, timeoutMs: 10000 })
+    const slices = r.stdout.split('\n').map(l => l.trim()).filter(l => l !== '')
+    return r.exitCode === 0 && slices.length > 0 ? slices : null
+  })
+}
+
+/**
+ * The build loop's newest run, live or ended, or null with none. A run that
+ * closed no round and is not live, such as a dry run, gives way to the one
+ * before it. A file that could not be read costs its own part of the card.
+ */
+async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources): Promise<BuildLoop | null> {
+  const dir = buildLoopDir(sources.archloopLogDir)
+  const names = loopRunDirs((await $.fs.list(dir).catch(() => [])).filter(e => e.kind === 'dir').map(e => e.name))
+  if (names.length === 0) return null
+  const pid = Number((await $.fs.read(`${dir}/.lock/pid`).catch(() => '')).trim())
+  const isLocked = Number.isInteger(pid) && pid > 0 && (await alivePids($, [pid]).catch(() => new Set<number>())).has(pid)
+  const texts = await Promise.all(names.map(name => $.fs.read(`${dir}/${name}/progress`).catch(() => '')))
+  const order = await readSliceOrder($, ls, sources.main)
+  const now = await $.clock.now()
+  for (const [i, name] of names.entries()) {
+    const progress = texts[i] ?? ''
+    const isLive = isLocked && i === 0
+    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, order, findings: null, questions: null, logs: {}, hung: null }
+    if (buildLoopOf(input) === null) continue
+    const run = `${dir}/${name}`
+    const files = await ls(run)
+    const parked = newestParked([...files.keys()])
+    const checkLog = [...files].filter(([n]) => /^check-.+\.log$/.test(n)).sort((a, b) => b[1] - a[1])[0]?.[0]
+    const [findings, questions, hung] = await Promise.all([
+      $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(openFindings).catch(() => null),
+      // A run with no parked file yet has parked nothing.
+      parked === null ? [] : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
+      !isLive || checkLog === undefined
+        ? null
+        : $.process
+            .run(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`], { timeoutMs: 5000 })
+            .then(r => (r.exitCode === 0 ? hungLine(r.stdout) : null))
+            .catch(() => null),
+    ])
+    return buildLoopOf({ ...input, findings, questions, logs: Object.fromEntries(files), hung })
+  }
+  return null
 }
 
 /**
@@ -762,6 +840,7 @@ async function poll($: EngineInterface): Promise<void> {
   const ls = listingsOf($)
   const ownerMs = await mtimeOf(ls, `${sources.main}/scripts`, 'run-status.mjs')
   const loop = await readLoop($, sources.archloopLogDir).catch(() => null)
+  const buildLoop = await readBuildLoop($, ls, sources).catch(() => null)
   const { onDeck, cycles, afters, splits, epics, recordedEpics, archivedClaims, planTitles } = await readBriefs($, sources.main, ownerMs, raw).catch(
     (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archivedClaims: [], planTitles: {} }),
   )
@@ -828,6 +907,7 @@ async function poll($: EngineInterface): Promise<void> {
   })
   const next = buildBoard(raw, alive, now, {
     loop,
+    buildLoop,
     records,
     recent,
     onDeck,
@@ -966,12 +1046,14 @@ export const register: Register = on => {
     // Runs that are not running whose record the board cannot read draw no row, so one line names them.
     const newerLine = b.newer.length === 0 ? null : <Text color={F.yellow}>{`${b.newer.join(', ')}: ${RECORD_NEWER}`}</Text>
 
+    // A question the build loop parked waits on Todd as a node marked `you` does.
+    const yours = yoursOf(b) + (b.buildLoop?.questions?.length ?? 0)
     // The header's three figures as dot numerals, each in the colour its
     // section uses below; a zero fades to the to-come grey.
     const tiles: { value: string; label: string; color: string; isZero: boolean }[] = [
       { value: String(b.running.length), label: 'running', color: F.peach, isZero: b.running.length === 0 },
       { value: String(waitingOf(b).length), label: 'queued', color: F.blue, isZero: waitingOf(b).length === 0 },
-      { value: String(yoursOf(b)), label: 'yours', color: F.red, isZero: yoursOf(b) === 0 },
+      { value: String(yours), label: 'yours', color: F.red, isZero: yours === 0 },
     ]
     const problems = healthLines(b.health, b.checkedAt)
     const queueRows = queueTree(b.running, b.queued, b.blocked, b.onDeck)
@@ -1193,6 +1275,30 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
+    // The build loop's card, its border yellow for a hung check and red for a loop that stopped or is gone.
+    const loopSpan = (s: LoopSpan) => (
+      <Text color={LOOP_COLOR[s.tone]} backgroundColor={s.tone === 'inside' ? F.green : undefined} bold={s.bold === true}>
+        {s.text}
+      </Text>
+    )
+    const loopRow = (r: LoopRow) =>
+      r.left.length === 0 ? (
+        <Text> </Text>
+      ) : r.right === undefined ? (
+        <Text wrap="truncate-end">{r.left.map(loopSpan)}</Text>
+      ) : (
+        <Box justifyContent="space-between" columnGap={2}>
+          <Text wrap="truncate-end">{r.left.map(loopSpan)}</Text>
+          <Box flexShrink={0}>
+            <Text>{r.right.map(loopSpan)}</Text>
+          </Box>
+        </Box>
+      )
+    const buildLoopCard = (l: BuildLoop) => (
+      <Box {...CARD} borderColor={l.hung !== null ? F.yellow : l.state === 'stopped' || l.state === 'gone' ? F.red : F.surface2}>
+        {buildLoopRows(l, b.checkedAt, e.props.bodyColumns - 4).map(loopRow)}
+      </Box>
+    )
     const tileRow = (row: typeof tiles) => (
       <Box marginTop={1} justifyContent="space-between" columnGap={2}>
         {row.map(t => {
@@ -1298,6 +1404,8 @@ export const register: Register = on => {
           {!folded('timeline') && <Box flexDirection="column">{timelineRows()}</Box>}
         </Box>
 
+        {b.buildLoop !== null && buildLoopCard(b.buildLoop)}
+
         {lanesOf(b).map(({ lane, runs }) => (
           <Box {...CARD}>
             {lane === LOOP_LANE && b.loop !== null && (
@@ -1333,6 +1441,7 @@ export const register: Register = on => {
                     <Text bold color={F.text}>{r.sitting}</Text>
                     <Text color={F.subtext0}> {r.slug}</Text>
                     {isLoopLanding(b, r) && <Text color={F.overlay2}> (loop landing)</Text>}
+                    {b.buildLoop?.state === 'running' && b.buildLoop.live?.sitting === r.sitting && <Text color={F.overlay2}> (build loop)</Text>}
                   </Text>
                   <Text color={F.overlay2}>
                     {r.isAlive && r.phaseSinceMs !== null && (

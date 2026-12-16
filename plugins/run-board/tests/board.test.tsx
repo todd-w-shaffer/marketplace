@@ -75,6 +75,7 @@ import {
   sparkGlyphs,
   sittingsOf,
 } from '../hooks/board'
+import { buildLoopOf } from '../hooks/build-loop'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
 import type { Deck, Ended, Run, SittingState } from '../types'
@@ -1363,7 +1364,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-19'
+const BOARD_SHAPE = 'board-20'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
@@ -3087,6 +3088,83 @@ test("status.json's sources name the main checkout and the loop's log directory"
   expect(await has(ui, '2026-10-31-1600')).toBe(true)
   expect([...new Set(calls.filter(c => c.argv[0] === 'git').map(c => c.cwd))]).toEqual([SOURCES.main])
   await ui.unmount()
+})
+
+// ---------- the build loop ----------
+
+const PAGELOOP = '/src/shootsfilm-pageloop'
+const PAGELOOP_RUN = `${PAGELOOP}/2026-10-31-1500`
+// One round done, then a plan, and the build of S758, which runs on its own card.
+const PAGELOOP_PROGRESS = `${stampedAt([
+  [NOW - 109 * MIN, 'check: shelf started'],
+  [NOW - 107 * MIN, 'check: shelf exited 1: shelf: 0 differences, 40 not built'],
+  [NOW - 107 * MIN, 'stage: plan-1 started'],
+  [NOW - 100 * MIN, 'stage: plan-1 exited 0 ($2.00)'],
+  [NOW - 40 * MIN, 'round: shelf 1: 12 rows closed, 28 rows and 2 findings left ($25.00), origin/main a..b'],
+  [NOW - 40 * MIN, 'stage: plan-2 started'],
+  [NOW - 30 * MIN, 'stage: plan-2 exited 0 ($4.00)'],
+  [NOW - 30 * MIN, `autopilot: ${BRIEFS}${S758.replace('kickoff-sitting-', '')}.md started`],
+])}\n`
+const pageloopFiles = (extra: Record<string, string> = {}): Record<string, string> => ({
+  [`${LOGS}/status.json`]: runningStatus(),
+  [S758_RECORD]: JSON.stringify(runningRecord()),
+  [`${PAGELOOP}/.lock/pid`]: '7\n',
+  [`${PAGELOOP_RUN}/progress`]: PAGELOOP_PROGRESS,
+  [`${PAGELOOP_RUN}/findings-shelf.json`]: JSON.stringify([{ id: 1, state: 'open' }, { id: 2, state: 'fixed' }]),
+  [`${PAGELOOP_RUN}/parked-1.json`]: JSON.stringify([{ item: 'lamp', question: 'Should the lamp stay lit?' }]),
+  [`${SOURCES.main}/scripts/lib/your-page-clicks.mjs`]: '',
+  ...extra,
+})
+const isSliceRead = (argv: Argv): boolean => argv[0] === 'node' && argv.includes('-e')
+const sliceAnswer = (argv: Argv): RunAnswer => (isSliceRead(argv) ? { exitCode: 0, stdout: 'shelf\nlabels\nsearch\n' } : undefined)
+
+test('the build loop draws one card from its folder beside the architecture loop, and tags its sitting', async ($, on) => {
+  const { ui, calls, clock } = await pollPane($, on, pageloopFiles(), sliceAnswer)
+  for (const text of ['build loop', 'then labels · search', '12 of 40 checks', '1 finding open', '1 waits on you', '◇ Should the lamp stay lit?', '(build loop)']) {
+    expect([text, await has(ui, text)]).toEqual([text, true])
+  }
+  await clock.advance(5000)
+  // The slices are read once per mtime of the file that names them.
+  expect(calls.filter(c => isSliceRead(c.argv)).length).toBe(1)
+  await ui.unmount()
+})
+
+test('a build loop whose process is gone keeps its card, and a missing file costs only its own part', async ($, on) => {
+  const files = pageloopFiles({ [`${PAGELOOP}/.lock/pid`]: '99\n' })
+  delete files[`${PAGELOOP_RUN}/findings-shelf.json`]
+  const { ui } = await pollPane($, on, files)
+  expect(await has(ui, 'loop gone, no finished line')).toBe(true)
+  expect(await has(ui, '12 of 40 checks')).toBe(true)
+  expect(await has(ui, '1 waits on you')).toBe(true)
+  expect(await has(ui, 'finding open')).toBe(false)
+  expect(await has(ui, '(build loop)')).toBe(false)
+  await ui.unmount()
+})
+
+test('a dry run newer than the last real run is skipped', async ($, on) => {
+  const dry = `${stampedAt([[NOW - 9 * MIN, 'check: till started'], [NOW - 8 * MIN, 'finished: ended: the dry run launched nothing. ($1.00, 1 min)']])}\n`
+  const { ui } = await pollPane($, on, pageloopFiles({ [`${PAGELOOP}/.lock/pid`]: '99\n', [`${PAGELOOP}/2026-10-31-1640/progress`]: dry }))
+  expect(await has(ui, '12 of 40 checks')).toBe(true)
+  await ui.unmount()
+})
+
+test('a check that hangs says so from its log', async ($, on) => {
+  const progress = `${PAGELOOP_PROGRESS}${stampedAt([[NOW - 10 * MIN, `autopilot: ${BRIEFS}x.md exited 0 ($9.00)`], [NOW - 9 * MIN, 'check: shelf started']])}\n`
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: progress, [`${PAGELOOP_RUN}/check-shelf-2.log`]: '' })
+  const { ui } = await pollPane($, on, files, argv =>
+    argv[0] === 'tail' && (argv.at(-1) ?? '').endsWith('check-shelf-2.log') ? { exitCode: 0, stdout: 'probe: the lamp stays open: never lit\n' } : undefined,
+  )
+  expect(await has(ui, '⚠ check hung')).toBe(true)
+  expect(await has(ui, 'the lamp stays open: never lit')).toBe(true)
+  await ui.unmount()
+})
+
+test('the build loop puts nothing on the hint line', () => {
+  const raw = statusOf({})
+  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, order: null, findings: 1, questions: ['Which lamp?'], logs: {}, hung: null })
+  expect(buildLoop?.questions).toEqual(['Which lamp?'])
+  expect(statusLine(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(statusLine(buildBoard(raw, new Set(), NOW)))
+  expect(inFlight(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(0)
 })
 
 // ---------- finished runs from their records ----------

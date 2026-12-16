@@ -1,0 +1,512 @@
+// The build loop: what the loop's folder says, and the rows its card draws.
+// The contract is the header of scripts/pageloop.sh in the shootsfilm repo.
+// Everything here is pure; register.tsx reads the files and paints the rows.
+import type { BuildLoop, BuildRound, BuildStage, BuildStageKind } from '../types'
+import { clipLabel, dollars, hoursMinutes, isObject, lineTimes, loopCostOf, medianOf, money, runStartedMs } from './board'
+import { sittingOf } from './run-name'
+
+/** How long a live stage's log can go unwritten before its stage reads as quiet. */
+export const QUIET_MS = 5 * 60_000
+// Past this many rounds the oldest fold into one row, and this many stay.
+const ROUNDS_SHOWN = 5
+const ROUNDS_KEPT = 3
+// Under this many cells the steps have no room, so the card draws one bar.
+const WIDE_CELLS = 60
+const CHAIN: readonly BuildStageKind[] = ['plan', 'build', 'check', 'review']
+
+/** The build loop's folder: status.json names the architecture loop's, and the build loop's is beside it. */
+export const buildLoopDir = (archloopLogDir: string): string => `${archloopLogDir.replace(/\/+$/, '').replace(/[^/]*$/, '')}shootsfilm-pageloop`
+
+// ---------- the files ----------
+
+function jsonList(text: string): Record<string, unknown>[] | null {
+  try {
+    const data: unknown = JSON.parse(text)
+    return Array.isArray(data) ? data.filter(isObject) : null
+  } catch {
+    return null
+  }
+}
+
+/** How many findings of a `findings-<slice>.json` are open, or null when it could not be read. */
+export const openFindings = (text: string): number | null => jsonList(text)?.filter(f => f.state === 'open').length ?? null
+
+/** The questions of a `parked-<n>.json`, or null when it could not be read. */
+export const parkedQuestions = (text: string): string[] | null =>
+  jsonList(text)?.flatMap(p => (typeof p.question === 'string' && p.question.trim() !== '' ? [p.question.trim()] : [])) ?? null
+
+/** The `parked-<n>.json` with the highest number, or null. */
+export function newestParked(names: readonly string[]): string | null {
+  const numbers = names.flatMap(n => /^parked-(\d+)\.json$/.exec(n)?.[1] ?? []).map(Number)
+  return numbers.length === 0 ? null : `parked-${Math.max(...numbers)}.json`
+}
+
+/** Why a check is hung: its log's last line when that says a wait `stays open`, else null. */
+export function hungLine(log: string): string | null {
+  const last = log.split('\n').map(l => l.trim()).filter(l => l !== '').at(-1) ?? ''
+  return last.includes('stays open') ? last.replace(/^probe: /, '') : null
+}
+
+// ---------- the progress file ----------
+
+type Line = { at: number; text: string }
+type Check = { slice: string; notBuilt: number | null }
+type RoundLine = { slice: string; n: number; closed: number; left: number; cost: number }
+
+/** Each whole line with its time. The text after the last newline is a line still being written. */
+function linesOf(progress: string, startedMs: number): Line[] {
+  const whole = progress.slice(0, progress.lastIndexOf('\n') + 1)
+  const times = lineTimes(whole)
+  return whole.split('\n').flatMap((text, i) => (text === '' || text.startsWith('at: ') ? [] : [{ at: times[i] ?? startedMs, text }]))
+}
+
+/**
+ * The failing rows a finished check counted. A row can hold several
+ * differences, so a count that holds any is no count of rows.
+ */
+function checkOf(text: string): Check | null {
+  const m = /^check: (\S+) exited \d+: (?:.*: )?(\d+) differences?, (\d+) not built$/.exec(text)
+  return m === null ? null : { slice: m[1] ?? '', notBuilt: m[2] === '0' ? Number(m[3]) : null }
+}
+
+function roundOf(text: string): RoundLine | null {
+  const m = /^round: (\S+) (\d+): (\d+) rows? closed, (\d+) rows? and \d+ findings? left \(\$(\d+(?:\.\d+)?)\)/.exec(text)
+  return m === null ? null : { slice: m[1] ?? '', n: Number(m[2]), closed: Number(m[3]), left: Number(m[4]), cost: Number(m[5]) }
+}
+
+/** The slice a run works on: the newest to appear, since it checks an earlier one again but never goes back to it. */
+function sliceOf(lines: readonly Line[]): string {
+  const seen = new Set<string>()
+  for (const { text } of lines) {
+    const slice = /^check: (\S+) /.exec(text)?.[1] ?? roundOf(text)?.slice
+    if (slice !== undefined && slice !== 'self') seen.add(slice)
+  }
+  return [...seen].at(-1) ?? ''
+}
+
+/** A run's first count of `slice`'s failing rows: its first check's, else what its first round closed and left. */
+function firstCount(lines: readonly Line[], slice: string): number | null {
+  const check = lines.map(l => checkOf(l.text)).find(c => c?.slice === slice)
+  if (check != null && check.notBuilt !== null) return check.notBuilt
+  const round = lines.map(l => roundOf(l.text)).find(r => r?.slice === slice)
+  return round == null ? null : round.closed + round.left
+}
+
+/** A stage as a round ran it; `log` is the pattern its session or check log's name matches. */
+type Span = { kind: BuildStageKind; startMs: number; endMs: number | null; log: RegExp | null }
+type Segment = { spans: Span[]; brief: string | null }
+
+const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** The stages among `lines`, one after another of one kind as one, and the brief they built. */
+function segmentOf(lines: readonly Line[]): Segment {
+  const spans: Span[] = []
+  let brief: string | null = null
+  const start = (kind: BuildStageKind, at: number, log: RegExp | null): void => {
+    const last = spans.at(-1)
+    if (last !== undefined && last.endMs === null) last.endMs = at
+    if (last?.kind === kind) {
+      last.endMs = null
+      last.log = log
+    } else spans.push({ kind, startMs: at, endMs: null, log })
+  }
+  for (const { at, text } of lines) {
+    const started = /^(check|stage|autopilot): (\S+) started$/.exec(text)
+    const held = /^waiting: (\S+\.md) is queued or running$/.exec(text)
+    if (started !== null) {
+      const [, verb, name = ''] = started
+      const kind = /^(plan|review)-\d+$/.exec(name)?.[1] as 'plan' | 'review' | undefined
+      if (verb === 'autopilot') {
+        brief = name
+        start('build', at, null)
+      } else if (verb === 'stage' && kind !== undefined) start(kind, at, new RegExp(`^${escaped(name)}\\.log$`))
+      else if (verb === 'check' && name !== 'self') start('check', at, new RegExp(`^check-${escaped(name)}-\\d+\\.log$`))
+    } else if (held !== null) {
+      brief = held[1] ?? null
+      start('build', at, null)
+    } else if (/^(check|stage|autopilot): \S+ exited /.test(text) && !text.startsWith('check: self ')) {
+      const last = spans.at(-1)
+      if (last !== undefined) last.endMs = at
+    }
+  }
+  return { spans, brief }
+}
+
+/** The lines of each round, its `round:` line last, then those after the last one. */
+function roundsOf(lines: readonly Line[]): { done: { lines: Line[]; round: RoundLine }[]; rest: Line[] } {
+  const done: { lines: Line[]; round: RoundLine }[] = []
+  let rest: Line[] = []
+  for (const line of lines) {
+    rest.push(line)
+    const round = roundOf(line.text)
+    if (round === null) continue
+    done.push({ lines: rest, round })
+    rest = []
+  }
+  return { done, rest }
+}
+
+/** A round's own stages: from its plan, or its build when it took a brief already there. */
+const chainOf = (spans: readonly Span[]): Span[] => {
+  const from = spans.findIndex(s => s.kind === 'plan' || s.kind === 'build')
+  return from === -1 ? [] : spans.slice(from)
+}
+
+const nameOf = (brief: string): { name: string; sitting: string } => {
+  const { sitting, slug } = sittingOf(brief)
+  return { name: slug === '' ? sitting : slug.replaceAll('-', ' '), sitting }
+}
+
+/** What register.tsx read for one run folder. A part it could not read is null. */
+export type BuildLoopInput = {
+  /** The run folder's name. */
+  name: string
+  progress: string
+  /** The progress of each run folder before this one, oldest first. */
+  earlier: readonly string[]
+  /** Whether the lock names a live process and this is the newest run. */
+  isLive: boolean
+  now: number
+  /** BUILD_SLICES. */
+  order: readonly string[] | null
+  findings: number | null
+  questions: readonly string[] | null
+  /** The run folder's files' mtimes by name. */
+  logs: Readonly<Record<string, number>>
+  /** `hungLine` of the newest check log. */
+  hung: string | null
+}
+
+/** The slice a run folder's progress works on, which names its findings file. */
+export const buildSliceOf = (progress: string): string => sliceOf(linesOf(progress, 0))
+
+/** The loop as its card draws it, or null for a run that closed no round and is not live, such as a dry run. */
+export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
+  const { now, isLive } = input
+  const startedMs = runStartedMs(input.name) ?? now
+  const lines = linesOf(input.progress, startedMs)
+  const { done, rest } = roundsOf(lines)
+  if (done.length === 0 && !isLive) return null
+
+  const slice = sliceOf(lines)
+  const before = input.earlier.map(p => linesOf(p, 0))
+  const finish = lines.findLast(l => l.text.startsWith('finished: '))
+  const isStop = finish?.text.startsWith('finished: stopped: ') ?? false
+  const state = finish !== undefined ? (isStop ? 'stopped' : 'finished') : isLive ? 'running' : 'gone'
+
+  const rounds: BuildRound[] = []
+  let left: number | null = lines.map(l => checkOf(l.text)).find(c => c?.slice === slice)?.notBuilt ?? null
+  let sinceMs = startedMs
+  for (const { lines: own, round } of done) {
+    const endMs = own.at(-1)?.at ?? sinceMs
+    if (round.slice === slice) {
+      const { brief } = segmentOf(own)
+      rounds.push({ n: round.n, name: brief === null ? 'no build' : nameOf(brief).name, closed: round.closed, left: round.left, ms: endMs - sinceMs, cost: round.cost })
+      // The round's line leaves out the parked rows, which fail still, so the last check after its plan counts first.
+      const from = own.findIndex(l => /^(stage: plan-|autopilot: |waiting: )/.test(l.text))
+      left = own.slice(from === -1 ? own.length : from).map(l => checkOf(l.text)).findLast(c => c?.slice === slice)?.notBuilt ?? round.left
+    }
+    sinceMs = endMs
+  }
+  const first = [...before, lines].map(ls => firstCount(ls, slice)).find(n => n !== null && n > 0) ?? null
+  const total = first === null ? null : Math.max(first, left ?? 0)
+
+  // The earlier rounds' times of each stage, and the stages of the round in flight.
+  const earlier = [...before, lines].flatMap(ls => roundsOf(ls).done.flatMap(r => chainOf(segmentOf(r.lines).spans)))
+  const guess = (kind: BuildStageKind): number | null => medianOf(earlier.flatMap(s => (s.kind === kind && s.endMs !== null ? [s.endMs - s.startMs] : [])))
+  const { spans, brief } = segmentOf(rest)
+  const chain = chainOf(spans)
+  const reached = Math.max(-1, ...chain.map(s => CHAIN.indexOf(s.kind)))
+  // A check after a round looks at earlier slices again, and the loop can end on it, so nothing is to come.
+  const isRecheck = chain.length === 0 && rounds.length > 0
+  const isOver = state === 'finished'
+  const open = spans.at(-1)
+  const live = open !== undefined && open.endMs === null && state === 'running' ? open : null
+  const stages: BuildStage[] =
+    isOver || spans.length === 0
+      ? []
+      : [
+          ...spans.map((s): BuildStage => ({ kind: s.kind, state: s === live ? 'live' : 'done', ms: s.endMs === null ? null : s.endMs - s.startMs, guessMs: guess(s.kind) })),
+          ...(isRecheck ? [] : CHAIN.slice(reached + 1)).map((kind): BuildStage => ({ kind, state: 'todo', ms: null, guessMs: guess(kind) })),
+        ]
+  const built = brief === null ? null : nameOf(brief)
+  const doneCost = loopCostOf(done.flatMap(r => r.lines).map(l => l.text).join('\n'))
+  const cost = loopCostOf(lines.map(l => l.text).join('\n'))
+  const at = (input.order ?? []).indexOf(slice)
+
+  const logAt = live?.log == null ? null : Object.entries(input.logs).reduce<number | null>((m, [name, ms]) => (live.log?.test(name) === true ? Math.max(m ?? 0, ms) : m), null)
+  const last = lines.at(-1)
+  return {
+    slice,
+    state,
+    reason: finish === undefined ? '' : finish.text.replace(/^finished: (?:stopped: |ended: )?/, '').replace(/ \(\$[\d.]+, \d+ min\)$/, ''),
+    startedMs,
+    endedMs: finish?.at ?? (isLive ? null : (last?.at ?? startedMs)),
+    total,
+    left,
+    rounds,
+    live:
+      isOver || spans.length === 0
+        ? null
+        : {
+            n: (done.at(-1)?.round.n ?? 0) + 1,
+            name: built?.name ?? (chain.length > 0 ? 'planning' : open?.kind === 'review' ? 'reviewing' : 'checking'),
+            sitting: built?.sitting ?? null,
+            startedMs: sinceMs,
+            cost: Math.max(0, cost - doneCost),
+          },
+    stages,
+    stageSinceMs: live?.startMs ?? null,
+    cost,
+    next: at === -1 ? [] : (input.order ?? []).slice(at + 1),
+    findings: input.findings,
+    questions: input.questions === null ? null : [...input.questions],
+    quietSinceMs: logAt !== null && now - logAt >= QUIET_MS ? logAt : null,
+    hung: live?.kind === 'check' ? input.hung : null,
+    lastLogged: last === undefined ? null : { ms: last.at, text: last.text },
+  }
+}
+
+// ---------- the card ----------
+
+/** What a span of a row means; register.tsx gives each its colour. `inside` is a name on its own step. */
+export type LoopTone = 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours'
+export type LoopSpan = { text: string; tone: LoopTone; bold?: boolean }
+/** One line of the card: `right` ends at the card's edge. */
+export type LoopRow = { left: LoopSpan[]; right?: LoopSpan[] }
+
+const span = (text: string, tone: LoopTone, bold = false): LoopSpan => (bold ? { text, tone, bold } : { text, tone })
+const gap = (cells: number): LoopSpan => span(' '.repeat(Math.max(0, cells)), 'dim')
+const lengthOf = (spans: readonly LoopSpan[]): number => spans.reduce((n, s) => n + s.text.length, 0)
+const BLANK: LoopRow = { left: [] }
+const minutesOf = (ms: number): string => hoursMinutes(Math.max(0, Math.floor(ms / 60_000)))
+const guessOf = (ms: number): string => `~${hoursMinutes(Math.max(1, Math.round(ms / 60_000)))}`
+
+/** `text` in lines of at most `width` cells, a word longer than a line cut across lines. */
+export function wrapWords(text: string, width: number): string[] {
+  const room = Math.max(1, width)
+  const out: string[] = []
+  let line = ''
+  for (const word of text.split(/\s+/).filter(w => w !== '')) {
+    let rest = word
+    if (line !== '' && line.length + 1 + rest.length <= room) {
+      line += ` ${rest}`
+      continue
+    }
+    if (line !== '') out.push(line)
+    while (rest.length > room) {
+      out.push(rest.slice(0, room))
+      rest = rest.slice(room)
+    }
+    line = rest
+  }
+  if (line !== '') out.push(line)
+  return out
+}
+
+/**
+ * Where a step's name goes on a track `width` cells wide whose step fills
+ * cells `lo` to `hi`: after it, else before it, else on it, else cut to the
+ * wider side.
+ */
+export function placeName(name: string, lo: number, hi: number, width: number): { side: 'after' | 'before' | 'inside'; name: string } {
+  const [after, before] = [width - hi - 1, lo - 1]
+  if (after >= name.length) return { side: 'after', name }
+  if (before >= name.length) return { side: 'before', name }
+  if (hi - lo >= name.length + 2) return { side: 'inside', name }
+  const room = Math.max(0, after, before)
+  return { side: after >= before ? 'after' : 'before', name: room === 0 ? '' : clipLabel(name, room).trimEnd() }
+}
+
+/** A step on a track of `width` cells, two dots to a cell, from dot `from` up to dot `to`, with its name. */
+function stepCells(name: string, from: number, to: number, width: number): LoopSpan[] {
+  const [lo, hi] = [Math.floor(from / 2), Math.ceil(to / 2)]
+  const dots = Array.from({ length: Math.max(0, hi - lo) }, (_, i) => {
+    const [isLeft, isRight] = [(lo + i) * 2 >= from, (lo + i) * 2 + 1 < to]
+    return isLeft && isRight ? '⣿' : isLeft ? '⡇' : '⢸'
+  }).join('')
+  const placed = placeName(name, lo, Math.max(lo, hi), width)
+  const label = placed.name
+  if (placed.side === 'inside') {
+    return [gap(lo), span(` ${label} `, 'inside'), span(dots.slice(label.length + 2), 'closed'), gap(width - hi)]
+  }
+  if (placed.side === 'before') {
+    return [gap(lo - 1 - label.length), span(label, 'sub'), gap(1), span(dots, 'closed'), gap(width - Math.max(lo, hi))]
+  }
+  return [gap(lo), span(dots, 'closed'), gap(1), span(label, 'sub'), gap(width - Math.max(lo, hi) - 1 - label.length)]
+}
+
+type Figures = { closed: string; left: string; time: string; cost: string }
+const closedText = (n: number): string => (n === 0 ? '·' : String(n))
+
+/** The slices to come, as many named as `room` holds, or none. */
+function nextWords(next: readonly string[], lead: string, named: number, room: number): string {
+  for (let n = Math.min(named, next.length); n > 0; n--) {
+    const more = next.length - n
+    const words = ` ${lead} ${next.slice(0, n).join(' · ')}${more === 0 ? '' : ` +${more}`}`
+    if (words.length <= room) return words
+  }
+  return ''
+}
+
+function headRow(loop: BuildLoop, now: number, width: number, isWide: boolean): LoopRow {
+  const isDown = loop.state === 'stopped' || loop.state === 'gone'
+  const mark = loop.hung !== null ? span('⚠', 'warn') : isDown ? span('✗', 'stop') : loop.state === 'finished' ? span('●', 'closed') : span('◐', 'mark')
+  const dot = span(' · ', 'dim')
+  const total = span(minutesOf((loop.endedMs ?? now) - loop.startedMs), 'text')
+  const cost = span(money(loop.cost), 'text')
+  const right: LoopSpan[] = []
+  if (loop.state === 'running') {
+    const guess = loop.stages.find(s => s.state === 'live')?.guessMs ?? null
+    if (loop.stageSinceMs !== null) right.push(span(minutesOf(now - loop.stageSinceMs), guess !== null && now - loop.stageSinceMs > guess ? 'late' : 'live'), dot)
+  } else {
+    const ago = `${minutesOf(now - (loop.endedMs ?? now))} ago`
+    right.push(loop.state === 'finished' ? span(isWide ? `finished ${ago}` : 'finished', 'closed') : span(loop.state === 'gone' ? 'gone' : isWide ? `stopped ${ago}` : 'stopped', 'stop'), dot)
+  }
+  right.push(total, dot, cost)
+  const title = [mark, span(' ', 'dim'), span('build loop', 'text', true)]
+  const room = width - lengthOf(title) - lengthOf(right) - 2
+  const slice = loop.slice === '' || room < 3 ? '' : ` ${clipLabel(loop.slice, Math.min(loop.slice.length, room - 1)).trimEnd()}`
+  const next = !isWide || isDown ? '' : nextWords(loop.next, loop.state === 'finished' ? 'next' : 'then', loop.state === 'finished' ? 1 : 2, room - slice.length)
+  return { left: [...title, span(slice, 'sub'), span(next, 'dim')].filter(s => s.text !== ''), right }
+}
+
+/** `30 of 40 checks`, or `40 checks` while the count passed is unknown. */
+const countSpans = (loop: BuildLoop): LoopSpan[] =>
+  loop.total === null
+    ? []
+    : loop.left === null
+      ? [span(`${loop.total} checks`, 'sub')]
+      : [span(String(loop.total - loop.left), 'closed', true), span(` of ${loop.total} checks`, 'sub')]
+
+function openSpans(loop: BuildLoop): LoopSpan[] {
+  const parts: LoopSpan[] = []
+  if (loop.findings !== null) parts.push(span(`${loop.findings} ${loop.findings === 1 ? 'finding' : 'findings'} open`, 'sub'))
+  if (loop.questions !== null) {
+    if (parts.length > 0) parts.push(span(' · ', 'dim'))
+    const n = loop.questions.length
+    parts.push(n === 0 ? span('nothing waits on you', 'dim') : span(`${n} ${n === 1 ? 'waits' : 'wait'} on you`, 'yours', true))
+  }
+  return parts
+}
+
+/** A stage on the joint row: done with its time, live, or to come with a guess. */
+function stageSpans(loop: BuildLoop, s: BuildStage, now: number, hasTimes: boolean, hasGuess: boolean): LoopSpan[] {
+  if (s.state === 'done') return [span('●', 'closed'), span(` ${s.kind}${hasTimes && s.ms !== null ? ` ${minutesOf(s.ms)}` : ''}`, 'faint')]
+  if (s.state === 'todo') return [span('○', 'dim'), span(` ${s.kind}`, 'faint'), ...(hasGuess && s.guessMs !== null ? [span(` ${guessOf(s.guessMs)}`, 'dim')] : [])]
+  if (loop.hung !== null) return [span('⚠', 'warn'), span(' check hung', 'warn', true)]
+  return [
+    span('●', 'live'),
+    span(` ${s.kind}`, 'live', true),
+    ...(s.kind === 'build' && loop.live?.sitting != null ? [span(` ${loop.live.sitting}`, 'live')] : []),
+    ...(loop.quietSinceMs === null ? [] : [span(` quiet ${minutesOf(now - loop.quietSinceMs)}`, 'warn')]),
+  ]
+}
+
+/** The stages under the round in flight, at the loosest spacing that fits. */
+function stageRow(loop: BuildLoop, now: number, width: number, isWide: boolean): LoopRow {
+  const joint = span(`${isWide ? '   ' : '  '}${loop.hung === null ? '└─' : '├─'}`, 'line')
+  const nextTodo = loop.stages.findIndex(s => s.state === 'todo')
+  const row = (cells: number, hasTimes: boolean, isEveryGuess: boolean): LoopSpan[] => [
+    joint,
+    ...loop.stages.flatMap((s, i) => [...(i === 0 ? [] : [gap(cells)]), ...stageSpans(loop, s, now, hasTimes, isEveryGuess || i === nextTodo)]),
+  ]
+  const tries = [...(isWide ? [row(3, true, true), row(2, true, true)] : []), row(1, true, true), row(1, true, false), row(1, false, false)]
+  return { left: tries.find(t => lengthOf(t) <= width) ?? row(1, false, false) }
+}
+
+/** Why the loop stands where it does, under the rounds, wrapped in the card. */
+function reasonRows(text: string, tone: LoopTone, width: number): LoopRow[] {
+  return wrapWords(text, width - 6).map((line, i) => ({ left: [i === 0 ? span('   └─ ', 'line') : gap(6), span(line, tone)] }))
+}
+
+/** The card's lines in `width` cells: the count, what is open, a step per round, and the stages of the round in flight. */
+export function buildLoopRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
+  const isWide = width >= WIDE_CELLS
+  const rows: LoopRow[] = [headRow(loop, now, width, isWide)]
+  const count = countSpans(loop)
+  const open = openSpans(loop)
+  const { total, left } = loop
+
+  if (count.length > 0 || open.length > 0) rows.push(BLANK)
+  if (isWide) {
+    if (count.length > 0 || open.length > 0) rows.push(open.length === 0 ? { left: count } : { left: count, right: open })
+  } else {
+    if (count.length > 0) rows.push({ left: count })
+    if (total !== null && left !== null && total > 0) {
+      const full = Math.round(((total - left) / total) * width)
+      rows.push({ left: [span('⣿'.repeat(full), 'closed'), span('⣀'.repeat(width - full), 'line')] })
+    }
+    if (open.length > 0) rows.push({ left: open })
+  }
+  for (const q of loop.questions ?? []) rows.push(...wrapWords(q, width - 2).map((line, i) => ({ left: [span(`${i === 0 ? '◇' : ' '} ${line}`, 'yours')] })))
+
+  const sizes = isWide ? { closed: 7, left: 6, time: 7, cost: 6 } : { closed: 7, left: 5, time: 7, cost: 6 }
+  const track = Math.max(4, width - 4 - sizes.closed - sizes.left - sizes.time - sizes.cost)
+  const figures = (f: Figures): LoopSpan[] => [
+    span(f.closed.padStart(sizes.closed), /^\d/.test(f.closed) ? 'closed' : 'dim'),
+    span(f.left.padStart(sizes.left), 'text'),
+    span(f.time.padStart(sizes.time), 'faint'),
+    span(f.cost.padStart(sizes.cost), 'text'),
+  ]
+  // Where a round that left `n` rows ends, in dots; a step with a closed row draws one dot at least.
+  const dotAt = (n: number): number => (total === null || total === 0 ? 0 : Math.max(0, Math.min(track * 2, Math.round(((total - n) / total) * track * 2))))
+  let reached = 0
+  const step = (label: string, name: string, closed: number, leaves: number, time: string, cost: string): void => {
+    const from = Math.min(reached, track * 2 - 1)
+    const to = total === null || closed === 0 ? from : Math.max(from + 1, dotAt(leaves))
+    reached = to
+    const cells = isWide ? stepCells(name, from, to, track) : [span(clipLabel(name, track), 'sub')]
+    rows.push({ left: [span(` ${label.padStart(2)} `, 'faint'), ...cells, ...figures({ closed: closedText(closed), left: String(leaves), time, cost })] })
+  }
+
+  const firstRound = loop.rounds[0]
+  const opened = firstRound === undefined ? left : firstRound.closed + firstRound.left
+  const before = total === null || opened === null ? 0 : Math.max(0, total - opened)
+  if (loop.rounds.length > 0 || loop.live !== null || before > 0) {
+    rows.push(BLANK, { left: [span(`${(isWide ? '   round' : '   round').padEnd(4 + track)}${'closed'.padStart(sizes.closed)}${'left'.padStart(sizes.left)}${'time'.padStart(sizes.time)}${'cost'.padStart(sizes.cost)}`, 'dim')] })
+  }
+  if (before > 0 && opened !== null) step('', 'earlier launches', before, opened, '', '')
+  const folded = loop.rounds.length > ROUNDS_SHOWN ? loop.rounds.slice(0, -ROUNDS_KEPT) : []
+  const sum = (of: (r: BuildRound) => number): number => folded.reduce((n, r) => n + of(r), 0)
+  const lastFolded = folded.at(-1)
+  if (lastFolded !== undefined) {
+    step('', `rounds ${folded[0]?.n ?? 1}–${lastFolded.n}`, sum(r => r.closed), lastFolded.left, minutesOf(sum(r => r.ms)), dollars(sum(r => r.cost)))
+  }
+  for (const r of loop.rounds.slice(folded.length)) step(String(r.n), r.name, r.closed, r.left, minutesOf(r.ms), dollars(r.cost))
+
+  if (loop.live !== null) {
+    const { n, name, startedMs, cost } = loop.live
+    const tone: LoopTone = loop.hung !== null ? 'warn' : loop.state === 'running' ? 'live' : 'stop'
+    const marker = loop.hung !== null ? '⚠' : loop.state === 'running' ? '▸' : '✗'
+    const lo = Math.min(track, Math.ceil(reached / 2))
+    const placed = placeName(name, lo, track, track)
+    const cells = !isWide
+      ? [span(clipLabel(name, track), tone)]
+      : placed.side === 'before' && placed.name === name
+        ? [gap(lo - 1 - name.length), span(name, tone), gap(1), span('⣀'.repeat(track - lo), 'line')]
+        : [gap(lo), span(clipLabel(name, Math.max(0, track - lo - 1)).trimEnd(), tone)]
+    const used = lengthOf(cells)
+    rows.push({
+      left: [
+        span(`${marker}${String(n).padStart(2)} `, tone),
+        ...cells,
+        ...(used < track ? [gap(1), span('⣀'.repeat(track - used - 1), 'line')] : []),
+        ...figures({ closed: '·', left: left === null ? '' : String(left), time: minutesOf((loop.endedMs ?? now) - startedMs), cost: dollars(cost) }),
+      ],
+    })
+  }
+
+  if (loop.state === 'running') {
+    if (loop.stages.length > 0) rows.push(stageRow(loop, now, width, isWide))
+    if (loop.hung !== null) rows.push(...reasonRows(loop.hung, 'warn', width))
+    // Between stages the loop waits for production's deploy, or for a slot.
+    else if (loop.stages.length === 0 && loop.lastLogged?.text.startsWith('waiting: ') === true) rows.push(...reasonRows(loop.lastLogged.text, 'faint', width))
+  } else if (loop.state === 'gone') {
+    rows.push(...reasonRows('loop gone, no finished line', 'text', width))
+    if (loop.lastLogged !== null) {
+      rows.push(...wrapWords(`last logged ${minutesOf(now - loop.lastLogged.ms)} ago: ${loop.lastLogged.text}`, width - 6).map(line => ({ left: [gap(6), span(line, 'faint')] })))
+    }
+  } else rows.push(...reasonRows(loop.reason, 'text', width))
+  return rows
+}
