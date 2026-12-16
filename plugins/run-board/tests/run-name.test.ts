@@ -75,6 +75,19 @@ test('each name form the launcher writes reads as one base, key, sitting and slu
   }
 })
 
+// The launcher's `brief_name` strips `/README.md`, so a directory brief's run is named by its directory.
+test('a directory brief is named by its directory, as the launcher names its run', () => {
+  for (const dir of ['docs/briefs/s302-gallery-floor', 'docs/archive/s302-gallery-floor']) {
+    const brief = `${dir}/README.md`
+    expect({ base: baseName(brief), key: briefKey(brief), ...sittingOf(brief) }).toEqual({
+      base: 's302-gallery-floor',
+      key: dir,
+      sitting: 'S302',
+      slug: 'gallery-floor',
+    })
+  }
+})
+
 // Real file names of the log directory: which are a sitting's progress file.
 const LOG_FILES: [string, boolean][] = [
   ['kickoff-sitting-s1092-door-answers-land-once.progress', true],

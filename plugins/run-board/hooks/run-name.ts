@@ -3,9 +3,13 @@
 // scripts/lib/headless.sh and `stem` in scripts/autopilot.sh. The real names
 // of each form are the table in tests/run-name.test.ts.
 
-/** `docs/briefs/kickoff-sitting-s299-one-full-check.md` → `kickoff-sitting-s299-one-full-check`. */
+/**
+ * A run's name from its brief: `docs/briefs/kickoff-sitting-s299-one-full-check.md`
+ * → `kickoff-sitting-s299-one-full-check`, and a directory brief's
+ * `docs/briefs/s302-gallery-floor/README.md` → `s302-gallery-floor`.
+ */
 export function baseName(brief: string): string {
-  return brief.replace(/^.*\//, '').replace(/\.md$/, '')
+  return brief.replace(/\/README\.md$/, '').replace(/^.*\//, '').replace(/\.md$/, '')
 }
 
 /**
