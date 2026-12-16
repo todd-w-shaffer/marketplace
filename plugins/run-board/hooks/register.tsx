@@ -21,7 +21,6 @@ import {
   LOG_TAIL_BYTES,
   LOOP_LANE,
   agoShort,
-  baseName,
   buildBoard,
   chainLine,
   buildLoop,
@@ -80,6 +79,7 @@ import {
 import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
 import type { RunPort } from './run-store'
+import { runName } from './run-name'
 import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
@@ -507,7 +507,7 @@ async function readHandoffs($: EngineInterface, main: string, endings: readonly 
   for (const e of endings) {
     const kind = e.record.end?.kind
     if (kind !== 'decision' && kind !== 'split') continue
-    const tree = `${main}/.claude/worktrees/${e.base.replace(/^kickoff-sitting-/, '')}`
+    const tree = `${main}/.claude/worktrees/${runName(e.base).archive}`
     const text = await $.fs.read(`${tree}/handoff/${e.base}.md`).catch(() => '')
     if (text !== '') out[e.base] = text
   }
@@ -763,10 +763,10 @@ async function poll($: EngineInterface): Promise<void> {
   const marks: Record<string, string> = {}
   // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
   const logFiles = await ls(sources.logDir)
-  const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(`${baseName(brief)}.limit`)))
+  const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(runName(brief).limit)))
   const readKeys = new Set<string>()
   for (const run of raw.running) {
-    const log = `${dir}/${baseName(run.brief)}.log`
+    const log = `${dir}/${runName(run.brief).log}`
     const key = `${log}#${run.pid ?? ''}`
     readKeys.add(key)
     tools[run.brief] = await readLastTool($, log)

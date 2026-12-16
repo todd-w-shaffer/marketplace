@@ -31,6 +31,21 @@ The stuck sitting, or the red deploy run, that a held sitting traces back to. A 
 **Waits**:
 Every sitting a sitting launches after: those on its brief's `After:` line, the `--after` run the dispatcher names, and the run holding it off shared paths.
 
+## Names
+
+hooks/run-name.ts holds these. The rules are the launcher's, and tests/run-name.test.ts lists a real name of each form.
+
+**Run name**:
+What the launcher calls a brief's run, and what each of the run's files starts with: the brief's file name without `.md`, or a directory brief's directory. `<name>` in these entries, `base` in the code.
+_Avoid_: stem (the launcher's word, which carries the log directory and an early savor's `.early`)
+
+**Sitting label**:
+What the board calls a sitting: `S1092`, or `#155` for an issue brief. A name that holds no sitting number, a lettered `s50a` included, is its own label.
+_Avoid_: sitting id (the launcher's word, which issue briefs have none of)
+
+**Brief key**:
+A brief's path as the board looks it up, from `docs/briefs/` on. A directory brief's key is its directory, with no `/README.md`.
+
 ## Run records
 
 **Run record**:

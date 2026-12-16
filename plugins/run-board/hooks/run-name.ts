@@ -36,3 +36,52 @@ export function briefKey(path: string): string {
   const rel = at === -1 ? path : path.slice(at)
   return rel.replace(/\/README\.md$/, '').replace(/\/$/, '')
 }
+
+/** A run's name, and the names of the files the launcher keeps for it. */
+export type RunName = {
+  /** The launcher's name for the run, which each of its files starts with. */
+  base: string
+  sitting: string
+  slug: string
+  /** Its progress file, in the log directory. */
+  progress: string
+  /** Its run record, in status.json's `log_dir`. */
+  record: string
+  /** Its stream-json log, in the log directory. */
+  log: string
+  /** The marker in status.json's `log_dir` while the run waits on the usage limit. */
+  limit: string
+  /** Its brief's directory under docs/archive/, once archived. */
+  archive: string
+}
+
+/** The name of a brief's run, from the brief's path or the run's base. */
+export function runName(brief: string): RunName {
+  const base = baseName(brief)
+  return {
+    base,
+    ...sittingOf(base),
+    progress: `${base}.progress`,
+    record: `${base}.run.json`,
+    log: `${base}.log`,
+    limit: `${base}.limit`,
+    archive: base.replace(/^kickoff-sitting-/, ''),
+  }
+}
+
+// A sitting's progress file, and one in the launcher's first form, with no `s`
+// before the number. An early savor's `<base>.early.progress` belongs to no
+// run, and `README.progress` and other strays are not sittings'.
+const SITTING_PROGRESS = /^(.*s\d+-.+?)(?<!\.early)\.progress$/
+const OLD_PROGRESS = /^(kickoff-sitting-\d+-.+?)(?<!\.early)\.progress$/
+
+/**
+ * The run whose progress file is named `file`, or null when no sitting's run
+ * writes a file of that name. `isOldForm` marks the launcher's first form.
+ */
+export function runOfProgress(file: string): { run: RunName; isOldForm: boolean } | null {
+  const base = SITTING_PROGRESS.exec(file)?.[1]
+  if (base !== undefined) return { run: runName(base), isOldForm: false }
+  const old = OLD_PROGRESS.exec(file)?.[1]
+  return old === undefined ? null : { run: runName(old), isOldForm: true }
+}

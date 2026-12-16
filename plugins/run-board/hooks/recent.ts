@@ -1,6 +1,7 @@
 import type { Ended } from '../types'
-import { baseName, outcomeDetail, planOf, sittingOf, splitCells, TOTALS } from './board'
+import { outcomeDetail, planOf, splitCells, TOTALS } from './board'
 import type { ArchivedClaim, Ending, RawStatus } from './board'
+import { baseName, runName, runOfProgress, sittingOf } from './run-name'
 
 // RECENT: which finished sittings the pane lists, and what each row carries.
 // The run store reads the progress files `recentCandidates` picks; `recentRows`
@@ -12,11 +13,6 @@ export const RECENT_LIMIT = 10
 /** A progress file in the log directory: `<brief name>.progress`. */
 export type ProgressFile = { name: string; mtimeMs: number }
 
-// A sitting's progress file. `README.progress` and other strays are not, and
-// neither is an early savor's `<brief name>.early.progress`, which belongs to
-// no run.
-const SITTING_PROGRESS = /^(.*s\d+-.+?)(?<!\.early)\.progress$/
-
 /**
  * The progress files to read for RECENT, newest first: sittings only, no
  * early savor, none that is running. A run truncates its file when it starts,
@@ -24,12 +20,9 @@ const SITTING_PROGRESS = /^(.*s\d+-.+?)(?<!\.early)\.progress$/
  * that end on no `finished:` line.
  */
 export function recentCandidates(files: readonly ProgressFile[], running: readonly string[]): ProgressFile[] {
-  const live = new Set(running.map(baseName))
+  const live = new Set(running.map(brief => runName(brief).progress))
   return files
-    .filter(f => {
-      const m = SITTING_PROGRESS.exec(f.name)
-      return m !== null && !live.has(m[1] ?? '')
-    })
+    .filter(f => runOfProgress(f.name)?.isOldForm === false && !live.has(f.name))
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
     .slice(0, RECENT_LIMIT * 2)
 }
@@ -89,10 +82,6 @@ export type HandRun = { sitting: string; slug: string; endedMs: number }
 // offset or a fraction is no time the board places.
 const ARCHIVED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 
-// A progress file in the launcher's first form, `kickoff-sitting-636-<slug>`,
-// with no `s` before the number, which SITTING_PROGRESS does not match.
-const OLD_PROGRESS = /^kickoff-sitting-(\d+)-.+?(?<!\.early)\.progress$/
-
 /**
  * The archived claims with no progress file for their sitting among `names`,
  * the log directory's file names: sittings run by hand, never by the
@@ -103,10 +92,8 @@ const OLD_PROGRESS = /^kickoff-sitting-(\d+)-.+?(?<!\.early)\.progress$/
 function handRuns(claims: readonly ArchivedClaim[], names: readonly string[], sinceMs = -Infinity): HandRun[] {
   const launched = new Set<string>()
   for (const name of names) {
-    const m = SITTING_PROGRESS.exec(name)
-    if (m !== null) launched.add(sittingOf(m[1] ?? '').sitting)
-    const old = OLD_PROGRESS.exec(name)
-    if (old !== null) launched.add(`S${old[1] ?? ''}`)
+    const of = runOfProgress(name)
+    if (of !== null) launched.add(of.run.sitting)
   }
   return claims.flatMap(c => {
     // The pattern passes a month 13 or an hour 25, which Date.parse refuses.

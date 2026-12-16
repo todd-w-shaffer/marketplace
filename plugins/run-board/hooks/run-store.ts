@@ -1,7 +1,9 @@
-import { baseName, recordRead, sittingOf } from './board'
+import { recordRead } from './board'
 import type { Ending, RecordRead } from './board'
 import { recentCandidates } from './recent'
 import type { ProgressFile } from './recent'
+import { runName, runOfProgress } from './run-name'
+import type { RunName } from './run-name'
 
 /**
  * What the run store reads through: the launcher's files and `--print`. The
@@ -101,14 +103,14 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
   const printInFlight = new Map<string, Promise<RecordRead | null>>()
 
   /**
-   * The brief `--print` reads for the run named `base`, the first that exists:
+   * The brief `--print` reads for a run, the first that exists:
    * `docs/briefs/<base>.md`, a directory brief's `docs/briefs/<base>/README.md`,
-   * then the same two in the archive's `docs/archive/<name>/`, where the archive
-   * keeps each brief under its name without `kickoff-sitting-`. Its mtime is
+   * then the same two in its archive, `docs/archive/<run.archive>/`. Its mtime is
    * null when none exists, and `--print` then reads no brief.
    */
-  async function briefOnDisk(port: RunPort, main: string, base: string): Promise<{ path: string; mtimeMs: number | null }> {
-    const archive = `${main}/docs/archive/${base.replace(/^kickoff-sitting-/, '')}`
+  async function briefOnDisk(port: RunPort, main: string, run: RunName): Promise<{ path: string; mtimeMs: number | null }> {
+    const { base } = run
+    const archive = `${main}/docs/archive/${run.archive}`
     const places: [string, string][] = [
       [`${main}/docs/briefs`, `${base}.md`],
       [`${main}/docs/briefs/${base}`, 'README.md'],
@@ -128,26 +130,26 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
    * the board knows or a newer one, answers null, and nothing is kept, so the
    * next poll asks again. No owner, no `--print`.
    */
-  async function printed(port: RunPort, q: RunsQuery, base: string, progressMs: number | null, ownerMs: number | null): Promise<RecordRead | null> {
+  async function printed(port: RunPort, q: RunsQuery, run: RunName, progressMs: number | null, ownerMs: number | null): Promise<RecordRead | null> {
     if (ownerMs === null) return null
-    const brief = await briefOnDisk(port, q.main, base)
-    return cachedRead(printCache, printInFlight, base, JSON.stringify([progressMs, brief.path, brief.mtimeMs, ownerMs]), async () => {
-      const out = await port.print(`${q.progressDir}/${base}.progress`, brief.path)
+    const brief = await briefOnDisk(port, q.main, run)
+    return cachedRead(printCache, printInFlight, run.base, JSON.stringify([progressMs, brief.path, brief.mtimeMs, ownerMs]), async () => {
+      const out = await port.print(`${q.progressDir}/${run.progress}`, brief.path)
       const read = out === undefined ? null : recordRead(out)
       return read === null || read.kind === 'none' ? null : read
     })
   }
 
   /**
-   * The record at `<recordDir>/<base>.run.json`, whose listing gave it
+   * The run's record in `recordDir`, whose listing gave it
    * `recordMs`, read once per mtime; null when it cannot be read.
    */
-  async function stored(port: RunPort, q: RunsQuery, base: string, recordMs: number): Promise<RecordRead | null> {
-    const known = recordCache.get(base)
+  async function stored(port: RunPort, q: RunsQuery, run: RunName, recordMs: number): Promise<RecordRead | null> {
+    const known = recordCache.get(run.base)
     if (known !== undefined && known.mtimeMs === recordMs) return known.read
-    const text = await port.read(`${q.recordDir}/${base}.run.json`)
+    const text = await port.read(`${q.recordDir}/${run.record}`)
     const read = text === undefined ? null : recordRead(text)
-    if (read !== null) recordCache.set(base, { mtimeMs: recordMs, read })
+    if (read !== null) recordCache.set(run.base, { mtimeMs: recordMs, read })
     return read
   }
 
@@ -162,14 +164,14 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
   async function recordOf(
     port: RunPort,
     q: RunsQuery,
-    base: string,
+    run: RunName,
     recordMs: number | undefined,
     progressMs: number | null,
     ownerMs: number | null,
   ): Promise<RecordRead | null> {
     const isFresh = recordMs !== undefined && (progressMs === null || recordMs >= progressMs)
-    const read = isFresh ? await stored(port, q, base, recordMs) : null
-    return read === null || read.kind === 'none' ? printed(port, q, base, progressMs, ownerMs) : read
+    const read = isFresh ? await stored(port, q, run, recordMs) : null
+    return read === null || read.kind === 'none' ? printed(port, q, run, progressMs, ownerMs) : read
   }
 
   /** Each running run's record, by brief; a run with none the board can read is absent. */
@@ -177,10 +179,10 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
     const out: Record<string, RecordRead> = {}
     const progress = await port.list(q.progressDir)
     const recordMtimes = await port.list(q.recordDir)
-    for (const run of q.running) {
-      const base = baseName(run.brief)
-      const read = await recordOf(port, q, base, recordMtimes.get(`${base}.run.json`), progress.get(`${base}.progress`) ?? null, ownerMs)
-      if (read !== null) out[run.brief] = read
+    for (const { brief } of q.running) {
+      const run = runName(brief)
+      const read = await recordOf(port, q, run, recordMtimes.get(run.record), progress.get(run.progress) ?? null, ownerMs)
+      if (read !== null) out[brief] = read
     }
     return out
   }
@@ -194,25 +196,31 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
     const files: ProgressFile[] = [...(await port.list(q.progressDir))].map(([name, mtimeMs]) => ({ name, mtimeMs }))
     const candidates = recentCandidates(files, q.running.map(r => r.brief))
     const recordMtimes = await port.list(q.recordDir)
-    const running = new Set(q.running.map(r => `${baseName(r.brief)}.progress`))
-    const wanted = new Set(q.onMain.map(k => `${baseName(k)}.progress`))
-    const picked = new Map(candidates.map(f => [f.name, f]))
-    for (const f of files) if (wanted.has(f.name) && !running.has(f.name)) picked.set(f.name, f)
+    const running = new Set(q.running.map(r => runName(r.brief).progress))
+    const picked = new Map<string, { f: ProgressFile; run: RunName }>()
+    for (const f of candidates) {
+      const of = runOfProgress(f.name)
+      if (of !== null) picked.set(f.name, { f, run: of.run })
+    }
+    const wanted = new Map(q.onMain.map(k => [runName(k).progress, runName(k)]))
+    for (const f of files) {
+      const run = wanted.get(f.name)
+      if (run !== undefined && !running.has(f.name)) picked.set(f.name, { f, run })
+    }
     const endings: Ending[] = []
     const newer: string[] = []
-    for (const f of picked.values()) {
-      const base = f.name.replace(/\.progress$/, '')
+    for (const { f, run } of picked.values()) {
       let hit = progressCache.get(f.name)
       if (hit === undefined || hit.mtimeMs !== f.mtimeMs) {
         hit = { mtimeMs: f.mtimeMs, text: (await port.read(`${q.progressDir}/${f.name}`)) ?? '' }
         progressCache.set(f.name, hit)
       }
-      const read = await recordOf(port, q, base, recordMtimes.get(`${base}.run.json`), f.mtimeMs, ownerMs)
-      if (read?.kind === 'newer') newer.push(sittingOf(base).sitting)
+      const read = await recordOf(port, q, run, recordMtimes.get(run.record), f.mtimeMs, ownerMs)
+      if (read?.kind === 'newer') newer.push(run.sitting)
       if (read?.kind !== 'record') continue
-      endings.push({ base, text: hit.text, mtimeMs: f.mtimeMs, record: read.record })
+      endings.push({ base: run.base, text: hit.text, mtimeMs: f.mtimeMs, record: read.record })
     }
-    const bases = [...picked.keys()].map(n => n.replace(/\.progress$/, ''))
+    const bases = [...picked.values()].map(p => p.run.base)
     prune(progressCache, new Set(picked.keys()))
     return { endings, newer, listing: files, picked: bases }
   }
@@ -223,7 +231,7 @@ export function runStore(): { read(port: RunPort, q: RunsQuery): Promise<RunsRea
       const records = await readRunning(port, q, ownerMs).catch(() => ({}))
       const { picked, ...ended } = await readEnded(port, q, ownerMs).catch(() => EMPTY_ENDINGS)
       // The records and the --print fallback keep every run this read read, running or not, a newer answer included.
-      const read = new Set([...q.running.map(r => baseName(r.brief)), ...picked])
+      const read = new Set([...q.running.map(r => runName(r.brief).base), ...picked])
       prune(recordCache, read)
       prune(printCache, read)
       return { records, ...ended }

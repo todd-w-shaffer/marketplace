@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { baseName, briefKey, sittingOf } from '../hooks/board'
 import { recentCandidates } from '../hooks/recent'
+import { runName, runOfProgress } from '../hooks/run-name'
 
 // The name forms the launcher writes, each a real name copied from its log
 // directory, docs/briefs/ or docs/archive/ in the shootsfilm repo. The rules
@@ -109,4 +110,30 @@ test("of the launcher's files, only a sitting's own progress file is a candidate
   for (const [name, isCandidate] of LOG_FILES) {
     expect([name, recentCandidates([{ name, mtimeMs: 1 }], []).length === 1]).toEqual([name, isCandidate])
   }
+})
+
+test("a run's files are named as the launcher names them", () => {
+  const base = 'kickoff-sitting-s1092-door-answers-land-once'
+  expect(runName(`docs/briefs/${base}.md`)).toEqual({
+    base,
+    sitting: 'S1092',
+    slug: 'door-answers-land-once',
+    progress: 'kickoff-sitting-s1092-door-answers-land-once.progress',
+    record: 'kickoff-sitting-s1092-door-answers-land-once.run.json',
+    log: 'kickoff-sitting-s1092-door-answers-land-once.log',
+    limit: 'kickoff-sitting-s1092-door-answers-land-once.limit',
+    archive: 's1092-door-answers-land-once',
+  })
+})
+
+test("a progress file's name reads back as the run that writes it, and an early savor's as no run", () => {
+  const read = (file: string) => {
+    const of = runOfProgress(file)
+    return of === null ? null : [of.run.base, of.run.sitting, of.isOldForm]
+  }
+  expect(read('kickoff-sitting-s1092-door-answers-land-once.progress')).toEqual(['kickoff-sitting-s1092-door-answers-land-once', 'S1092', false])
+  expect(read('kickoff-sitting-636-sign-in-offer.progress')).toEqual(['kickoff-sitting-636-sign-in-offer', 'S636', true])
+  expect(read('kickoff-sitting-s1000-workspace-control-steps.early.progress')).toBeNull()
+  expect(read('kickoff-sitting-636-sign-in-offer.early.progress')).toBeNull()
+  expect(read('README.progress')).toBeNull()
 })
