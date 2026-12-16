@@ -1,11 +1,12 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildLoopDir, buildLoopOf, buildLoopRows, hungLine, newestParked, openFindings, parkedQuestions, placeName, QUIET_MS, wrapWords } from '../hooks/build-loop'
+import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, parkedQuestions, pageSlices, placeName, QUIET_MS, wrapWords } from '../hooks/build-loop'
 import type { BuildLoopInput, LoopRow } from '../hooks/build-loop'
 
 const T0 = Date.parse('2026-03-02T08:00:00Z')
 const MIN = 60_000
-const ORDER = ['shelf', 'labels', 'search', 'basket', 'till']
+// The till runs the others' checks again, so it has no count of its own.
+const PAGE = [{ name: 'shelf', count: 40 }, { name: 'labels', count: 12 }, { name: 'search', count: 60 }, { name: 'basket', count: 88 }, { name: 'till', count: null }]
 
 /** A progress file: each line under the stamp `min` minutes after T0. */
 const progress = (lines: readonly (readonly [number, string])[]): string =>
@@ -48,7 +49,10 @@ const input = (lines: readonly (readonly [number, string])[], extra: Partial<Bui
   earlier: [],
   isLive: true,
   now: T0 + 200 * MIN,
-  order: ORDER,
+  page: null,
+  launch: null,
+  checkLog: null,
+  tool: null,
   findings: 1,
   questions: [],
   logs: {},
@@ -65,11 +69,17 @@ const textOf = (row: LoopRow, width: number): string => {
   const [left, right] = [join(row.left), join(row.right ?? [])]
   return right === '' ? left.trimEnd() : `${left}${' '.repeat(Math.max(0, width - left.length - right.length))}${right}`
 }
-const draw = (lines: readonly (readonly [number, string])[], extra: Partial<BuildLoopInput> = {}, width = 72): string[] => {
+// The rows under the phase's band and what it does now, which have tests of their own.
+const calm = (rows: string[]): string[] => {
+  const at = rows.findIndex((r, i) => i > 0 && rows[i - 1] === '' && /^(slice \d|\d+ of \d+ checks|\d+ findings? open|\S+  \d+ of)/.test(r))
+  return at === -1 ? rows : [rows[0] ?? '', '', ...rows.slice(at)]
+}
+const drawAll = (lines: readonly (readonly [number, string])[], extra: Partial<BuildLoopInput> = {}, width = 72): string[] => {
   const i = input(lines, extra)
   const loop = buildLoopOf(i)
   return loop === null ? [] : buildLoopRows(loop, i.now, width).map(r => textOf(r, width))
 }
+const draw = (...args: Parameters<typeof drawAll>): string[] => calm(drawAll(...args))
 const PLANNING = [...ROUND_1, ...ROUND_2, ...PLAN_3]
 
 test("the loop's folder is the sibling of the architecture loop's", () => {
@@ -86,14 +96,14 @@ test('a planning round reads its slice, total, rounds, time and cost', () => {
   ])
   expect(loop.live).toEqual({ n: 3, name: 'planning', sitting: null, startedMs: T0 + 194 * MIN, cost: 1.25 })
   expect(loop.cost).toBe(62.25)
-  expect(loop.next).toEqual(['labels', 'search', 'basket', 'till'])
 })
 
-test('the stages of a later round open on the plan, and each to come carries the median of earlier rounds', () => {
+test('the stages of a later round open on the plan, and each to come carries a guess from earlier rounds', () => {
   expect(loopOf(PLANNING).stages.map(s => [s.kind, s.state, s.ms, s.guessMs])).toEqual([
     ['plan', 'live', null, 7.5 * MIN],
     ['build', 'todo', null, 70 * MIN],
-    ['check', 'todo', null, 3 * MIN],
+    // A check slows as more rows pass, so the last round's time stands, not the median.
+    ['check', 'todo', null, 4 * MIN],
     ['review', 'todo', null, 15 * MIN],
   ])
 })
@@ -161,7 +171,6 @@ test('a later slice of one run shows its own rounds, and an earlier slice checke
   ]
   const loop = loopOf(lines, { now: T0 + 90 * MIN })
   expect([loop.slice, loop.total, loop.left, loop.rounds.length, loop.live?.n]).toEqual(['labels', 12, 12, 0, 2])
-  expect(loop.next).toEqual(['search', 'basket', 'till'])
 })
 
 test('quiet shows once the live stage has logged nothing for a few minutes, and is never called hung', () => {
@@ -196,7 +205,7 @@ test('a stop, an end and a loop that is gone each say which happened, and why', 
   expect(stopped[0]).toBe('✗ build loop shelf                      stopped 14m ago · 3h19m · $62.25')
   expect(stopped.at(-1)).toBe('   └─ shelf: round 3 got nowhere.')
   const ended = draw([...ROUND_1, ...ROUND_2, [195, 'finished: ended: shelf is built, and each check is clean. ($61.00, 195 min)']], { isLive: false, now: T0 + 217 * MIN })
-  expect(ended[0]).toContain('● build loop shelf next labels')
+  expect(ended[0]).toContain('● build loop shelf')
   expect(ended[0]).toContain('finished 22m ago')
   expect(ended.at(-1)).toBe('   └─ shelf is built, and each check is clean.')
   const gone = draw(PLANNING, { isLive: false, now: T0 + 217 * MIN })
@@ -207,7 +216,7 @@ test('a stop, an end and a loop that is gone each say which happened, and why', 
 
 test('the card draws each round as a step that starts where the last one stopped', () => {
   expect(draw(PLANNING)).toEqual([
-    '◐ build loop shelf then labels · search +2           6m · 3h20m · $62.25',
+    '◐ build loop shelf                                   6m · 3h20m · $62.25',
     '',
     '30 of 40 checks                    1 finding open · nothing waits on you',
     '',
@@ -215,7 +224,7 @@ test('the card draws each round as a step that starts where the last one stopped
     '  1 ⣿ oak planks                                    1    39  1h20m   $25',
     expect.stringContaining('brass hooks'),
     '▸ 3                        planning ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀      ·    10     6m    $1',
-    '   └─● plan   ○ build ~1h10m   ○ check ~3m   ○ review ~15m',
+    '   └─● plan   ○ build ~1h10m   ○ check ~4m   ○ review ~15m',
   ])
 })
 
@@ -248,7 +257,7 @@ test('a narrow card turns the steps into one bar and keeps every figure', () => 
   expect(rows[0]).toBe('◐ build loop shelf       6m · 3h20m · $62.25')
   expect(rows[3]).toBe(`${'⣿'.repeat(33)}${'⣀'.repeat(11)}`)
   expect(rows.find(r => r.includes('oak planks'))).toMatch(/1 +39 +1h20m +\$25$/)
-  expect(rows.at(-1)).toContain('○ build ~1h10m')
+  expect(rows.some(r => r.includes('○ build ~1h10m'))).toBe(true)
 })
 
 test('a question shows whole, in the colour of what is yours', () => {
@@ -257,12 +266,11 @@ test('a question shows whole, in the colour of what is yours', () => {
   const rows = buildLoopRows(loop, T0 + 200 * MIN, 72)
   const red = rows.filter(r => r.left[0]?.tone === 'yours')
   expect(red.map(r => textOf(r, 72).slice(2)).join(' ')).toBe(q)
-  expect(textOf(rows[2] as LoopRow, 72)).toContain('1 waits on you')
+  expect(rows.some(r => textOf(r, 72).includes('1 waits on you'))).toBe(true)
 })
 
 test('a part that could not be read drops its words and nothing else', () => {
-  const rows = draw(PLANNING, { findings: null, questions: null, order: null })
-  expect(rows[0]).not.toContain('then')
+  const rows = draw(PLANNING, { findings: null, questions: null })
   expect(rows[2]).toBe('30 of 40 checks')
   expect(draw(PLANNING, { findings: null })[2]).toContain('nothing waits on you')
 })
@@ -279,4 +287,107 @@ test('findings and parked questions are read by shape, and the newest parked fil
 test('a long word and a long reason wrap inside the card', () => {
   expect(wrapWords('one two three', 7)).toEqual(['one two', 'three'])
   expect(wrapWords('abcdefgh ij', 4)).toEqual(['abcd', 'efgh', 'ij'])
+})
+
+// ---------- what happens this second ----------
+
+const CHECKING: [number, string][] = [...ROUND_1, ...ROUND_2.slice(0, 5)]
+const CHECK_LOG = [
+  'Running 8 tests using 1 worker',
+  '  ✓    1 [chromium] › e2e/shop/design.spec.ts:10:5 › The shelf › Its lamp › Press · phone (9.5s)',
+  '  ✘    2 [chromium] › e2e/shop/design.spec.ts:10:5 › The shelf › Its lamp › Press · laptop (0ms)',
+  '    [chromium] › e2e/shop/design.spec.ts:10:5 › a line of a failure',
+].join('\n')
+
+test('a live check shows how far its tests are, how many fail, and the last one to end', () => {
+  const at = T0 + 174 * MIN
+  const loop = loopOf(CHECKING, { now: at, checkLog: CHECK_LOG })
+  expect(loop.now).toEqual({ label: 'testing', done: 2, of: 8, failing: 1, text: 'The shelf › Its lamp › Press · laptop' })
+  const rows = drawAll(CHECKING, { now: at, checkLog: CHECK_LOG })
+  expect(rows[3]).toBe('  TESTING  round 2')
+  expect(rows.find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing    ~min left')
+  expect(rows).toContain(`${'⣿'.repeat(18)}${'⣀'.repeat(54)}`)
+  expect(rows).toContain('The shelf › Its lamp › Press · laptop')
+  for (const width of [72, 44]) expect(drawAll(CHECKING, { now: at, checkLog: CHECK_LOG }, width).every(r => r.length <= width)).toBe(true)
+})
+
+test('each phase has its own look: one peach band for a build, a tall blue one between', () => {
+  const tones = (lines: [number, string][], extra: Partial<BuildLoopInput> = {}): string[] =>
+    buildLoopRows(loopOf(lines, extra), T0 + 200 * MIN, 72).flatMap(r => r.left.filter(s => s.tone.startsWith('band')).map(s => `${s.tone} ${s.text.length}`))
+  const building: [number, string][] = [...ROUND_1, ...ROUND_2.slice(0, 3)]
+  expect(tones(building)).toEqual(['bandBuilding 72'])
+  expect(drawAll(building)[2]).toBe('  BUILDING  S9102  brass hooks')
+  expect(tones(PLANNING)).toEqual(['bandBetween 72', 'bandBetween 72', 'bandBetween 72'])
+  expect(tones(CHECKING, { hung: 'the lamp stays open' })).toEqual(['bandHung 72', 'bandHung 72', 'bandHung 72'])
+  expect([loopPhase(loopOf(building)), loopPhase(loopOf(PLANNING)), loopPhase(loopOf(PLANNING, { isLive: false }))]).toEqual(['building', 'between', null])
+  expect(tones(PLANNING, { isLive: false })).toEqual([])
+})
+
+test("a live check is late by its own pace, not by a faster round's time", () => {
+  const at = T0 + 190 * MIN
+  expect(loopOf(CHECKING, { now: at, checkLog: CHECK_LOG }).stages.find(s => s.state === 'live')?.guessMs).toBe(80 * MIN)
+  expect(loopOf(CHECKING, { now: at }).stages.find(s => s.state === 'live')?.guessMs).toBe(null)
+})
+
+test('every moment of a live loop says what it does, and a build leaves it to its sitting', () => {
+  const now = (lines: [number, string][], extra: Partial<BuildLoopInput> = {}) => loopOf(lines, extra).now
+  expect(now([])).toMatchObject({ label: 'starting', text: 'getting its worktree ready' })
+  expect(now([[0, 'check: self started']])).toMatchObject({ label: 'testing the check itself', text: 'starting up' })
+  expect(now(PLANNING, { tool: 'Read: the click list' })).toMatchObject({ label: 'planning', text: 'Read: the click list' })
+  expect(now([...ROUND_1, ...ROUND_2.slice(0, 7)])).toMatchObject({ label: 'reviewing' })
+  expect(now([...ROUND_1, ...ROUND_2.slice(0, 3)])).toBe(null)
+  expect(now([...ROUND_1, ...ROUND_2.slice(0, 4)])).toMatchObject({ label: 'between steps', text: 'build done, getting the next step ready' })
+  expect(now([...ROUND_1, [81, 'waiting: every slot holds a live run']])).toMatchObject({ label: 'waiting', text: 'every slot holds a live run' })
+  expect(loopOf(PLANNING, { isLive: false }).now).toBe(null)
+})
+
+test('the step in flight names the log to read', () => {
+  expect(liveStepOf(progress(PLANNING))).toEqual({ kind: 'plan', name: 'plan-3' })
+  expect(liveStepOf(progress(CHECKING))).toEqual({ kind: 'check', name: 'shelf' })
+  expect(liveStepOf(progress(ROUND_1))).toBe(null)
+})
+
+// ---------- the whole page ----------
+
+test('the whole page opens the card: the slice of how many, the checks of all, and what is ahead', () => {
+  const rows = draw(PLANNING, { page: PAGE })
+  expect(rows[0]?.startsWith('◐ build loop   ')).toBe(true)
+  expect(rows[2]).toMatch(/^slice 1 of 5 +30 of 200 checks · 15%$/)
+  expect(rows[3]?.length).toBe(72)
+  expect(rows[3]?.split(' ').length).toBe(5)
+  expect(rows[4]).toBe('ahead  labels 12 · search 60 · basket 88 · till')
+  expect(rows[6]).toMatch(/^shelf {2}30 of 40 checks +1 finding open/)
+  for (const width of [44, 60, 96]) expect(draw(PLANNING, { page: PAGE }, width).every(r => r.length <= width)).toBe(true)
+})
+
+test('a finished slice counts whole, and slices this launch does not build say so', () => {
+  const later: [number, string][] = [...ROUND_1, [80, 'check: labels started'], [82, 'check: labels exited 1: labels: 0 differences, 12 not built'], [82, 'stage: plan-2 started']]
+  expect(draw(later, { page: PAGE })[2]).toMatch(/^slice 2 of 5 +40 of 200 checks · 20%$/)
+  expect(draw(PLANNING, { page: PAGE, launch: ['shelf'] })[4]).toBe('after this launch  labels 12 · search 60 · basket 88 · till')
+  expect(draw(PLANNING, { page: PAGE, launch: ['shelf', 'labels'] }).slice(4, 6)).toEqual(['ahead  labels 12', 'after this launch  search 60 · basket 88 · till'])
+})
+
+test('the share of the page rounds, and reads 100% only when every check passes', () => {
+  const page = (count: number) => [{ name: 'shelf', count: 40 }, { name: 'labels', count }]
+  expect(draw(PLANNING, { page: page(297) })[2]).toMatch(/ 30 of 337 checks · 9%$/)
+  const clean: [number, string][] = [...ROUND_1.slice(0, 13), [80, 'round: shelf 1: 40 rows closed, 0 rows and 0 findings left ($25.00), origin/main aaa..bbb']].map(([m, l]) => [m as number, (l as string).replace('39 not built', '0 not built')])
+  expect(draw(clean, { page: [{ name: 'shelf', count: 40 }] })[2]).toMatch(/ 40 of 40 checks · 100%$/)
+})
+
+test('a page with no counts still says which slice of how many', () => {
+  const rows = draw(PLANNING, { page: PAGE.map(s => ({ ...s, count: null })) })
+  expect(rows[2]).toBe('slice 1 of 5')
+})
+
+test('bar cells add up to the width, and the smallest slice keeps one', () => {
+  expect(barCells([40, 12, 60, 88, null], 68).reduce((a, b) => a + b, 0)).toBe(68)
+  expect(Math.min(...barCells([1000, 1, null], 20))).toBe(1)
+})
+
+test('the slices and the launch are read by shape', () => {
+  expect(pageSlices('[{"name":"shelf","count":40},{"name":"till","count":0}]')).toEqual([{ name: 'shelf', count: 40 }, { name: 'till', count: null }])
+  expect(pageSlices('[]')).toBe(null)
+  expect(pageSlices('x')).toBe(null)
+  expect(launchSlices('bash /src/scripts/pageloop.sh shelf labels\n', PAGE)).toEqual(['shelf', 'labels'])
+  expect(launchSlices('7\n', PAGE)).toBe(null)
 })

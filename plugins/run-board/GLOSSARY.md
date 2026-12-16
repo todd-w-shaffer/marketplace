@@ -88,6 +88,10 @@ One part of the page, with its own design check. The loop works on the newest sl
 **Round**:
 One plan, build, check and review of a slice. It is done once the loop writes its `round:` line.
 
+**Phase**:
+What a live build loop is in: building, while a sitting runs, or between sittings, while the loop itself tests, reviews, plans or waits.
+_Avoid_: stage (one step of a round)
+
 **Checks**:
 The slice's rows in its design check. The total is the first failing count the slice ever had, across launches; a count that holds `differences` is no count of rows.
 

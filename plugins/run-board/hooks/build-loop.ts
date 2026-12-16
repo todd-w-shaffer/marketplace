@@ -1,8 +1,8 @@
 // The build loop: what the loop's folder says, and the rows its card draws.
 // The contract is the header of scripts/pageloop.sh in the shootsfilm repo.
 // Everything here is pure; register.tsx reads the files and paints the rows.
-import type { BuildLoop, BuildRound, BuildStage, BuildStageKind } from '../types'
-import { clipLabel, dollars, hoursMinutes, isObject, lineTimes, loopCostOf, medianOf, money, runStartedMs } from './board'
+import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind } from '../types'
+import { clipLabel, dollars, hoursMinutes, isObject, lineTimes, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
 import { sittingOf } from './run-name'
 
 /** How long a live stage's log can go unwritten before its stage reads as quiet. */
@@ -45,6 +45,27 @@ export function newestParked(names: readonly string[]): string | null {
 export function hungLine(log: string): string | null {
   const last = log.split('\n').map(l => l.trim()).filter(l => l !== '').at(-1) ?? ''
   return last.includes('stays open') ? last.replace(/^probe: /, '') : null
+}
+
+/** The page's slices in build order, as register.tsx's script prints them, or null. A slice with no check of its own has no count. */
+export function pageSlices(text: string): BuildSlice[] | null {
+  const slices = (jsonList(text) ?? []).flatMap(s => (typeof s.name === 'string' ? [{ name: s.name, count: typeof s.count === 'number' && s.count > 0 ? s.count : null }] : []))
+  return slices.length === 0 ? null : slices
+}
+
+/** The slices a launch named, from its process's command line, or null when that names none. */
+export function launchSlices(command: string, page: readonly BuildSlice[]): string[] | null {
+  const words = (/pageloop\.sh\s+(.*)/.exec(command)?.[1] ?? '').split(/\s+/)
+  const named = words.filter(w => page.some(s => s.name === w))
+  return named.length === 0 ? null : named
+}
+
+/** How far a check's tests are, from its log: `Running 8 tests`, then a line per test that ended. */
+function testsOf(log: string): { done: number; of: number; failing: number; text: string } | null {
+  const of = Number(/^Running (\d+) tests?/m.exec(log)?.[1] ?? 0)
+  if (of === 0) return null
+  const ended = [...log.matchAll(/^\s*([✓✘])\s+\d+ \[[^\]]+\] › \S+ › (.+?)(?: \([^()]*\))?\s*$/gm)]
+  return { done: Math.min(of, ended.length), of, failing: ended.filter(m => m[1] === '✘').length, text: ended.at(-1)?.[2] ?? '' }
 }
 
 // ---------- the progress file ----------
@@ -157,6 +178,46 @@ const nameOf = (brief: string): { name: string; sitting: string } => {
   return { name: slug === '' ? sitting : slug.replaceAll('-', ' '), sitting }
 }
 
+/** The step in flight, the check of the design check itself included, or null between steps. `name` starts its log's name. */
+export type LiveStep = { kind: BuildStageKind; name: string }
+
+function openStepOf(lines: readonly Line[]): LiveStep | null {
+  let open: LiveStep | null = null
+  for (const { text } of lines) {
+    const m = /^(check|stage|autopilot): (\S+) (started$|exited )/.exec(text)
+    const held = /^waiting: (\S+\.md) is queued or running$/.exec(text)
+    if (held !== null) open = { kind: 'build', name: held[1] ?? '' }
+    else if (m !== null) {
+      const name = m[2] ?? ''
+      const kind = m[1] === 'check' ? 'check' : m[1] === 'autopilot' ? 'build' : name.startsWith('review-') ? 'review' : 'plan'
+      open = m[3] === 'started' ? { kind, name } : null
+    } else if (/^(waiting|round|finished): /.test(text)) open = null
+  }
+  return open
+}
+
+/** `openStepOf` a progress file, for the reader to pick the step's log. */
+export const liveStepOf = (progress: string): LiveStep | null => openStepOf(linesOf(progress, 0))
+
+/** What a live loop does this second, or null while a sitting builds, whose own card shows it. */
+function nowOf(lines: readonly Line[], input: BuildLoopInput): BuildNow | null {
+  const said = (label: string, text: string): BuildNow => ({ label, done: null, of: null, failing: 0, text })
+  const open = openStepOf(lines)
+  const last = lines.at(-1)?.text
+  if (open?.kind === 'build') return null
+  if (open?.kind === 'check') {
+    const label = open.name === 'self' ? 'testing the check itself' : 'testing'
+    const tests = testsOf(input.checkLog ?? '')
+    return tests === null ? said(label, 'starting up') : { label, ...tests, text: tests.text === '' ? 'starting up' : tests.text }
+  }
+  if (open !== null) return said(open.kind === 'plan' ? 'planning' : 'reviewing', input.tool === null || input.tool === '' ? 'no action logged yet' : input.tool)
+  if (last === undefined) return said('starting', 'getting its worktree ready')
+  if (last.startsWith('waiting: ')) return said('waiting', last.slice('waiting: '.length))
+  const ended = /^(check|stage|autopilot): (\S+) exited /.exec(last)
+  const step = ended === null ? 'round' : ended[1] === 'autopilot' ? 'build' : ended[1] === 'check' ? 'check' : (ended[2] ?? '').replace(/-\d+$/, '')
+  return said('between steps', `${step} done, getting the next step ready`)
+}
+
 /** What register.tsx read for one run folder. A part it could not read is null. */
 export type BuildLoopInput = {
   /** The run folder's name. */
@@ -167,8 +228,14 @@ export type BuildLoopInput = {
   /** Whether the lock names a live process and this is the newest run. */
   isLive: boolean
   now: number
-  /** BUILD_SLICES. */
-  order: readonly string[] | null
+  /** Every slice of the page, in build order. */
+  page: readonly BuildSlice[] | null
+  /** The slices this launch was given. */
+  launch: readonly string[] | null
+  /** The lines of the live check's log that `testsOf` reads. */
+  checkLog: string | null
+  /** The live plan's or review's newest tool call. */
+  tool: string | null
   findings: number | null
   questions: readonly string[] | null
   /** The run folder's files' mtimes by name. */
@@ -213,7 +280,11 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
 
   // The earlier rounds' times of each stage, and the stages of the round in flight.
   const earlier = [...before, lines].flatMap(ls => roundsOf(ls).done.flatMap(r => chainOf(segmentOf(r.lines).spans)))
-  const guess = (kind: BuildStageKind): number | null => medianOf(earlier.flatMap(s => (s.kind === kind && s.endMs !== null ? [s.endMs - s.startMs] : [])))
+  const guess = (kind: BuildStageKind): number | null => {
+    const times = earlier.flatMap(s => (s.kind === kind && s.endMs !== null ? [s.endMs - s.startMs] : []))
+    // A row not built fails at once, so a check slows as rows pass, and the newest one says most.
+    return kind === 'check' ? (times.at(-1) ?? null) : medianOf(times)
+  }
   const { spans, brief } = segmentOf(rest)
   const chain = chainOf(spans)
   const reached = Math.max(-1, ...chain.map(s => CHAIN.indexOf(s.kind)))
@@ -222,17 +293,21 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
   const isOver = state === 'finished'
   const open = spans.at(-1)
   const live = open !== undefined && open.endMs === null && state === 'running' ? open : null
+  const n = (done.at(-1)?.round.n ?? 0) + 1
+  const doing = state === 'running' ? nowOf(lines, input) : null
+  // A live check is measured by its own pace.
+  const liveGuess = (s: Span): number | null =>
+    s.kind !== 'check' ? guess(s.kind) : doing?.of == null || !doing.done ? null : ((now - s.startMs) / doing.done) * doing.of
   const stages: BuildStage[] =
     isOver || spans.length === 0
       ? []
       : [
-          ...spans.map((s): BuildStage => ({ kind: s.kind, state: s === live ? 'live' : 'done', ms: s.endMs === null ? null : s.endMs - s.startMs, guessMs: guess(s.kind) })),
+          ...spans.map((s): BuildStage => ({ kind: s.kind, state: s === live ? 'live' : 'done', ms: s.endMs === null ? null : s.endMs - s.startMs, guessMs: s === live ? liveGuess(s) : guess(s.kind) })),
           ...(isRecheck ? [] : CHAIN.slice(reached + 1)).map((kind): BuildStage => ({ kind, state: 'todo', ms: null, guessMs: guess(kind) })),
         ]
   const built = brief === null ? null : nameOf(brief)
   const doneCost = loopCostOf(done.flatMap(r => r.lines).map(l => l.text).join('\n'))
   const cost = loopCostOf(lines.map(l => l.text).join('\n'))
-  const at = (input.order ?? []).indexOf(slice)
 
   const logAt = live?.log == null ? null : Object.entries(input.logs).reduce<number | null>((m, [name, ms]) => (live.log?.test(name) === true ? Math.max(m ?? 0, ms) : m), null)
   const last = lines.at(-1)
@@ -249,7 +324,7 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
       isOver || spans.length === 0
         ? null
         : {
-            n: (done.at(-1)?.round.n ?? 0) + 1,
+            n,
             name: built?.name ?? (chain.length > 0 ? 'planning' : open?.kind === 'review' ? 'reviewing' : 'checking'),
             sitting: built?.sitting ?? null,
             startedMs: sinceMs,
@@ -258,7 +333,9 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
     stages,
     stageSinceMs: live?.startMs ?? null,
     cost,
-    next: at === -1 ? [] : (input.order ?? []).slice(at + 1),
+    now: doing,
+    page: input.page === null || !input.page.some(s => s.name === slice) ? null : [...input.page],
+    launch: input.launch === null ? null : [...input.launch],
     findings: input.findings,
     questions: input.questions === null ? null : [...input.questions],
     quietSinceMs: logAt !== null && now - logAt >= QUIET_MS ? logAt : null,
@@ -270,7 +347,9 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
 // ---------- the card ----------
 
 /** What a span of a row means; register.tsx gives each its colour. `inside` is a name on its own step. */
-export type LoopTone = 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours'
+export type LoopTone = 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours' | 'between' | BandTone
+/** A band's words on its own ground, across the card. */
+export type BandTone = 'bandBuilding' | 'bandBetween' | 'bandHung'
 export type LoopSpan = { text: string; tone: LoopTone; bold?: boolean }
 /** One line of the card: `right` ends at the card's edge. */
 export type LoopRow = { left: LoopSpan[]; right?: LoopSpan[] }
@@ -339,14 +418,108 @@ function stepCells(name: string, from: number, to: number, width: number): LoopS
 type Figures = { closed: string; left: string; time: string; cost: string }
 const closedText = (n: number): string => (n === 0 ? '·' : String(n))
 
-/** The slices to come, as many named as `room` holds, or none. */
-function nextWords(next: readonly string[], lead: string, named: number, room: number): string {
-  for (let n = Math.min(named, next.length); n > 0; n--) {
-    const more = next.length - n
-    const words = ` ${lead} ${next.slice(0, n).join(' · ')}${more === 0 ? '' : ` +${more}`}`
-    if (words.length <= room) return words
+/** Cells for each slice on a bar of `width` cells: by its count, one at least. */
+export function barCells(counts: readonly (number | null)[], width: number): number[] {
+  const sum = counts.reduce<number>((n, c) => n + (c ?? 0), 0)
+  const spare = Math.max(0, width - counts.length)
+  const exact = counts.map(c => (sum === 0 ? spare / counts.length : (spare * (c ?? 0)) / sum))
+  const cells = exact.map(x => 1 + Math.floor(x))
+  const short = Math.max(0, spare - exact.reduce((n, x) => n + Math.floor(x), 0))
+  const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((p, q) => q[0] - p[0])
+  for (const [, i] of order.slice(0, short)) cells[i] = (cells[i] ?? 0) + 1
+  return cells
+}
+
+/** `items` after a label, wrapped between items, each later line under the first item. */
+function listRows(label: string, items: readonly string[], width: number): LoopRow[] {
+  const lines: string[] = []
+  for (const item of items) {
+    const last = lines.at(-1)
+    if (last !== undefined && label.length + 2 + last.length + 3 + item.length <= width) lines[lines.length - 1] = `${last} · ${item}`
+    else lines.push(item)
   }
-  return ''
+  return lines.map((line, i) => ({ left: [span((i === 0 ? label : '').padEnd(label.length + 2), 'dim'), span(line, 'faint')] }))
+}
+
+/** The whole page: which slice of how many, every slice on one bar, and the slices to come. */
+function pageRows(loop: BuildLoop, width: number): LoopRow[] {
+  const page = loop.page ?? []
+  const at = page.findIndex(s => s.name === loop.slice)
+  if (at === -1) return []
+  // A slice's own check counts it once it has run.
+  const counts = page.map((s, i) => (i === at && s.count !== null ? (loop.total ?? s.count) : s.count))
+  const add = (xs: readonly (number | null)[]): number => xs.reduce<number>((n, c) => n + (c ?? 0), 0)
+  const own = counts[at] ?? null
+  const passed = loop.total === null || loop.left === null ? 0 : loop.total - loop.left
+  const [sum, done] = [add(counts), add(counts.slice(0, at)) + (own === null ? 0 : passed)]
+  const cells = barCells(counts, width - (page.length - 1))
+  const bar = cells.flatMap((size, i): LoopSpan[] => {
+    const space = i === 0 ? [] : [gap(1)]
+    if (i !== at) return [...space, i < at ? span('⣿'.repeat(size), 'closed') : span('⣀'.repeat(size), 'line')]
+    const part = loop.total === null || loop.total === 0 ? 0 : passed / loop.total
+    const dots = part === 0 ? 0 : part === 1 ? size * 2 : Math.max(1, Math.min(size * 2 - 1, Math.round(part * size * 2)))
+    const full = `${'⣿'.repeat(Math.floor(dots / 2))}${dots % 2 === 1 ? '⡇' : ''}`
+    return [...space, span(full, 'closed'), span('⣀'.repeat(size - full.length), loop.state === 'running' ? 'live' : 'line')]
+  })
+  const ahead = page.slice(at + 1)
+  const words = (xs: readonly BuildSlice[]): string[] => xs.map(s => (s.count === null ? s.name : `${s.name} ${s.count}`))
+  const isNow = (s: BuildSlice): boolean => loop.launch === null || loop.launch.includes(s.name)
+  const left = [span(`slice ${at + 1}`, 'text', true), span(` of ${page.length}`, 'sub')]
+  return [
+    sum === 0 ? { left } : { left, right: [span(String(done), 'closed', true), span(` of ${sum} checks`, 'sub'), span(' · ', 'dim'), span(`${done === sum ? 100 : Math.min(99, Math.round((done / sum) * 100))}%`, 'text')] },
+    { left: bar },
+    ...listRows('ahead', words(ahead.filter(isNow)), width),
+    ...listRows('after this launch', words(ahead.filter(s => !isNow(s))), width),
+  ]
+}
+
+/**
+ * Which of its two phases a live loop is in, each with its own look: `building` while a sitting runs, on its own
+ * card, and `between` while the loop itself tests, reviews, plans or waits. Null once it ended.
+ */
+export const loopPhase = (loop: BuildLoop): 'building' | 'between' | null => (loop.state !== 'running' ? null : loop.now === null ? 'building' : 'between')
+
+/** The phase's band: one row for a build, three for the loop's own work, so each reads from across a room. */
+function bandRows(loop: BuildLoop, width: number): LoopRow[] {
+  const phase = loopPhase(loop)
+  if (phase === null) return []
+  const isHung = loop.hung !== null
+  const tone: BandTone = isHung ? 'bandHung' : phase === 'building' ? 'bandBuilding' : 'bandBetween'
+  const round = loop.live === null ? '' : `round ${loop.live.n}`
+  const names = phase === 'building' ? [loop.live?.sitting ?? '', loop.live?.name ?? ''] : [round]
+  const word = isHung ? 'CHECK HUNG' : phase === 'building' ? 'BUILDING' : (loop.now?.label ?? '').toUpperCase()
+  const row = (text: string, isBold = false): LoopRow => ({ left: [span(clipLabel(text, width), tone, isBold)] })
+  const words = row(`  ${[word, ...names].filter(w => w !== '').join('  ')}`, true)
+  return phase === 'building' ? [BLANK, words] : [BLANK, row(''), words, row('')]
+}
+
+/** What the loop does this second, under its band: big numerals, a check's tests on a tall bar, and the newest action. */
+function nowRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
+  const doing = loop.now
+  if (doing === null || loop.hung !== null) return []
+  const sinceMs = loop.stageSinceMs ?? loop.lastLogged?.ms ?? loop.startedMs
+  const elapsedMs = Math.max(0, now - sinceMs)
+  const minutes = (ms: number): string => String(Math.round(ms / 60_000))
+  const tiles: { value: string; label: string; tone: LoopTone }[] = []
+  const bar: LoopRow[] = []
+  if (doing.of !== null && doing.done !== null) {
+    const { done, of } = doing
+    tiles.push({ value: String(done), label: `of ${of} tests`, tone: 'between' }, { value: String(doing.failing), label: 'failing', tone: doing.failing === 0 ? 'line' : 'warn' })
+    if (done > 0 && done < of) tiles.push({ value: minutes(Math.max(60_000, (elapsedMs / done) * (of - done))), label: '~min left', tone: 'sub' })
+    const full = Math.round((done / of) * width)
+    const row: LoopRow = { left: [span('⣿'.repeat(full), 'between'), span('⣀'.repeat(width - full), 'line')] }
+    bar.push({ left: [span('⣿'.repeat(full), 'between'), gap(width - full)] }, row)
+  } else tiles.push({ value: String(Math.floor(elapsedMs / 60_000)), label: 'minutes', tone: 'between' })
+  const faces = tiles.map(t => ({ ...tileFace(t.value, t.label), tone: t.tone }))
+  const across = (of: (f: (typeof faces)[number]) => LoopSpan): LoopRow => ({ left: faces.flatMap((f, i) => [...(i === 0 ? [] : [gap(4)]), of(f)]) })
+  return [
+    BLANK,
+    across(f => span(f.top, f.tone)),
+    across(f => span(f.bottom, f.tone)),
+    across(f => span(f.label, 'faint')),
+    ...(bar.length === 0 ? [] : [BLANK, ...bar]),
+    { left: [span(clipLabel(doing.text, width).trimEnd(), 'sub')] },
+  ]
 }
 
 function headRow(loop: BuildLoop, now: number, width: number, isWide: boolean): LoopRow {
@@ -365,10 +538,11 @@ function headRow(loop: BuildLoop, now: number, width: number, isWide: boolean): 
   }
   right.push(total, dot, cost)
   const title = [mark, span(' ', 'dim'), span('build loop', 'text', true)]
+  // The whole page's rows name the slice themselves.
+  const name = loop.page === null ? loop.slice : ''
   const room = width - lengthOf(title) - lengthOf(right) - 2
-  const slice = loop.slice === '' || room < 3 ? '' : ` ${clipLabel(loop.slice, Math.min(loop.slice.length, room - 1)).trimEnd()}`
-  const next = !isWide || isDown ? '' : nextWords(loop.next, loop.state === 'finished' ? 'next' : 'then', loop.state === 'finished' ? 1 : 2, room - slice.length)
-  return { left: [...title, span(slice, 'sub'), span(next, 'dim')].filter(s => s.text !== ''), right }
+  const slice = name === '' || room < 3 ? '' : ` ${clipLabel(name, Math.min(name.length, room - 1)).trimEnd()}`
+  return { left: [...title, span(slice, 'sub')].filter(s => s.text !== ''), right }
 }
 
 /** `30 of 40 checks`, or `40 checks` while the count passed is unknown. */
@@ -423,8 +597,10 @@ function reasonRows(text: string, tone: LoopTone, width: number): LoopRow[] {
 /** The card's lines in `width` cells: the count, what is open, a step per round, and the stages of the round in flight. */
 export function buildLoopRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
   const isWide = width >= WIDE_CELLS
-  const rows: LoopRow[] = [headRow(loop, now, width, isWide)]
-  const count = countSpans(loop)
+  const rows: LoopRow[] = [headRow(loop, now, width, isWide), ...bandRows(loop, width), ...nowRows(loop, now, width)]
+  const count = [...(loop.page === null ? [] : [span(`${loop.slice}  `, 'text')]), ...countSpans(loop)]
+  const whole = pageRows(loop, width)
+  if (whole.length > 0) rows.push(BLANK, ...whole)
   const open = openSpans(loop)
   const { total, left } = loop
 
@@ -500,8 +676,6 @@ export function buildLoopRows(loop: BuildLoop, now: number, width: number): Loop
   if (loop.state === 'running') {
     if (loop.stages.length > 0) rows.push(stageRow(loop, now, width, isWide))
     if (loop.hung !== null) rows.push(...reasonRows(loop.hung, 'warn', width))
-    // Between stages the loop waits for production's deploy, or for a slot.
-    else if (loop.stages.length === 0 && loop.lastLogged?.text.startsWith('waiting: ') === true) rows.push(...reasonRows(loop.lastLogged.text, 'faint', width))
   } else if (loop.state === 'gone') {
     rows.push(...reasonRows('loop gone, no finished line', 'text', width))
     if (loop.lastLogged !== null) {

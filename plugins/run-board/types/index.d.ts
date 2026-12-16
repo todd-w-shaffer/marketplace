@@ -190,11 +190,17 @@ export type Loop = {
 /** A stage of a build loop's round. */
 export type BuildStageKind = 'check' | 'plan' | 'build' | 'review'
 
-/** `ms` is a done stage's time, and `guessMs` the median of the stage over earlier rounds, or null with none. */
+/** `ms` is a done stage's time, and `guessMs` what the stage should take: its median over earlier rounds, the last one's for a check, a live check's by its own pace, or null with nothing to go by. */
 export type BuildStage = { kind: BuildStageKind; state: PhaseState; ms: number | null; guessMs: number | null }
 
 /** A finished round, from its `round:` line; `name` is its brief's slug in words. */
 export type BuildRound = { n: number; name: string; closed: number; left: number; ms: number; cost: number }
+
+/** A slice of the page and how many checks it holds, or null when it has none of its own. */
+export type BuildSlice = { name: string; count: number | null }
+
+/** A live loop's step: `done` of `of` tests for a check, else null; `text` is the newest thing it did. */
+export type BuildNow = { label: string; done: number | null; of: number | null; failing: number; text: string }
 
 /** The newest run of the build loop, live or ended, as its card draws it. */
 export type BuildLoop = {
@@ -219,8 +225,12 @@ export type BuildLoop = {
   stageSinceMs: number | null
   /** The loop's spend, a sitting's only once its run ends. */
   cost: number
-  /** The slices after this one; empty when the order could not be read. */
-  next: string[]
+  /** What it does this second; null while a sitting builds, whose card shows it, and once the loop ended. */
+  now: BuildNow | null
+  /** Every slice of the page in build order, or null when it could not be read or does not hold `slice`. */
+  page: BuildSlice[] | null
+  /** The slices this launch was given, or null when unknown. */
+  launch: string[] | null
   /** The open findings, or null when they could not be read. */
   findings: number | null
   /** The questions parked for Todd, or null when they could not be read. */

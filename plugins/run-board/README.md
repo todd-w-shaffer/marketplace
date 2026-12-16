@@ -56,26 +56,38 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 - **The architecture loop.** While `scripts/archloop.sh` holds its lock, a card and the hint line show the loop's stage,
   `◐ loop review p1 14m`, and a fix run that is one of the loop's landings is tagged
   `(loop)`. The loop's spend counts toward the cost in flight.
-- **The build loop.** One card for the newest run of `scripts/pageloop.sh`, which builds a slice of a page round by
-  round. It stays after the loop ends, and puts nothing on the hint line:
+- **The build loop.** One card for the newest run of `scripts/pageloop.sh`, which builds a page slice by slice, a
+  sitting per round. It stays after the loop ends, and puts nothing on the hint line. A live loop is in one of two
+  phases, told apart by colour from across a room:
+  - **Building**, peach: one band, `BUILDING  S9102  brass hooks`. The sitting's own card shows its work.
+  - **Between sittings**, blue: a tall band, `TESTING`, `REVIEWING`, `PLANNING`, `WAITING`, `STARTING` or `BETWEEN STEPS`, over big
+    numerals. A check shows its tests done, how many fail, the minutes left at its own pace, a tall bar and the last
+    test to end; a plan or review shows its minutes and its newest tool call. The loop counts as one in the header's running.
+
+  Under the band stand the whole page, then the slice's rounds:
 
   ```
-  ◐ build loop shelf then labels · search +2           6m · 3h20m · $62.25
+  slice 1 of 5                                     30 of 200 checks · 15%
+  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⣀⣀⣀ ⣀⣀⣀⣀⣀ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ ⣀
+  ahead  labels 12 · search 60 · basket 88 · till
 
-  30 of 40 checks                    1 finding open · nothing waits on you
+  shelf  30 of 40 checks             1 finding open · nothing waits on you
 
      round                                       closed  left   time  cost
     1 ⣿ oak planks                                    1    39  1h20m   $25
     2   brass hooks ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇               29    10  1h54m   $36
   ▸ 3                        planning ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀      ·    10     6m    $1
-     └─● plan   ○ build ~1h10m   ○ check ~3m   ○ review ~15m
+     └─● plan   ○ build ~1h10m   ○ check ~4m   ○ review ~15m
   ```
+
+  Each block of the page's bar is a slice, as wide as its checks. A slice that only runs the others' checks again has no
+  number. Slices the loop was not launched with read `after this launch`.
 
   Each round is a step from where the last one stopped, under its brief's name. The total is the first failing count the
   slice ever had, so a relaunch opens on an `earlier launches` step. The count and the steps move only when a round ends.
-  The joint row holds the round in flight: stages done with their time, the live one, and those to come with the median
-  of earlier rounds after a `~`, or no guess with no earlier round. The header's times are the live stage's, red past
-  its median, then the loop's. A check, plan or review whose log has been silent for 5 minutes reads `quiet 6m`. Only a
+  The joint row holds the round in flight: stages done with their time, the live one, and those to come with a guess
+  after a `~`: the median of earlier rounds, the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. The header's times are the live stage's, red past
+  its guess, then the loop's. A check, plan or review whose log has been silent for 5 minutes reads `quiet 6m`. Only a
   check log whose last line says a wait `stays open` reads `check hung`, with that line. A question the loop parked shows
   whole in red and counts in the header's yours. The sitting a round builds keeps its own card, tagged `(build loop)`, and its spend joins
   the loop's total once its run ends. A loop that ended shows `finished` or `stopped` with its reason, and one whose
@@ -250,9 +262,10 @@ exits, so the stage in flight is the newest session log or landing output: `p1/r
 `landing 01`. It never reads a session log, which can pass the 4 MiB read cap.
 
 For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, each run
-directory's `progress`, and the newest real run's `findings-<slice>.json`, highest `parked-<n>.json`, file times and the
-end of its newest check log. A run that closed no round and is not live, such as a dry run, is skipped. The slices to
-come are `BUILD_SLICES` in `<main>/scripts/lib/your-page-clicks.mjs`, read with `node` once per mtime. A file that is
+directory's `progress`, and the newest real run's `findings-<slice>.json`, highest `parked-<n>.json`, file times, the
+live check's test lines and last line, and the end of the live plan's or review's log. The slices a launch was given come from its process's command line. A run that closed no round and is not live, such as a dry run, is skipped. The page's
+slices are `BUILD_SLICES` in `<main>/scripts/lib/your-page-clicks.mjs`, and their checks the titles
+`your-page-titles.mjs` gives the rows of `<main>/docs/your-page-clicks.md`, read with `node` once per mtimes. A file that is
 missing costs its own part of the card, and a line still being written waits for the next poll. The header of
 `scripts/pageloop.sh` states each file and line.
 

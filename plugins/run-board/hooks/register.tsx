@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BlockKind, Board, BriefCost, BuildLoop, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
+import type { BlockKind, Board, BriefCost, BuildLoop, BuildSlice, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
 import {
   clipLabel,
   epicCellsShown,
@@ -76,7 +76,7 @@ import {
   laneRows,
   nowCell,
 } from './board'
-import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, newestParked, openFindings, parkedQuestions } from './build-loop'
+import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
@@ -120,7 +120,7 @@ const CARD = {
   paddingX: 1,
 } as const
 
-// Each tone of the build loop's card. A name on its own step is mantle on the step's green.
+// Each tone of the build loop's card. Peach is a build, as it is on a run's card, and blue the loop's own work.
 const LOOP_COLOR: Record<LoopTone, string> = {
   text: F.text,
   sub: F.subtext0,
@@ -135,7 +135,13 @@ const LOOP_COLOR: Record<LoopTone, string> = {
   warn: F.yellow,
   stop: F.red,
   yours: F.red,
+  between: F.sapphire,
+  bandBuilding: F.mantle,
+  bandBetween: F.mantle,
+  bandHung: F.mantle,
 }
+// The grounds behind the words that sit on one: a step's green, and each phase's band.
+const LOOP_GROUND: Partial<Record<LoopTone, string>> = { inside: F.green, bandBuilding: F.peach, bandBetween: F.sapphire, bandHung: F.yellow }
 
 // Each lane's colour, on its card's pill.
 const LANE_COLOR: Record<string, string> = { epic: F.pink, fix: F.teal }
@@ -207,7 +213,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-20' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-21' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -261,20 +267,30 @@ async function readLoop($: EngineInterface, dir: string): Promise<Loop | null> {
   return buildLoop(name, files, progress, await $.clock.now())
 }
 
-// The build slices in their order, under the mtime of the file that names them.
-const sliceCache = new Map<string, { key: string; value: string[] }>()
-const sliceReads = new Map<string, Promise<string[] | null>>()
+// The page's slices, under the mtimes of the files they are read from.
+const sliceCache = new Map<string, { key: string; value: BuildSlice[] }>()
+const sliceReads = new Map<string, Promise<BuildSlice[] | null>>()
+// BUILD_SLICES in order, each with the checks its click rows make. Counts that cannot be read leave the names.
+const SLICES_SCRIPT = `
+const [lib, list] = process.argv.slice(1)
+const { BUILD_SLICES, parseClicks } = await import(lib + '/your-page-clicks.mjs')
+let count = () => null
+try {
+  const { readFileSync } = await import('node:fs')
+  const { rowTitlesOf } = await import(lib + '/your-page-titles.mjs')
+  const rows = parseClicks(readFileSync(list, 'utf8'))
+  count = name => rowTitlesOf(rows.filter(r => r.slice === name)).length
+} catch {}
+console.log(JSON.stringify(BUILD_SLICES.map(name => ({ name, count: count(name) }))))`
 
-/** BUILD_SLICES as the main checkout's your-page-clicks.mjs exports it, or null when it could not be read. */
-async function readSliceOrder($: EngineInterface, ls: Listings, main: string): Promise<string[] | null> {
-  const dir = `${main}/scripts/lib`
-  const mtimeMs = await mtimeOf(ls, dir, 'your-page-clicks.mjs')
-  if (mtimeMs === null) return null
-  const script = 'const { BUILD_SLICES } = await import(process.argv[1]); console.log(BUILD_SLICES.join("\\n"))'
-  return cachedRead(sliceCache, sliceReads, dir, `${dir}#${mtimeMs}`, async () => {
-    const r = await $.process.run(['node', '--input-type=module', '-e', script, `${dir}/your-page-clicks.mjs`], { cwd: main, timeoutMs: 10000 })
-    const slices = r.stdout.split('\n').map(l => l.trim()).filter(l => l !== '')
-    return r.exitCode === 0 && slices.length > 0 ? slices : null
+/** The page's slices from the main checkout, or null when they could not be read. */
+async function readPage($: EngineInterface, ls: Listings, main: string): Promise<BuildSlice[] | null> {
+  const lib = `${main}/scripts/lib`
+  const owners = await Promise.all([mtimeOf(ls, lib, 'your-page-clicks.mjs'), mtimeOf(ls, lib, 'your-page-titles.mjs'), mtimeOf(ls, `${main}/docs`, 'your-page-clicks.md')])
+  if (owners[0] === null) return null
+  return cachedRead(sliceCache, sliceReads, main, JSON.stringify([main, ...owners]), async () => {
+    const r = await $.process.run(['node', '--input-type=module', '-e', SLICES_SCRIPT, lib, `${main}/docs/your-page-clicks.md`], { cwd: main, timeoutMs: 10000 })
+    return r.exitCode === 0 ? pageSlices(r.stdout) : null
   })
 }
 
@@ -290,29 +306,31 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
   const pid = Number((await $.fs.read(`${dir}/.lock/pid`).catch(() => '')).trim())
   const isLocked = Number.isInteger(pid) && pid > 0 && (await alivePids($, [pid]).catch(() => new Set<number>())).has(pid)
   const texts = await Promise.all(names.map(name => $.fs.read(`${dir}/${name}/progress`).catch(() => '')))
-  const order = await readSliceOrder($, ls, sources.main)
+  const page = await readPage($, ls, sources.main)
+  const output = (argv: string[]): Promise<string | null> =>
+    $.process.run(argv, { timeoutMs: 5000 }).then(r => (r.exitCode === 0 ? r.stdout : null)).catch(() => null)
+  const launch = !isLocked || page === null ? null : launchSlices((await output(['ps', '-o', 'command=', '-p', String(pid)])) ?? '', page)
   const now = await $.clock.now()
   for (const [i, name] of names.entries()) {
     const progress = texts[i] ?? ''
     const isLive = isLocked && i === 0
-    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, order, findings: null, questions: null, logs: {}, hung: null }
+    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, questions: null, logs: {}, hung: null }
     if (buildLoopOf(input) === null) continue
     const run = `${dir}/${name}`
     const files = await ls(run)
     const parked = newestParked([...files.keys()])
     const checkLog = [...files].filter(([n]) => /^check-.+\.log$/.test(n)).sort((a, b) => b[1] - a[1])[0]?.[0]
-    const [findings, questions, hung] = await Promise.all([
+    const step = isLive ? liveStepOf(progress) : null
+    const isCheck = step?.kind === 'check' && checkLog?.startsWith(`check-${step.name}-`) === true
+    const [findings, questions, tail, tests, tool] = await Promise.all([
       $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(openFindings).catch(() => null),
       // A run with no parked file yet has parked nothing.
       parked === null ? [] : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
-      !isLive || checkLog === undefined
-        ? null
-        : $.process
-            .run(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`], { timeoutMs: 5000 })
-            .then(r => (r.exitCode === 0 ? hungLine(r.stdout) : null))
-            .catch(() => null),
+      isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
+      isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,
+      step?.kind === 'plan' || step?.kind === 'review' ? readLastTool($, `${run}/${step.name}.log`) : null,
     ])
-    return buildLoopOf({ ...input, findings, questions, logs: Object.fromEntries(files), hung })
+    return buildLoopOf({ ...input, findings, questions, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
   }
   return null
 }
@@ -1048,10 +1066,12 @@ export const register: Register = on => {
 
     // A question the build loop parked waits on Todd as a node marked `you` does.
     const yours = yoursOf(b) + (b.buildLoop?.questions?.length ?? 0)
+    // A live build loop with no sitting of its own in flight is at work itself, so it counts as one run.
+    const busy = b.running.length + (b.buildLoop?.state === 'running' && !b.running.some(r => r.sitting === b.buildLoop?.live?.sitting) ? 1 : 0)
     // The header's three figures as dot numerals, each in the colour its
     // section uses below; a zero fades to the to-come grey.
     const tiles: { value: string; label: string; color: string; isZero: boolean }[] = [
-      { value: String(b.running.length), label: 'running', color: F.peach, isZero: b.running.length === 0 },
+      { value: String(busy), label: 'running', color: F.peach, isZero: busy === 0 },
       { value: String(waitingOf(b).length), label: 'queued', color: F.blue, isZero: waitingOf(b).length === 0 },
       { value: String(yours), label: 'yours', color: F.red, isZero: yours === 0 },
     ]
@@ -1275,9 +1295,15 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
-    // The build loop's card, its border yellow for a hung check and red for a loop that stopped or is gone.
+    // The build loop's card, its border the phase's colour: yellow for a hung check, red for a loop that stopped or is gone.
+    const loopBorder = (l: BuildLoop): string => {
+      if (l.hung !== null) return F.yellow
+      if (l.state === 'stopped' || l.state === 'gone') return F.red
+      const phase = loopPhase(l)
+      return phase === 'building' ? F.peach : phase === 'between' ? F.sapphire : F.surface2
+    }
     const loopSpan = (s: LoopSpan) => (
-      <Text color={LOOP_COLOR[s.tone]} backgroundColor={s.tone === 'inside' ? F.green : undefined} bold={s.bold === true}>
+      <Text color={LOOP_COLOR[s.tone]} backgroundColor={LOOP_GROUND[s.tone]} bold={s.bold === true}>
         {s.text}
       </Text>
     )
@@ -1295,7 +1321,7 @@ export const register: Register = on => {
         </Box>
       )
     const buildLoopCard = (l: BuildLoop) => (
-      <Box {...CARD} borderColor={l.hung !== null ? F.yellow : l.state === 'stopped' || l.state === 'gone' ? F.red : F.surface2}>
+      <Box {...CARD} borderColor={loopBorder(l)}>
         {buildLoopRows(l, b.checkedAt, e.props.bodyColumns - 4).map(loopRow)}
       </Box>
     )
