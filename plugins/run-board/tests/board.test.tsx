@@ -12,7 +12,6 @@ import {
   agoShort,
   briefFiles,
   briefFacts,
-  briefKey,
   briefsRead,
   cycleBlobMap,
   lsTreeBlobs,
@@ -77,6 +76,7 @@ import {
   sittingsOf,
 } from '../hooks/board'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
+import { briefKey } from '../hooks/run-name'
 import type { Deck, Ended, Run, SittingState } from '../types'
 import type { BriefFacts, BriefHeader, Ending, RawStatus, RecordRead } from '../hooks/board'
 
@@ -775,14 +775,10 @@ test('an outcome reads as one detail line, outcome then time then cost', async (
 
 test('recent reads the last finished line of each sitting, newest first, and skips what runs', async () => {
   const files = [
-    { name: 'README.progress', mtimeMs: 99 },
     { name: 'kickoff-sitting-s340-e8-help-pages.progress', mtimeMs: 50 },
     { name: 'kickoff-sitting-s337-gallery-arrange-page.progress', mtimeMs: 40 },
     { name: 'kickoff-sitting-s339-background-suite.progress', mtimeMs: 30 },
     { name: 'kickoff-sitting-s336-no-outcome.progress', mtimeMs: 20 },
-    { name: 'kickoff-sitting-s340-e8-help-pages.log', mtimeMs: 60 },
-    // An early savor's progress file belongs to no run.
-    { name: 'kickoff-sitting-s341-early-savor.early.progress', mtimeMs: 45 },
   ]
   const picked = recentCandidates(files, ['docs/briefs/kickoff-sitting-s340-e8-help-pages.md'])
   expect(picked.map(f => f.name)).toEqual([
@@ -923,12 +919,6 @@ test('brief files are top-level kickoffs and directory READMEs, not rules or the
     'docs/briefs/kickoff-527-gallery-race.md',
   ])
   expect(briefFiles(lsTreeBlobs(LS_TREE))[0]?.sha).toBe('bbb222')
-})
-
-test('a brief key is the queue path, and a directory brief is its directory', async () => {
-  expect(briefKey('docs/briefs/s350-split-work/README.md')).toBe('docs/briefs/s350-split-work')
-  expect(briefKey('/Users/x/repo/docs/briefs/s350-split-work/')).toBe('docs/briefs/s350-split-work')
-  expect(briefKey('docs/briefs/kickoff-sitting-s342-x.md')).toBe('docs/briefs/kickoff-sitting-s342-x.md')
 })
 
 test("a brief's facts are its printed record's: its mode mapped, its After sittings joined, its cycles", () => {

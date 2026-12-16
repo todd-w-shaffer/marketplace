@@ -1,8 +1,6 @@
 import type { BarTone, Block, BlockKind, Board, BriefCost, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
 import { baseName, briefKey, sittingOf } from './run-name'
 
-export { baseName, briefKey, sittingOf }
-
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
 // checked on read, since the file is another program's output.
 export type RawStatus = {

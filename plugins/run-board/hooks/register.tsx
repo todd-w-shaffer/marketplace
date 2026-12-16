@@ -25,7 +25,6 @@ import {
   chainLine,
   buildLoop,
   briefFiles,
-  briefKey,
   briefsBlobs,
   briefsRead,
   cycleBlobMap,
@@ -79,7 +78,7 @@ import {
 import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
 import type { RunPort } from './run-store'
-import { runName } from './run-name'
+import { briefKey, runName } from './run-name'
 import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board

@@ -1,8 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { baseName, briefKey, sittingOf } from '../hooks/board'
 import { recentCandidates } from '../hooks/recent'
-import { runName, runOfProgress } from '../hooks/run-name'
+import { baseName, briefKey, runName, runOfProgress, sittingOf } from '../hooks/run-name'
 
 // The name forms the launcher writes, each a real name copied from its log
 // directory, docs/briefs/ or docs/archive/ in the shootsfilm repo. The rules
@@ -87,6 +86,8 @@ test('a directory brief is named by its directory, as the launcher names its run
       slug: 'gallery-floor',
     })
   }
+  // An absolute path to the directory itself has the same key.
+  expect(briefKey('/Users/x/repo/docs/briefs/s302-gallery-floor/')).toBe('docs/briefs/s302-gallery-floor')
 })
 
 test("the launcher's first form, with no `s` before the number, reads as its sitting", () => {
