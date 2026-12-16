@@ -15,13 +15,15 @@ export function baseName(brief: string): string {
 /**
  * Splits a brief path or run name into the sitting label the whole board
  * names it by, and its slug: `S299`, `one-full-check`, or `#527`,
- * `gallery-race` for an issue brief, `kickoff-527-gallery-race`.
+ * `gallery-race` for an issue brief, `kickoff-527-gallery-race`. The
+ * launcher's first form, `kickoff-sitting-636-sign-in-offer`, is `S636`. A
+ * name that holds no sitting is its own label, with no slug.
  */
 export function sittingOf(brief: string): { sitting: string; slug: string } {
   const base = baseName(brief)
   const issue = /^kickoff-(\d+)-(.+)$/.exec(base)
   if (issue) return { sitting: `#${issue[1] ?? ''}`, slug: issue[2] ?? '' }
-  const m = /s(\d+)-(.+)$/.exec(base)
+  const m = /^kickoff-sitting-(\d+)-(.+)$/.exec(base) ?? /s(\d+)-(.+)$/.exec(base)
   return m ? { sitting: `S${m[1] ?? ''}`, slug: m[2] ?? '' } : { sitting: base, slug: '' }
 }
 

@@ -88,6 +88,11 @@ test('a directory brief is named by its directory, as the launcher names its run
   }
 })
 
+test("the launcher's first form, with no `s` before the number, reads as its sitting", () => {
+  expect(sittingOf('docs/briefs/kickoff-sitting-636-sign-in-offer.md')).toEqual({ sitting: 'S636', slug: 'sign-in-offer' })
+  expect(sittingOf('kickoff-sitting-636-sign-in-offer')).toEqual({ sitting: 'S636', slug: 'sign-in-offer' })
+})
+
 // Real file names of the log directory: which are a sitting's progress file.
 const LOG_FILES: [string, boolean][] = [
   ['kickoff-sitting-s1092-door-answers-land-once.progress', true],
