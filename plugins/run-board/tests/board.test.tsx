@@ -3176,6 +3176,54 @@ test("a finished run's record sits at <sources.log_dir>/<name>.run.json, off LOG
   await ui.unmount()
 })
 
+// The session names its own worktree, so a handoff is not found by the run's name: S926's was in
+// `s926-unreadable-deploy`, and an early savor's is in `s<n>-early-savor` or the like.
+const TREES = `${SOURCES.main}/.claude/worktrees`
+const asks = (question: string): string => `# S761\n\n**Stop:** 6.\n\n**Question:** ${question}\n`
+/** S761 stopped for a decision, its node kept in the queue, with `more` files. */
+const stoppedFiles = (more: Record<string, string>): Record<string, string> => ({
+  ...finFiles(),
+  [`${LOGS}/status.json`]: JSON.stringify({
+    version: 1,
+    sources: SOURCES,
+    dispatcher: 1,
+    running: [],
+    queued: [{ entry: 4, brief: `docs/briefs/${FIN}.md`, lane: '', reason: '', cause: null, stop: 'decision' }],
+    finished: [],
+  }),
+  ...more,
+})
+const FIN_DECISION = endOf('stopped: read the handoff. ($1.00, 3 min)', 'decision')
+
+test("a decision block asks the question of the handoff the record names, in whatever worktree it is", async ($, on) => {
+  const handoff = `${TREES}/s761-relaunch-2/handoff/${FIN}.md`
+  const { ui } = await pollPane($, on, stoppedFiles({
+    [`${SOURCES.log_dir}/${FIN}.run.json`]: recordJson(FIN_DECISION, { handoff }),
+    [handoff]: asks('keep the old door?'),
+    // A handoff of the same run in another worktree, newer than the record's.
+    [`${TREES}/other/handoff/${FIN}.md`]: asks('the wrong one?'),
+  }), () => undefined, { [handoff]: NOW - HOUR })
+  expect(await has(ui, 'S761 asks: keep the old door?')).toBe(true)
+  await ui.unmount()
+})
+
+test("a stop whose record names no handoff, as an early savor's, asks the newest handoff of its run in any worktree", async ($, on) => {
+  const older = `${TREES}/s761-first-try/handoff/${FIN}.md`
+  const { ui } = await pollPane(
+    $,
+    on,
+    stoppedFiles({
+      [older]: asks('the older one?'),
+      [`${TREES}/s761-early-savor/handoff/${FIN}.md`]: asks('keep the old door?'),
+      [`${TREES}/zz-other-run/handoff/kickoff-sitting-s762-other.md`]: asks('another run?'),
+    }),
+    argv => (isFinPrint(argv) ? { exitCode: 0, stdout: JSON.stringify({ ...PRINT_BASE, end: FIN_DECISION, launch_spans: [] }) } : undefined),
+    { [older]: NOW - HOUR },
+  )
+  expect(await has(ui, 'S761 asks: keep the old door?')).toBe(true)
+  await ui.unmount()
+})
+
 for (const [name, files] of [
   ['a run with no record', () => finFiles()],
 ] as const) {

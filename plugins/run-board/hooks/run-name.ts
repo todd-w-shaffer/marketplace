@@ -51,6 +51,8 @@ export type RunName = {
   log: string
   /** The marker in status.json's `log_dir` while the run waits on the usage limit. */
   limit: string
+  /** The handoff a stop writes, in `handoff/` of the worktree its session entered. */
+  handoff: string
   /** Its brief's directory under docs/archive/, once archived. */
   archive: string
 }
@@ -65,6 +67,7 @@ export function runName(brief: string): RunName {
     record: `${base}.run.json`,
     log: `${base}.log`,
     limit: `${base}.limit`,
+    handoff: `${base}.md`,
     archive: base.replace(/^kickoff-sitting-/, ''),
   }
 }

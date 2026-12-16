@@ -68,6 +68,9 @@ A record whose version the board does not know. It draws no run, and the board s
 **Ending**:
 A run that is not running, as the board read it: its progress file's text and mtime, and its record.
 
+**Handoff**:
+The file a run's stop writes for the person or split that answers it, `handoff/<name>.md` in the worktree its session entered. The session picks that worktree's name, so the board reads the path the run record names, else the newest file of that name in any worktree. An early savor's handoff carries its run's name, with no `.early`.
+
 **Run store**:
 The one reader of run records, for running and ended runs alike. It owns freshness, the print fallback, newer records, and what it keeps between polls, and reads through a port of three operations: list a directory, read a file, run `--print`.
 

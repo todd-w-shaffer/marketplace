@@ -177,6 +177,8 @@ export type RunRecord = {
   after: string[] | null
   splitFrom: string[] | null
   cycles: number | null
+  /** The absolute path of the handoff the run's stop wrote, or null when the record names none. */
+  handoff: string | null
 }
 
 /**
@@ -266,6 +268,7 @@ export function recordRead(text: string): RecordRead {
       after: r.after as string[] | null,
       splitFrom: r.split_from as string[] | null,
       cycles: r.cycles as number | null,
+      handoff: isStr(r.handoff) && r.handoff !== '' ? r.handoff : null,
     },
   }
 }

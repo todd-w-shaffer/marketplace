@@ -168,7 +168,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   queues it, and its brief is still on `origin/main`, or it is a red deploy (`shipped; deploy failed`) with no live
   run after it, whose run's latest attempt did not pass. Each block shows a kind tag by who acts (`? you` a decision, `÷ plan` a split, `✗ code` a red
   deploy, `! run` anything else), a headline (a decision quotes the handoff's `**Question:**` or `**Question for Todd:**` line, read from
-  `handoff/<name>.md` in the run's worktree), one line of why, a pipeline strip (savor, cycles, push, staging,
+  the handoff the run record names, else the newest `handoff/<name>.md` in any worktree of the main checkout), one line of why, a pipeline strip (savor, cycles, push, staging,
   prod) marking where it broke, one line naming the chain it holds (`holds 8 ‖ S685 → S686 → S698 +5, drawn in
   the queue ↓`: the first three in the queue's order), and one `next` line. The why-line states the handoff's
   `**Stop:**` number in words from the stop table in `hooks/board.ts`, which copies `docs/briefs/rules/autopilot.md`

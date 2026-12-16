@@ -122,6 +122,7 @@ test("a run's files are named as the launcher names them", () => {
     record: 'kickoff-sitting-s1092-door-answers-land-once.run.json',
     log: 'kickoff-sitting-s1092-door-answers-land-once.log',
     limit: 'kickoff-sitting-s1092-door-answers-land-once.limit',
+    handoff: 'kickoff-sitting-s1092-door-answers-land-once.md',
     archive: 's1092-door-answers-land-once',
   })
 })

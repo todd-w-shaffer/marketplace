@@ -498,17 +498,32 @@ function enginePort($: EngineInterface, ls: Listings, main: string): RunPort {
 }
 
 /**
- * The handoff of each run that stopped for a person or a split: scripts/autopilot.sh
- * reads `handoff/<name>.md` in the run's worktree, `.claude/worktrees/<name
- * without kickoff-sitting->`. If the launcher moves the handoff, update this.
+ * The handoff named `file` written last in any worktree of the main checkout,
+ * or null when none holds one. A session names its own worktree, so the run's
+ * name does not say which.
  */
-async function readHandoffs($: EngineInterface, main: string, endings: readonly Ending[]): Promise<Record<string, string>> {
+async function newestHandoff($: EngineInterface, ls: Listings, main: string, file: string): Promise<string | null> {
+  const trees = `${main}/.claude/worktrees`
+  const dirs = (await $.fs.list(trees).catch(() => [])).filter(e => e.kind === 'dir').map(e => `${trees}/${e.name}/handoff`)
+  const found = await Promise.all(dirs.map(async dir => ({ path: `${dir}/${file}`, mtimeMs: await mtimeOf(ls, dir, file) })))
+  return found.reduce<{ path: string | null; mtimeMs: number }>(
+    (best, f) => (f.mtimeMs !== null && f.mtimeMs > best.mtimeMs ? { path: f.path, mtimeMs: f.mtimeMs } : best),
+    { path: null, mtimeMs: -Infinity },
+  ).path
+}
+
+/**
+ * The handoff of each run that stopped for a person or a split, by run name:
+ * the file its record names, else the newest of its run in any worktree. The
+ * launcher records no path for an early savor's stop, and `--print` none at all.
+ */
+async function readHandoffs($: EngineInterface, ls: Listings, main: string, endings: readonly Ending[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {}
   for (const e of endings) {
     const kind = e.record.end?.kind
     if (kind !== 'decision' && kind !== 'split') continue
-    const tree = `${main}/.claude/worktrees/${runName(e.base).archive}`
-    const text = await $.fs.read(`${tree}/handoff/${e.base}.md`).catch(() => '')
+    const path = e.record.handoff ?? (await newestHandoff($, ls, main, runName(e.base).handoff))
+    const text = path === null ? '' : await $.fs.read(path).catch(() => '')
     if (text !== '') out[e.base] = text
   }
   return out
@@ -797,7 +812,7 @@ async function poll($: EngineInterface): Promise<void> {
     .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
     .catch(() => '')
   const [handoffs, deploys, utcOffset, read, plans] = await Promise.all([
-    readHandoffs($, sources.main, endings).catch(() => ({})),
+    readHandoffs($, ls, sources.main, endings).catch(() => ({})),
     readDeployStages($, sources.main, endings, now).catch(() => ({ stages: {}, live: '' })),
     offset,
     readSpend($, home, now, offset).catch(() => null),
