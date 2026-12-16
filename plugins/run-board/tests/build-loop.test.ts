@@ -302,7 +302,7 @@ const CHECK_LOG = [
 test('a live check shows how far its tests are, how many fail, and the last one to end', () => {
   const at = T0 + 174 * MIN
   const loop = loopOf(CHECKING, { now: at, checkLog: CHECK_LOG })
-  expect(loop.now).toEqual({ label: 'testing', done: 2, of: 8, failing: 1, text: 'The shelf › Its lamp › Press · laptop' })
+  expect(loop.now).toEqual({ label: 'testing', done: 2, of: 8, failing: 1, text: 'The shelf › Its lamp › Press · laptop', sinceMs: null })
   const rows = drawAll(CHECKING, { now: at, checkLog: CHECK_LOG })
   expect(rows[3]).toBe('  TESTING  round 2')
   expect(rows.find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing    ~min left')
@@ -333,12 +333,24 @@ test('every moment of a live loop says what it does, and a build leaves it to it
   const now = (lines: [number, string][], extra: Partial<BuildLoopInput> = {}) => loopOf(lines, extra).now
   expect(now([])).toMatchObject({ label: 'starting', text: 'getting its worktree ready' })
   expect(now([[0, 'check: self started']])).toMatchObject({ label: 'testing the check itself', text: 'starting up' })
-  expect(now(PLANNING, { tool: 'Read: the click list' })).toMatchObject({ label: 'planning', text: 'Read: the click list' })
+  expect(now(PLANNING, { tool: { text: 'Read: the click list', sinceMs: null } })).toMatchObject({ label: 'planning', text: 'Read: the click list' })
   expect(now([...ROUND_1, ...ROUND_2.slice(0, 7)])).toMatchObject({ label: 'reviewing' })
   expect(now([...ROUND_1, ...ROUND_2.slice(0, 3)])).toBe(null)
   expect(now([...ROUND_1, ...ROUND_2.slice(0, 4)])).toMatchObject({ label: 'between steps', text: 'build done, getting the next step ready' })
   expect(now([...ROUND_1, [81, 'waiting: every slot holds a live run']])).toMatchObject({ label: 'waiting', text: 'every slot holds a live run' })
   expect(loopOf(PLANNING, { isLive: false }).now).toBe(null)
+})
+
+test('the newest action counts up beside its words, and a check from its last test', () => {
+  const now = T0 + 200 * MIN
+  const tool = { text: 'Reading each row of the shelf against its drawing before the plan is written', sinceMs: now - 95_000 }
+  for (const width of [72, 44]) {
+    const row = drawAll(PLANNING, { tool }, width).find(r => r.startsWith('Reading'))
+    expect(row).toMatch(/…  1:35$/)
+    expect((row ?? '').length <= width).toBe(true)
+  }
+  expect(drawAll(PLANNING, { tool: { text: 'Read: a', sinceMs: now - 20_000 } })).toContain('Read: a')
+  expect(drawAll(CHECKING, { checkLog: CHECK_LOG, logs: { 'check-shelf-3.log': now - 40_000 } })).toContain('The shelf › Its lamp › Press · laptop  0:40')
 })
 
 test('the step in flight names the log to read', () => {

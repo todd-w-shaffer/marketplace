@@ -37,7 +37,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   file's mtime, the brief's path and mtime, and `run-status.mjs`'s mtime), and with neither it draws from status.json
   alone, its stage `starting`. A record older than its progress file missed its last write, so a running run draws
   through `--print` too, as a finished one does. Under the bar, the phase line reads `committing · Bash: Run the focused check`: the
-  stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call, read from the last 256 KiB of the run's
+  stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call (for a command with no description, the sentence the session said with it or since, else the command without its leading `cd`), with a timer such as `1:35` once it has run 30 seconds, read from the last 256 KiB of the run's
   stream-json `.log` with `tail -c`, because the log can pass the 4 MiB read cap.
 - **Phase fill.** The block in flight fills left to right, each cell climbing `⣀⣤⣶⣿`, from the run's stream-json `.log`:
   `LOG_MARKS` pulls a few short marks per event (tool calls and their first input field, Skill args, `task_started`,
@@ -62,7 +62,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   - **Building**, peach: one band, `BUILDING  S9102  brass hooks`. The sitting's own card shows its work.
   - **Between sittings**, blue: a tall band, `TESTING`, `REVIEWING`, `PLANNING`, `WAITING`, `STARTING` or `BETWEEN STEPS`, over big
     numerals. A check shows its tests done, how many fail, the minutes left at its own pace, a tall bar and the last
-    test to end; a plan or review shows its minutes and its newest tool call. The loop counts as one in the header's running.
+    test to end; a plan or review shows its minutes and its newest tool call.
+    Each of these lines has a timer once it has stood 30 seconds. The loop counts as one in the header's running.
 
   Under the band stand the whole page, then the slice's rounds:
 

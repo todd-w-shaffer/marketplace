@@ -10,6 +10,8 @@ export type Run = {
   source: 'record' | 'newer' | 'status'
   /** The newest tool call in the run's log, or empty. */
   tool: string
+  /** When that call was made, or null when its log line has no stamp. */
+  toolSinceMs: number | null
   /** The chain's phases in order, each done, in flight or still to come. */
   phases: Phase[]
   /** When the live phase started, or null when none is live or its opening line has no stamp. */
@@ -199,8 +201,8 @@ export type BuildRound = { n: number; name: string; closed: number; left: number
 /** A slice of the page and how many checks it holds, or null when it has none of its own. */
 export type BuildSlice = { name: string; count: number | null }
 
-/** A live loop's step: `done` of `of` tests for a check, else null; `text` is the newest thing it did. */
-export type BuildNow = { label: string; done: number | null; of: number | null; failing: number; text: string }
+/** A live loop's step: `done` of `of` tests for a check, else null; `text` is the newest thing it did, since `sinceMs`. */
+export type BuildNow = { label: string; done: number | null; of: number | null; failing: number; text: string; sinceMs: number | null }
 
 /** The newest run of the build loop, live or ended, as its card draws it. */
 export type BuildLoop = {

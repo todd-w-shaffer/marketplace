@@ -296,39 +296,90 @@ const TOOL_SUMMARY_MAX = 48
 /** What a tool call acts on, in a few words: a Bash call's description, an edit's file name. */
 function toolDetail(name: string, input: Record<string, unknown>): string {
   const field = (k: string): string => (typeof input[k] === 'string' ? (input[k] as string) : '')
-  if (name === 'Bash') return field('description') || field('command')
+  if (name === 'Bash') return field('description') || withoutCd(field('command'))
   if (name === 'Skill') return field('skill')
   if (name === 'Agent' || name === 'Task') return field('description')
   if (name === 'Grep' || name === 'Glob') return field('pattern')
   return field('file_path').replace(/^.*\//, '') || field('notebook_path').replace(/^.*\//, '')
 }
 
+// A `cd` that opens a command, with the `&&`, `;` or newline after it.
+const LEADING_CD = /^\s*cd\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&\\])+)[ \t]*(?:&&|;|\n)\s*/
+
+/** A command from its first step that is not a `cd`; a command that is only a `cd` stays whole. */
+function withoutCd(command: string): string {
+  let rest = command
+  while (LEADING_CD.test(rest)) rest = rest.replace(LEADING_CD, '')
+  return rest.trim() === '' ? command : rest
+}
+
+// The longest sentence kept; the card cuts it to its own width.
+const SENTENCE_MAX = 160
+
+/** The last sentence of what a session said, with no markdown marks, or empty. */
+function lastSentence(text: string): string {
+  const line = text.split('\n').map(l => l.replace(/[`*]/g, '').trim()).filter(l => l !== '').at(-1) ?? ''
+  return clipTo(line.split(/(?<=[.!?])\s+/).at(-1) ?? '', SENTENCE_MAX)
+}
+
+const clipTo = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/** An assistant event's message id, the agent it belongs to, and its blocks; null for any other line. */
+function assistantEvent(line: string): { id: unknown; parent: unknown; atMs: number | null; blocks: Record<string, unknown>[] } | null {
+  const e = line.includes('"assistant"') ? jsonObject(line) : null
+  const message = obj(e?.message)
+  if (e === null || e.type !== 'assistant' || message === null || !Array.isArray(message.content)) return null
+  return { id: message.id, parent: e.parent_tool_use_id ?? null, atMs: parseMs(e.timestamp), blocks: list(message.content) }
+}
+
+/** What a run did last, and when it started that. */
+export type Action = { text: string; sinceMs: number | null }
+
 /**
- * The newest tool call in the tail of a run's stream-json log, as
- * `Bash: Run the focused check`, or empty when the tail holds none. The
- * tail's first line is cut by `tail -c` and fails to parse, so it is skipped.
+ * What a run did last, from the tail of its stream-json log: its newest tool
+ * call, as `Bash: Run the focused check`, or empty when the tail holds none.
+ * A command with no description reads as the last sentence the session said
+ * with it or since, and with none, as the command without its leading `cd`.
+ * `sinceMs` is when the call was made, or null with no stamp. The tail's first
+ * line is cut by `tail -c` and fails to parse, so it is skipped.
  */
-export function lastToolOf(tail: string): string {
+export function lastActionOf(tail: string): Action {
   const lines = tail.split('\n')
+  // The newest sentence of each speaker, the session or an agent of it, after the command.
+  const since = new Map<unknown, Action>()
   for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i] ?? ''
-    if (!line.includes('"tool_use"')) continue
-    let event: unknown
-    try {
-      event = JSON.parse(line)
-    } catch {
+    const event = assistantEvent(lines[i] ?? '')
+    if (event === null) continue
+    const use = event.blocks.filter(c => c.type === 'tool_use' && typeof c.name === 'string').at(-1)
+    if (use === undefined) {
+      const said = sentenceOf(event.blocks)
+      if (said !== '' && !since.has(event.parent)) since.set(event.parent, { text: said, sinceMs: event.atMs })
       continue
     }
-    const e = event as { type?: unknown; message?: { content?: unknown } }
-    if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) continue
-    const uses = list(e.message.content).filter(c => c.type === 'tool_use' && typeof c.name === 'string')
-    const use = uses[uses.length - 1]
-    if (use === undefined) continue
-    const name = use.name as string
-    const input = typeof use.input === 'object' && use.input !== null ? (use.input as Record<string, unknown>) : {}
+    const name = str(use.name)
+    const input = obj(use.input) ?? {}
+    if (name === 'Bash' && str(input.description) === '') {
+      const after = since.get(event.parent)
+      if (after !== undefined) return after
+      const said = saidWith(lines, i, event)
+      if (said !== '') return { text: said, sinceMs: event.atMs }
+    }
     const detail = toolDetail(name, input).replace(/\s+/g, ' ').trim()
-    const text = detail === '' ? name : `${name}: ${detail}`
-    return text.length > TOOL_SUMMARY_MAX ? `${text.slice(0, TOOL_SUMMARY_MAX - 1)}…` : text
+    return { text: clipTo(detail === '' ? name : `${name}: ${detail}`, TOOL_SUMMARY_MAX), sinceMs: event.atMs }
+  }
+  return { text: '', sinceMs: null }
+}
+
+const sentenceOf = (blocks: readonly Record<string, unknown>[]): string => lastSentence(str(blocks.filter(c => c.type === 'text').at(-1)?.text))
+
+/** The sentence a session said between the command at line `at` and its message before that called a tool, or empty. */
+function saidWith(lines: readonly string[], at: number, command: { id: unknown; parent: unknown }): string {
+  for (let i = at; i >= 0; i--) {
+    const event = assistantEvent(lines[i] ?? '')
+    if (event === null || event.parent !== command.parent) continue
+    if (event.id !== command.id && event.blocks.some(c => c.type === 'tool_use')) return ''
+    const said = sentenceOf(event.blocks)
+    if (said !== '') return said
   }
   return ''
 }
@@ -774,6 +825,18 @@ export function shortDollars(n: number): string {
   return k >= 1 ? `$${k.toFixed(1)}k` : dollars(n)
 }
 
+// How long an action runs before its timer shows.
+const COUNT_UP_FROM_MS = 30_000
+
+/** A count-up from `fromMs`, `0:35` or `1:04:10`, or empty under COUNT_UP_FROM_MS or with no start. */
+export function countUp(fromMs: number | null, now: number): string {
+  if (fromMs === null || now - fromMs < COUNT_UP_FROM_MS) return ''
+  const seconds = Math.floor((now - fromMs) / 1000)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+  return h === 0 ? `${m}:${two(s)}` : `${h}:${two(m)}:${two(s)}`
+}
+
 /** The phase in flight's short name, or `done` once every phase is. */
 export const livePhase = (phases: readonly Phase[]): string => phases.find(p => p.state === 'live')?.short ?? 'done'
 
@@ -872,7 +935,7 @@ export function buildBoard(
     recent?: Ended[]
     onDeck?: Deck[]
     /** Each running brief's newest tool call, read from its log. */
-    tools?: Readonly<Record<string, string>>
+    tools?: Readonly<Record<string, Action>>
     /** The running briefs whose run waits on the usage limit. */
     limited?: ReadonlySet<string>
     /** Each running brief's log marks, as `grep -noE LOG_MARKS` prints them; a brief whose log was not read is absent. */
@@ -941,7 +1004,8 @@ export function buildBoard(
       cost: Math.max(r.cost, record?.note?.cost ?? 0),
       stage: record?.stage ?? 'starting',
       source: read === undefined || read.kind === 'none' ? 'status' : read.kind,
-      tool: tools[r.brief] ?? '',
+      tool: tools[r.brief]?.text ?? '',
+      toolSinceMs: tools[r.brief]?.sinceMs ?? null,
       phases,
       phaseSinceMs: record?.phaseSinceMs ?? null,
       phaseMedianMs: live === undefined ? null : (medians[phaseKey(live.label)] ?? null),

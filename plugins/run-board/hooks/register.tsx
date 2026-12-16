@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { BlockKind, Board, BriefCost, BuildLoop, BuildSlice, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
 import {
   clipLabel,
+  countUp,
   epicCellsShown,
   epicColumns,
   FOLD_KEY,
@@ -44,7 +45,7 @@ import {
   RECENT_SPLIT_CELLS,
   finishedToast,
   isLoopLanding,
-  lastToolOf,
+  lastActionOf,
   ledgerChunk,
   phaseGlyphs,
   phaseLine,
@@ -82,7 +83,7 @@ import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { briefKey, runName } from './run-name'
-import type { BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
+import type { Action, BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads
@@ -213,7 +214,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-21' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-22' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -328,7 +329,7 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
       parked === null ? [] : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
       isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
       isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,
-      step?.kind === 'plan' || step?.kind === 'review' ? readLastTool($, `${run}/${step.name}.log`) : null,
+      step?.kind === 'plan' || step?.kind === 'review' ? readLastAction($, `${run}/${step.name}.log`) : null,
     ])
     return buildLoopOf({ ...input, findings, questions, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
   }
@@ -340,11 +341,11 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
  * pass the 4 MiB read cap, and `$.fs.read` reads a whole file, so `tail -c`
  * reads its last LOG_TAIL_BYTES.
  */
-async function readLastTool($: EngineInterface, log: string): Promise<string> {
+async function readLastAction($: EngineInterface, log: string): Promise<Action> {
   const tail = await $.process
     .run(['tail', '-c', String(LOG_TAIL_BYTES), log], { timeoutMs: 5000 })
     .catch(() => ({ exitCode: 1, stdout: '' }))
-  return tail.exitCode === 0 ? lastToolOf(tail.stdout) : ''
+  return tail.exitCode === 0 ? lastActionOf(tail.stdout) : { text: '', sinceMs: null }
 }
 
 // Each running log's marks as read so far, by log path and run pid: a new
@@ -870,7 +871,7 @@ async function poll($: EngineInterface): Promise<void> {
     running: raw.running,
     onMain: Object.keys(afters),
   })
-  const tools: Record<string, string> = {}
+  const tools: Record<string, Action> = {}
   const marks: Record<string, string> = {}
   // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
   const logFiles = await ls(sources.logDir)
@@ -880,7 +881,7 @@ async function poll($: EngineInterface): Promise<void> {
     const log = `${dir}/${runName(run.brief).log}`
     const key = `${log}#${run.pid ?? ''}`
     readKeys.add(key)
-    tools[run.brief] = await readLastTool($, log)
+    tools[run.brief] = await readLastAction($, log)
     const read = await logMarksOf($, log, key)
     if (read !== undefined) marks[run.brief] = read
   }
@@ -1488,9 +1489,19 @@ export const register: Register = on => {
                 ) : r.isAlive ? (
                   <Box flexDirection="column" marginTop={1}>
                     {phaseRows(r, segmentWidth(e.props.bodyColumns, r.phases.length))}
-                    <Text wrap="truncate-end" color={r.isLimited ? F.yellow : F.overlay2}>
-                      {phaseLine(r)}
-                    </Text>
+                    <Box columnGap={2}>
+                      <Box flexShrink={1} minWidth={0}>
+                        <Text wrap="truncate-end" color={r.isLimited ? F.yellow : F.overlay2}>
+                          {phaseLine(r)}
+                        </Text>
+                      </Box>
+                      {/* How long that call has run, when the line names one. */}
+                      {r.tool !== '' && phaseLine(r).endsWith(r.tool) && countUp(r.toolSinceMs, b.checkedAt) !== '' && (
+                        <Box flexShrink={0}>
+                          <Text color={F.peach}>{countUp(r.toolSinceMs, b.checkedAt)}</Text>
+                        </Box>
+                      )}
+                    </Box>
                   </Box>
                 ) : (
                   <Text color={F.red}>launcher gone, no finished line</Text>

@@ -2,7 +2,8 @@
 // The contract is the header of scripts/pageloop.sh in the shootsfilm repo.
 // Everything here is pure; register.tsx reads the files and paints the rows.
 import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind } from '../types'
-import { clipLabel, dollars, hoursMinutes, isObject, lineTimes, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
+import { clipLabel, countUp, dollars, hoursMinutes, isObject, lineTimes, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
+import type { Action } from './board'
 import { sittingOf } from './run-name'
 
 /** How long a live stage's log can go unwritten before its stage reads as quiet. */
@@ -200,17 +201,20 @@ function openStepOf(lines: readonly Line[]): LiveStep | null {
 export const liveStepOf = (progress: string): LiveStep | null => openStepOf(linesOf(progress, 0))
 
 /** What a live loop does this second, or null while a sitting builds, whose own card shows it. */
-function nowOf(lines: readonly Line[], input: BuildLoopInput): BuildNow | null {
-  const said = (label: string, text: string): BuildNow => ({ label, done: null, of: null, failing: 0, text })
+function nowOf(lines: readonly Line[], input: BuildLoopInput, logAt: number | null): BuildNow | null {
+  const said = (label: string, text: string): BuildNow => ({ label, done: null, of: null, failing: 0, text, sinceMs: null })
   const open = openStepOf(lines)
   const last = lines.at(-1)?.text
   if (open?.kind === 'build') return null
   if (open?.kind === 'check') {
     const label = open.name === 'self' ? 'testing the check itself' : 'testing'
     const tests = testsOf(input.checkLog ?? '')
-    return tests === null ? said(label, 'starting up') : { label, ...tests, text: tests.text === '' ? 'starting up' : tests.text }
+    return tests === null ? said(label, 'starting up') : { label, ...tests, text: tests.text === '' ? 'starting up' : tests.text, sinceMs: logAt }
   }
-  if (open !== null) return said(open.kind === 'plan' ? 'planning' : 'reviewing', input.tool === null || input.tool === '' ? 'no action logged yet' : input.tool)
+  if (open !== null) {
+    const label = open.kind === 'plan' ? 'planning' : 'reviewing'
+    return input.tool === null || input.tool.text === '' ? said(label, 'no action logged yet') : { ...said(label, input.tool.text), sinceMs: input.tool.sinceMs }
+  }
   if (last === undefined) return said('starting', 'getting its worktree ready')
   if (last.startsWith('waiting: ')) return said('waiting', last.slice('waiting: '.length))
   const ended = /^(check|stage|autopilot): (\S+) exited /.exec(last)
@@ -235,7 +239,7 @@ export type BuildLoopInput = {
   /** The lines of the live check's log that `testsOf` reads. */
   checkLog: string | null
   /** The live plan's or review's newest tool call. */
-  tool: string | null
+  tool: Action | null
   findings: number | null
   questions: readonly string[] | null
   /** The run folder's files' mtimes by name. */
@@ -294,7 +298,8 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
   const open = spans.at(-1)
   const live = open !== undefined && open.endMs === null && state === 'running' ? open : null
   const n = (done.at(-1)?.round.n ?? 0) + 1
-  const doing = state === 'running' ? nowOf(lines, input) : null
+  const logAt = live?.log == null ? null : Object.entries(input.logs).reduce<number | null>((m, [name, ms]) => (live.log?.test(name) === true ? Math.max(m ?? 0, ms) : m), null)
+  const doing = state === 'running' ? nowOf(lines, input, logAt) : null
   // A live check is measured by its own pace.
   const liveGuess = (s: Span): number | null =>
     s.kind !== 'check' ? guess(s.kind) : doing?.of == null || !doing.done ? null : ((now - s.startMs) / doing.done) * doing.of
@@ -309,7 +314,6 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
   const doneCost = loopCostOf(done.flatMap(r => r.lines).map(l => l.text).join('\n'))
   const cost = loopCostOf(lines.map(l => l.text).join('\n'))
 
-  const logAt = live?.log == null ? null : Object.entries(input.logs).reduce<number | null>((m, [name, ms]) => (live.log?.test(name) === true ? Math.max(m ?? 0, ms) : m), null)
   const last = lines.at(-1)
   return {
     slice,
@@ -499,6 +503,7 @@ function nowRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
   if (doing === null || loop.hung !== null) return []
   const sinceMs = loop.stageSinceMs ?? loop.lastLogged?.ms ?? loop.startedMs
   const elapsedMs = Math.max(0, now - sinceMs)
+  const timer = countUp(doing.sinceMs, now)
   const minutes = (ms: number): string => String(Math.round(ms / 60_000))
   const tiles: { value: string; label: string; tone: LoopTone }[] = []
   const bar: LoopRow[] = []
@@ -518,7 +523,7 @@ function nowRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
     across(f => span(f.bottom, f.tone)),
     across(f => span(f.label, 'faint')),
     ...(bar.length === 0 ? [] : [BLANK, ...bar]),
-    { left: [span(clipLabel(doing.text, width).trimEnd(), 'sub')] },
+    { left: [span(clipLabel(doing.text, width - (timer === '' ? 0 : timer.length + 2)).trimEnd(), 'sub'), ...(timer === '' ? [] : [gap(2), span(timer, 'between')])] },
   ]
 }
 

@@ -25,7 +25,8 @@ import {
   finishedToast,
   laneTag,
   lanesOf,
-  lastToolOf,
+  countUp,
+  lastActionOf,
   ledgerChunk,
   ledgerSpends,
   inFlight,
@@ -325,8 +326,9 @@ test('a free slot has no card and no idle part on the hint line', async () => {
   expect(lanesOf(b).map(l => `${l.lane}:${l.runs.length}`)).toEqual(['epic:1'])
 })
 
+const lastToolOf = (tail: string): string => lastActionOf(tail).text
 const toolUse = (name: string, input: Record<string, unknown>): string =>
-  JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'x' }, { type: 'tool_use', name, input }] } })
+  JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } })
 
 test('the newest tool call in a log tail names the tool and what it acts on', async () => {
   const tail = [
@@ -344,6 +346,54 @@ test('the newest tool call in a log tail names the tool and what it acts on', as
   expect(lastToolOf(toolUse('TaskStop', { task_id: 'x' }))).toBe('TaskStop')
   expect(lastToolOf(toolUse('Bash', { description: 'x'.repeat(80) })).length).toBe(48)
   expect(lastToolOf('not json\n')).toBe('')
+})
+
+// One event as Claude Code logs it: a message's blocks come a line each, under one id.
+const saidOrDid = (id: string, block: object, parent: string | null = null): string =>
+  JSON.stringify({ type: 'assistant', parent_tool_use_id: parent, message: { id, content: [block] } })
+const said = (id: string, text: string, parent: string | null = null): string => saidOrDid(id, { type: 'text', text }, parent)
+const ran = (id: string, command: string, description?: string, parent: string | null = null): string =>
+  saidOrDid(id, { type: 'tool_use', name: 'Bash', input: { command, ...(description === undefined ? {} : { description }) } }, parent)
+
+test('a command with no description reads as the sentence said with it', () => {
+  const cd = 'cd /Users/x/shop && npm test'
+  expect(lastToolOf([said('1', 'The lamp in shelf.ts is lit. Writing the `result` now.'), ran('1', cd)].join('\n'))).toBe('Writing the result now.')
+  // Two commands of one message share its sentence, and one said after the command counts too.
+  expect(lastToolOf([said('1', 'Reading both files.'), ran('1', 'cat a'), ran('1', 'cat b')].join('\n'))).toBe('Reading both files.')
+  expect(lastToolOf([ran('1', cd), said('2', 'All tests pass.')].join('\n'))).toBe('All tests pass.')
+  // A sentence is not cut as short as a command, since the card cuts it to its width.
+  const long = 'Checking the lamp again after the till has opened and closed twice'
+  expect(lastToolOf([said('1', long), ran('1', cd)].join('\n'))).toBe(long)
+  // A described command still reads as its description.
+  expect(lastToolOf([said('1', 'Testing.'), ran('1', cd, 'Run the tests')].join('\n'))).toBe('Bash: Run the tests')
+})
+
+test('an action counts up from its own stamp, once it has run for 30 seconds', () => {
+  const at = (line: string, ms: number): string => JSON.stringify({ ...JSON.parse(line), timestamp: new Date(ms).toISOString() })
+  expect(lastActionOf([at(said('1', 'Testing.'), NOW - 9000), at(ran('1', 'npm test'), NOW - 8000)].join('\n'))).toEqual({ text: 'Testing.', sinceMs: NOW - 8000 })
+  expect(lastActionOf([at(ran('1', 'npm test'), NOW - 8000), at(said('2', 'All pass.'), NOW - 3000)].join('\n'))).toEqual({ text: 'All pass.', sinceMs: NOW - 3000 })
+  expect(lastActionOf(ran('1', 'ls')).sinceMs).toBe(null)
+  expect([29, 30, 95, 3850].map(s => countUp(NOW - s * 1000, NOW))).toEqual(['', '0:30', '1:35', '1:04:10'])
+  expect(countUp(null, NOW)).toBe('')
+})
+
+test("a running run's card shows the timer beside its action", async ($, on) => {
+  const log = (seconds: number): string => JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - seconds * 1000).toISOString() })
+  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()) }
+  const { ui } = await pollPane($, on, files, argv => (argv[0] === 'tail' ? { exitCode: 0, stdout: log(95) } : undefined))
+  expect(await has(ui, 'Bash: Run the tests')).toBe(true)
+  expect(await has(ui, '1:35')).toBe(true)
+  await ui.unmount()
+})
+
+test('a command with no newer sentence reads without its cd', () => {
+  expect(lastToolOf([said('1', 'Looking first.'), ran('1', 'ls'), ran('2', 'cd /Users/x/shop && npm test')].join('\n'))).toBe('Bash: npm test')
+  expect(lastToolOf(ran('1', 'cd "/Users/x/my shop"; git status'))).toBe('Bash: git status')
+  expect(lastToolOf(ran('1', 'cd /Users/x/shop\ngit log'))).toBe('Bash: git log')
+  expect(lastToolOf(ran('1', 'cd /a && cd b && ls'))).toBe('Bash: ls')
+  expect(lastToolOf(ran('1', 'cd /Users/x/shop'))).toBe('Bash: cd /Users/x/shop')
+  // An agent's sentence is not the session's.
+  expect(lastToolOf([said('9', 'I am an agent.', 'toolu_1'), ran('1', 'ls')].join('\n'))).toBe('Bash: ls')
 })
 
 // S395's progress up to its xhigh review, and S393's in cycle 2, as their runs wrote them.
@@ -442,7 +492,7 @@ test('a running card and the hint line show the phase, the stage and the newest 
         [s393]: runRead({ stage: 'working', phases: phasesAt(2, 1), note: { text: "Cycle 2's build is running.", cost: 10.62 } }),
         [s395]: runRead({ phases: phasesAt(3, 4), note: { text: "Waiting for cycle 3's build.", cost: 6.06 } }),
       },
-      tools: { [s393]: 'Bash: Run the focused check' },
+      tools: { [s393]: { text: 'Bash: Run the focused check', sinceMs: null } },
       cycles: { [s393]: 2, [s395]: 3 },
       marks: { [s393]: marks(skillMark(1, 'R1', 'code-review', 'low a~1..a'), useMark(2, 'E1', 'Edit', '"file_path":"/x/a.ts')) },
     },
@@ -1364,7 +1414,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-21'
+const BOARD_SHAPE = 'board-22'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
@@ -3562,7 +3612,7 @@ test('a run that waits on the limit says so on its phase line and the hint line,
   const at = (pids: number[]) =>
     buildBoard(raw, new Set(pids), NOW, {
       records: { [S758_BRIEF]: runRead() },
-      tools: { [S758_BRIEF]: 'Bash: Run the focused check' },
+      tools: { [S758_BRIEF]: { text: 'Bash: Run the focused check', sinceMs: null } },
       limited: new Set([S758_BRIEF]),
     })
   const [run] = at([11]).running
