@@ -195,6 +195,51 @@ test('a running brief whose Epic line goes while it is on main names no epic, an
   expect((await store.read(port, query(RUNNING))).epics[RUN]).toBe(undefined)
 })
 
+test('a brief whose print fails keeps the facts it last printed, unqueued or running, and its waits and split with them', async () => {
+  const main = { ...full(), [RUN]: printed({ cycles: 2, after: ['S899'] }) }
+  const { port, broken } = memoryPort(main)
+  const store = briefStore()
+  const before = await store.read(port, query(RUNNING))
+  main[RUN] = printed({ cycles: 7 })
+  main[DECK] = printed({ cycles: 8, mode: 'interactive' })
+  broken.add(RUN).add(DECK)
+  expect(await store.read(port, query(RUNNING))).toEqual(before)
+  broken.clear()
+  const read = await store.read(port, query(RUNNING))
+  expect(read.cycles).toEqual({ [RUN]: 7, [DECK]: 8 })
+  expect(read.onDeck.map(d => d.mode)).toEqual(['interactive'])
+})
+
+test('a print the board cannot read keeps the last facts too: no mode, or a record newer than the board', async () => {
+  const main = full()
+  const { port } = memoryPort(main)
+  const store = briefStore()
+  const before = await store.read(port, query())
+  for (const text of [printed({ mode: null, cycles: 9 }), printed({ version: 2, cycles: 9 }), 'not json']) {
+    main[DECK] = text
+    expect(await store.read(port, query())).toEqual(before)
+  }
+})
+
+test('a main checkout that loses run-status.mjs keeps every brief as it last printed', async () => {
+  const { port } = memoryPort(full())
+  const store = briefStore()
+  const before = await store.read(port, query(RUNNING))
+  expect(await store.read(port, query({ ...RUNNING, ownerMs: null }))).toEqual(before)
+})
+
+test('a running brief archived after a print that failed still has its cycles', async () => {
+  const main = full()
+  const { port, broken } = memoryPort(main)
+  const store = briefStore()
+  await store.read(port, query(RUNNING))
+  main[RUN] = printed({ cycles: 7 })
+  broken.add(RUN)
+  await store.read(port, query(RUNNING))
+  delete main[RUN]
+  expect((await store.read(port, query(RUNNING))).cycles[RUN]).toBe(2)
+})
+
 test('a directory brief prints its README and then its other files, under its directory', async () => {
   const { port, reads } = memoryPort({ 'docs/briefs/s903-dir/AAA.md': 'x', 'docs/briefs/s903-dir/README.md': printed({ cycles: 5 }) })
   const read = await briefStore().read(port, query())

@@ -66,7 +66,7 @@ export type BriefFacts = { header: BriefHeader; cycles: number }
 /** A brief's header as the board draws it: `after` is its `After:` sittings joined by `, `. */
 export type BriefHeader = { epic: string; after: string; mode: DeckMode; splitFrom: string[] }
 
-/** The header of a brief whose facts could not be read: no epic, no wait, no mode yet. */
+/** The header of a brief whose facts have never been read: no epic, no wait, no mode yet. */
 export const UNREAD_HEADER: BriefHeader = { epic: '', after: '', mode: 'enrich', splitFrom: [] }
 
 const DECK_MODE: Readonly<Record<string, DeckMode>> = { autopilot: 'ready', interactive: 'interactive', none: 'enrich' }
@@ -195,12 +195,12 @@ export function planHeadings(text: string): Record<string, string> {
 /** What the board reads from the briefs, the plans and the claims registry on `origin/main`. */
 export type BriefsRead = {
   onDeck: Deck[]
-  /** Each brief's cycle count by its key; a brief whose blobs could not be read is absent. */
+  /** Each brief's cycle count by its key, a running one's after its archive too; an unread brief is absent. */
   cycles: Record<string, number>
   /** Each brief's `After:` sittings by its key. */
   afters: Record<string, string[]>
   splits: Record<string, number>
-  /** Each brief's `Epic:` value by its key; a brief that names none is absent. */
+  /** Each brief's `Epic:` value by its key, a running one's after its archive too; a brief that names none is absent. */
   epics: Record<string, string>
   recordedEpics: Record<string, string>
   /** `archivedClaims`' answer. */
@@ -223,11 +223,11 @@ export function briefsBlobs(blobs: readonly TreeBlob[]): string[] {
 
 /**
  * What a listing's blobs give the board. `facts` answers a brief key's
- * header and cycle count, or undefined when they could not be read; `text`
+ * header and cycle count, or undefined when they have never been read; `text`
  * answers a plan's or the registry's blob text, or null when it could not be
- * read; `running` and `queued` are the briefs the dispatcher holds. A brief
- * whose facts could not be read reads as `UNREAD_HEADER` and has no count, a
- * plan whose blob could not be read has no titles, and a registry that could
+ * read; `running` and `queued` are the briefs the dispatcher holds. A running
+ * brief off main has its count and its epic alone. An unread brief reads as
+ * `UNREAD_HEADER` and has no count, a plan whose blob could not be read has no titles, and a registry that could
  * not be read holds no claims.
  */
 export function briefsRead(
@@ -240,12 +240,13 @@ export function briefsRead(
   const files = briefFiles(blobs)
   const briefs = files.map(f => ({ path: f.path, header: facts(briefKey(f.path))?.header ?? UNREAD_HEADER }))
   const cycles: Record<string, number> = {}
+  const epics: Record<string, string> = {}
   for (const k of cycleKeys(files, running)) {
     const read = facts(k)
-    if (read !== undefined) cycles[k] = read.cycles
+    if (read === undefined) continue
+    cycles[k] = read.cycles
+    if (read.header.epic !== '') epics[k] = read.header.epic
   }
-  const epics: Record<string, string> = {}
-  for (const b of briefs) if (b.header.epic !== '') epics[briefKey(b.path)] = b.header.epic
   const planTitles: Record<string, Record<string, string>> = {}
   for (const p of planBlobs(blobs)) {
     const plan = text(p.sha)
@@ -303,11 +304,6 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
   // the blobs the listing still names.
   let blobCache = new Map<string, string>()
 
-  // Each running brief's cycle count and `Epic:` value by its key, kept after
-  // the archive moves the brief off docs/briefs/, so the bar keeps its length
-  // and the epics card its sitting to the end.
-  const cyclesCache = new Map<string, { cycles?: number; epic?: string }>()
-
   // The last listing's cycles, epics, recorded epics, archived sittings and plan titles, which a
   // poll whose listing fails draws again.
   let lastRead: Pick<BriefsRead, 'cycles' | 'epics' | 'recordedEpics' | 'archivedClaims' | 'planTitles'> = {
@@ -318,7 +314,10 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
     planTitles: {},
   }
 
-  // Each brief key's facts, under the blob shas and the owner's mtime they were printed for.
+  // Each brief key's last facts, under the blob shas and the owner's mtime they
+  // were printed for. They outlast a print that fails, and a running brief's
+  // outlast its move off docs/briefs/ at the archive, so its bar keeps its
+  // length and the epics card its sitting to the end.
   const factsCache = new Map<string, { key: string; value: BriefFacts }>()
   // The fact reads in flight, by key, so an overlapping poll awaits them.
   const factsInFlight = new Map<string, Promise<BriefFacts | null>>()
@@ -333,12 +332,13 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
 
   /**
    * A brief's facts from its blobs, its `README.md`'s first, once per blob
-   * shas and owner mtime. A print that fails, or prints a record with no
-   * mode, is not kept, and the next poll reads it again.
+   * shas and owner mtime, into `factsCache`. A print that fails, or prints a
+   * record with no mode, leaves the facts it last printed, and the next poll
+   * asks again.
    */
-  function printedFacts(port: BriefPort, key: string, shas: readonly string[], ownerMs: number | null): Promise<BriefFacts | null> {
-    if (ownerMs === null) return Promise.resolve(null)
-    return cachedRead(factsCache, factsInFlight, key, JSON.stringify([...shas, ownerMs]), async () => {
+  async function printFacts(port: BriefPort, key: string, shas: readonly string[], ownerMs: number | null): Promise<void> {
+    if (ownerMs === null) return
+    await cachedRead(factsCache, factsInFlight, key, JSON.stringify([...shas, ownerMs]), async () => {
       const out = await port.print(shas)
       const printed = out === undefined ? null : recordRead(out)
       return printed?.kind === 'record' ? briefFacts(printed.record) : null
@@ -347,7 +347,6 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
 
   return {
     async read(port, q) {
-      const keys = q.running.map(briefKey)
       const ls = await port.list()
       if (ls === undefined) return { onDeck: [], afters: {}, splits: {}, ...lastRead }
       const blobs = lsTreeBlobs(ls)
@@ -356,28 +355,12 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
       blobCache = next
       const listed = cycleBlobMap(blobs)
       const briefKeys = cycleKeys(briefFiles(blobs), q.running)
-      const facts = new Map<string, BriefFacts>()
       for (const k of briefKeys) {
         const shas = listed.get(k) ?? []
-        if (shas.length === 0) continue
-        const read = await printedFacts(port, k, shas, q.ownerMs)
-        if (read !== null) facts.set(k, read)
+        if (shas.length > 0) await printFacts(port, k, shas, q.ownerMs)
       }
       prune(factsCache, briefKeys)
-      const read = briefsRead(blobs, k => facts.get(k), sha => texts.get(sha) ?? null, q.running, q.queued)
-      for (const k of [...cyclesCache.keys()]) if (!keys.includes(k)) cyclesCache.delete(k)
-      for (const k of keys) {
-        const kept = { ...cyclesCache.get(k) }
-        if (Object.hasOwn(read.cycles, k)) kept.cycles = read.cycles[k]
-        // A listed brief whose facts could not be read keeps no count.
-        else if (listed.has(k)) delete kept.cycles
-        else if (kept.cycles !== undefined) read.cycles[k] = kept.cycles
-        if (Object.hasOwn(read.epics, k)) kept.epic = read.epics[k]
-        // A listed brief whose facts read with no `Epic:` line names no epic.
-        else if (facts.has(k)) delete kept.epic
-        else if (kept.epic !== undefined) read.epics[k] = kept.epic
-        cyclesCache.set(k, kept)
-      }
+      const read = briefsRead(blobs, k => factsCache.get(k)?.value, sha => texts.get(sha) ?? null, q.running, q.queued)
       const { cycles, epics, recordedEpics, archivedClaims, planTitles } = read
       lastRead = { cycles, epics, recordedEpics, archivedClaims, planTitles }
       return read

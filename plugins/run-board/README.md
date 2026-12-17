@@ -132,8 +132,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   the waits the tree does not draw: each running, queued, unqueued or held sitting it waits on other than its
   parent (`after S396`), so a row with no other wait has no note. An entry that needs nothing in the tree is a root of
   its own under the dispatcher's reason (`a free slot`). An unqueued brief draws a text `◇` on a grey joint, and
-  its note ends in `not queued`, or `needs a decision pass` for a brief with no Mode line or whose `--print`
-  failed: `└─◇ S396 board-yours  after S394 · not queued`. One that needs nothing in the tree is a root after the
+  its note ends in `not queued`, or `needs a decision pass` for a brief with no Mode line or whose facts
+  have never been read: `└─◇ S396 board-yours  after S394 · not queued`. One that needs nothing in the tree is a root after the
   free roots, by sitting. Nodes in a ring of `After:` lines draw under the ring's first in queue
   order, which stands where it would with no wait, in the queue and in a block alike. One held only because a running run touches the same
   paths hangs under that run on a dashed yellow joint (`└┄`): the hold lifts when that run lands, and orders
@@ -249,8 +249,9 @@ For the unqueued briefs, the cycle squares and EPICS it runs `git ls-tree -r ori
 the main checkout and reads `sittings.json` and each plan with `git cat-file`, once per blob. A brief's mode,
 `Epic:`, `After:`, `Split from:` and cycle count are what the main checkout's `scripts/run-status.mjs` prints for
 it: its blobs, `README.md`'s first, piped into `node scripts/run-status.mjs --print /dev/null /dev/stdin` under
-`set -o pipefail`, once per blob shas and owner mtime. A read that fails draws the brief as one with no mode yet,
-noted `needs a decision pass`, with no count, and a blob that fails to read gives no title; each is read again on the next poll.
+`set -o pipefail`, once per blob shas and owner mtime. A brief whose print fails draws the facts it last printed, and one never
+read draws as a brief with no mode yet, noted `needs a decision pass`, with no count. A blob that fails to read gives
+no title. Each is read again on the next poll.
 Each sitting's plan and build cost is what `node scripts/plan-costs.mjs ~/.claude/token-ledger.jsonl` prints, a
 `plan` and a `build` object of `S<n>` keys, run in the main checkout once per ledger size and `origin/main` sha;
 when it fails or prints another shape, RECENT draws no plan cell, no plan total and no hand-run cost, and the spend

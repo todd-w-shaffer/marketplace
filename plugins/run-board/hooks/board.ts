@@ -906,7 +906,7 @@ export function buildBoard(
     limited?: ReadonlySet<string>
     /** Each running brief's log marks, as `grep -noE LOG_MARKS` prints them; a brief whose log was not read is absent. */
     marks?: Readonly<Record<string, string>>
-    /** Each brief's cycle count by its key, as `--print` prints it for the brief's `origin/main` blobs; a brief whose facts could not be read is absent. */
+    /** Each brief's cycle count by its key, as `--print` prints it for the brief's `origin/main` blobs; an unread brief is absent. */
     cycles?: Readonly<Record<string, number>>
     /** The machine's UTC offset as `date +%z` prints it, `-0500`. */
     utcOffset?: string
