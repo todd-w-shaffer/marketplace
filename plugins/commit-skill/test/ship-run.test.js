@@ -13,6 +13,7 @@ const path = require('path');
 
 const { PATH_ENV, SESSION, run, sandbox, which } = require('./gate-sandbox');
 const ship = require('../lib/ship');
+const { openMarker } = require('./cases');
 
 const BIN = path.join(__dirname, '..', 'bin', 'ship-run');
 const REAL_GIT = which('git');
@@ -48,10 +49,10 @@ function setup(t, opts) {
     return sb.git(cwd, 'rev-parse', 'HEAD');
   };
   const remoteSha = (branch = 'main') => sb.git(path.join(sb.root, 'origin.git'), 'rev-parse', branch);
-  /** The repo's open ship, read through lib/ship.js against this sandbox's marker file. */
+  /** The repo's open ship, read from this sandbox's markers. */
   const marker = () => {
     process.env.TOKEN_LEDGER_MARKERS = env.TOKEN_LEDGER_MARKERS;
-    return ship.markerOf(repo);
+    return openMarker(repo);
   };
   /** A teammate's push: another clone commits `name` and pushes it to main. */
   const teammate = (name, text) => {

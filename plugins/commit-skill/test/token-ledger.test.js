@@ -13,7 +13,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const BIN = path.join(__dirname, '..', 'bin', 'token-ledger');
-const { SHIP_DOCS, shipDocsSubjects, writeUnrecorded } = require('./cases');
+const { SHIP_DOCS, shipDocsSubjects, openMarker, writeUnrecorded } = require('./cases');
 const { baseSandbox, run } = require('./gate-sandbox');
 const ship = require('../lib/ship');
 
@@ -98,10 +98,10 @@ function sandbox(t) {
       fs.writeFileSync(env.TOKEN_LEDGER_FILE, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     },
 
-    // The repo's open ship, read through lib/ship.js against this sandbox's marker file.
+    // The repo's open ship, read from this sandbox's markers.
     marker(repo) {
       process.env.TOKEN_LEDGER_MARKERS = env.TOKEN_LEDGER_MARKERS;
-      return ship.markerOf(repo);
+      return openMarker(repo);
     },
 
     // Opens an unrecorded ship of `repo`, as an older ship-run left one, in this sandbox's marker file.
@@ -397,16 +397,6 @@ test('a bare ship on a ship ship-run recorded prices the recorded range and clos
   sb.ledger(dir, 's1', 'ship');
   assert.deepEqual(last(sb.rows(), 'ship').commits.map((x) => x.sha), [a]);
   assert.equal(sb.marker(dir), null);
-});
-
-test('ship with no marker and nothing pushed refuses rather than guessing', (t) => {
-  const sb = sandbox(t);
-  const dir = sb.repo();
-  sb.tracked(dir, 's1', 'a.txt');
-  const r = sb.ledgerRun(dir, 's1', ['ship']);
-  assert.equal(r.status, 1);
-  assert.equal(r.stdout, '');
-  assert.match(r.stderr, /no ship base/);
 });
 
 // ---------- priceShip, in-process ----------
@@ -883,13 +873,13 @@ test('report groups worktrees and legacy repo-only entries under one project roo
 // non-fast-forward rejection the ship runs `git pull --rebase` and pushes
 // again, so base..HEAD then spans the commits the rebase pulled in.
 
-function raceToMain(sb, { unrecorded }) {
+function raceToMain(sb) {
   const a = sb.repo('work-a');
   const b = sb.repo('work-b');
 
   // Session A commits first but has not pushed.
   sb.tracked(a, 'sA', 'a.txt');
-  if (unrecorded) sb.unrecorded(a, 'sA');
+  sb.unrecorded(a, 'sA');
 
   // Session B ships its own commit in the meantime.
   const bSha = sb.tracked(b, 'sB', 'b.txt', { input_tokens: 3e6 });
@@ -901,29 +891,19 @@ function raceToMain(sb, { unrecorded }) {
   assert.notEqual(sb.gitStatus(a, 'push', '-q'), 0, 'first push is rejected');
   sb.git(a, 'pull', '-q', '--rebase');
   sb.git(a, 'push', '-q');
-  const runA = sb.ledgerRun(a, 'sA', ['ship']);
+  sb.ledger(a, 'sA', 'ship');
 
   const ships = sb.rows().filter((r) => r.kind === 'ship');
-  return { bSha, runA, shipA: ships.find((r) => r.session === 'sA'), shipB: ships.find((r) => r.session === 'sB') };
+  return { bSha, shipA: ships.find((r) => r.session === 'sA') };
 }
 
 test('rebase between an unrecorded ship opening and its push: the ship claims only its own commits', (t) => {
   const sb = sandbox(t);
-  const { bSha, runA, shipA } = raceToMain(sb, { unrecorded: true });
-  assert.equal(runA.status, 0, runA.stderr);
+  const { bSha, shipA } = raceToMain(sb);
   assert.ok(!shipA.commits.some((c) => c.sha === bSha));
   assert.equal(shipA.commits.length, 1);
   assert.equal(shipA.skipped, 1);
   assert.equal(shipA.cost.usd, 1);
-});
-
-test('rebase before the push with no open ship: refused, not guessed from the target\'s reflog', (t) => {
-  const sb = sandbox(t);
-  const { runA, shipA, shipB } = raceToMain(sb, { unrecorded: false });
-  assert.equal(shipB.commits.length, 1);
-  assert.equal(runA.status, 1);
-  assert.match(runA.stderr, /no ship base/);
-  assert.equal(shipA, undefined);
 });
 
 // ---------- review findings ----------

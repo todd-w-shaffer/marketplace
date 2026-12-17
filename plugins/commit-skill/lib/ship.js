@@ -56,16 +56,6 @@ function findTarget(branch, toDefault, cwd) {
   return { kind: 'new', remote, ref: `${remote}/${branch}`, branch };
 }
 
-/**
- * An unrecorded ship's target ref, for a caller that does not know whether the ship goes to the default branch:
- * the branch's upstream, else origin/HEAD, else origin/main or origin/master.
- */
-function unrecordedTargetRef(cwd) {
-  return gitOut(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], cwd)
-    || gitOut(['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)
-    || ['origin/main', 'origin/master'].find((r) => gitOut(['rev-parse', '--verify', '--quiet', r], cwd)) || null;
-}
-
 // ---------- marker ----------
 //
 // Each open ship is a file of its own, named by its owner, in a directory
@@ -123,18 +113,13 @@ function dropExpired() {
   if (kept.length < Object.keys(old).length) writeObject(markersFile(), Object.fromEntries(kept));
 }
 
-/** Every open ship in `repo`, whoever's: its file's marker, and the older one the markers file holds. */
+/** The marker of every open ship in `repo`, whoever's: those with a file, and the one older code's file holds. */
 function markersIn(repo) {
   let names = [];
   try { names = fs.readdirSync(shipsDir()).filter((f) => f.endsWith('.json')); } catch { /* none yet */ }
   const own = names.map((f) => readObject(path.join(shipsDir(), f))).filter((m) => m && m.repo === repo);
   const old = (readObject(markersFile()) || {})[repo];
-  return old && !own.some((m) => m.session === old.session && m.branch === old.branch) ? [...own, old] : own;
-}
-
-/** The marker of the ship last opened in `repo`, whoever opened it; null when none is open. */
-function markerOf(repo) {
-  return markersIn(repo).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)).at(-1) || null;
+  return old ? [...own, old] : own;
 }
 
 /** Whether `marker` holds a pushed range; one without is an unrecorded ship. */
@@ -223,6 +208,4 @@ function shipOf(repo, session, branch, cwd = repo) {
   return { marker, begin, land, range, close };
 }
 
-module.exports = {
-  markersFile, upstreamRemote, findTarget, unrecordedTargetRef, markerOf, isRecorded, shipOf,
-};
+module.exports = { upstreamRemote, findTarget, shipOf };

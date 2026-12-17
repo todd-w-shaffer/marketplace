@@ -42,18 +42,35 @@ function shipDocsSubjects() {
   return [filled.replace('<scope>', 'a'), filled.replace('(<scope>)', '')];
 }
 
+// The markers file the caller pointed the sandbox at. Never the real one.
+function markersFile() {
+  const file = process.env.TOKEN_LEDGER_MARKERS;
+  if (!file) throw new Error('TOKEN_LEDGER_MARKERS is unset: point it at the sandbox first');
+  return file;
+}
+
+// The marker of the ship last opened in `repo`, whoever's, or null: from the
+// ships' directory, else from the markers file older code wrote.
+function openMarker(repo) {
+  const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  const dir = markersFile().replace(/\.json$/, '.d');
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const own = names.map((f) => read(path.join(dir, f))).filter((m) => m && m.repo === repo);
+  return own.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)).at(-1) || (read(markersFile()) || {})[repo] || null;
+}
+
 // An unrecorded ship's marker, as an older ship-run or token-ledger wrote it
-// and as many still sit on disk: the target by the unrecorded rule and its sha
-// then as the base, with no pushed range. Written into lib/ship.js's marker
-// file, which the caller has pointed at the sandbox.
+// and as many still sit on disk: the target by that code's rule and its sha
+// then as the base, with no pushed range. Written into
+// the markers file.
 function writeUnrecorded(repo, session) {
-  const ship = require('../lib/ship');
   const { spawnSync } = require('child_process');
   const git = (...args) => {
     const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
     return r.status === 0 ? r.stdout.trim() : null;
   };
-  const ref = ship.unrecordedTargetRef(repo);
+  const ref = git('rev-parse', '--abbrev-ref', '@{u}') || git('rev-parse', '--abbrev-ref', 'origin/HEAD')
+    || (git('rev-parse', '--verify', '--quiet', 'origin/main') && 'origin/main');
   const marker = {
     ref,
     base: ref ? git('rev-parse', ref) : null,
@@ -61,7 +78,7 @@ function writeUnrecorded(repo, session) {
     session,
     ts: new Date().toISOString(),
   };
-  const file = ship.markersFile();
+  const file = markersFile();
   let all = {};
   try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
   all[repo] = marker;
@@ -69,4 +86,4 @@ function writeUnrecorded(repo, session) {
   return marker;
 }
 
-module.exports = { SHIP_DOCS, NOT_SHIP_DOCS, shipDocsSubjects, writeUnrecorded };
+module.exports = { SHIP_DOCS, NOT_SHIP_DOCS, shipDocsSubjects, openMarker, writeUnrecorded };

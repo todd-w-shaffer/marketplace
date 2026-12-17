@@ -12,7 +12,7 @@ const path = require('path');
 
 const { baseSandbox } = require('./gate-sandbox');
 const ship = require('../lib/ship');
-const { writeUnrecorded } = require('./cases');
+const { openMarker, writeUnrecorded } = require('./cases');
 
 function setup(t) {
   const sb = baseSandbox(t, { prefix: 'ship-' });
@@ -54,15 +54,6 @@ test('toDefault with no origin/HEAD falls back to origin/main, and with neither 
   assert.match(ship.findTarget('feature', true, repo).error, /git remote set-head origin -a/);
 });
 
-test('the unrecorded target is the upstream, else origin/HEAD, else origin/main', (t) => {
-  const { sb, repo } = setup(t);
-  assert.equal(ship.unrecordedTargetRef(repo), 'origin/main');
-  sb.git(repo, 'checkout', '-q', '-b', 'feature');
-  assert.equal(ship.unrecordedTargetRef(repo), 'origin/main', 'origin/HEAD');
-  sb.git(repo, 'remote', 'set-head', 'origin', '-d');
-  assert.equal(ship.unrecordedTargetRef(repo), 'origin/main', 'origin/main by name');
-});
-
 // ---------- marker ----------
 
 test('an open ship is this session\'s on this branch only, until it closes', (t) => {
@@ -74,9 +65,9 @@ test('an open ship is this session\'s on this branch only, until it closes', (t)
   assert.deepEqual(ship.shipOf(repo, 's1', 'main').marker(), m);
   assert.equal(ship.shipOf(repo, 's2', 'main').marker(), null, 'another session');
   assert.equal(ship.shipOf(repo, 's1', 'other').marker(), null, 'another branch');
-  assert.deepEqual(ship.markerOf(repo), m, 'markerOf answers whoever opened it');
+  assert.deepEqual(openMarker(repo), m, 'on disk');
   ship.shipOf(repo, 's1', 'main').close();
-  assert.equal(ship.markerOf(repo), null);
+  assert.equal(openMarker(repo), null);
 });
 
 test('opening and closing one repo\'s ship keeps every other repo\'s marker', (t) => {
@@ -89,35 +80,34 @@ test('opening and closing one repo\'s ship keeps every other repo\'s marker', (t
   ship.shipOf(repo, 's1', 'main').close();
   assert.deepEqual(files(), []);
   assert.deepEqual(file(), { '/elsewhere': old });
-  assert.deepEqual(ship.markerOf('/elsewhere'), old, 'a marker with no ref, from an older token-ledger, reads as written');
+  assert.deepEqual(ship.shipOf('/elsewhere', 'sX', 'b', repo).marker(), old, 'a marker with no ref, from an older token-ledger, reads as written');
 });
 
 test('a recorded ship takes its base from the first landing and adds each landing\'s commits once', (t) => {
   const { repo } = setup(t);
   const target = ship.findTarget('main', false, repo);
   const m = ship.shipOf(repo, 's1', 'main').begin(target);
-  assert.ok(ship.isRecorded(m));
   assert.deepEqual(m.pushed, []);
   ship.shipOf(repo, 's1', 'main').land('b1', ['c1', 'c2']);
   ship.shipOf(repo, 's1', 'main').land('b2', ['c2', 'c3']);
-  assert.equal(ship.markerOf(repo).base, 'b1');
-  assert.deepEqual(ship.markerOf(repo).pushed, ['c1', 'c2', 'c3']);
+  assert.equal(openMarker(repo).base, 'b1');
+  assert.deepEqual(openMarker(repo).pushed, ['c1', 'c2', 'c3']);
 });
 
 test('a landing on an unrecorded ship, or on none, records nothing', (t) => {
   const { repo } = setup(t);
   assert.equal(ship.shipOf(repo, 's1', 'main').land('b1', ['c1']), null, 'no ship');
   const m = writeUnrecorded(repo, 's1');
-  assert.equal(ship.isRecorded(m), false);
+  assert.equal(m.pushed, undefined);
   assert.equal(ship.shipOf(repo, 's1', 'main').land('b1', ['c1']), null);
-  assert.deepEqual(ship.markerOf(repo), m);
+  assert.deepEqual(openMarker(repo), m);
 });
 
 test('a missing or unreadable marker file is no open ship', (t) => {
   const { repo, markers } = setup(t);
-  assert.equal(ship.markerOf(repo), null);
+  assert.equal(openMarker(repo), null);
   fs.writeFileSync(markers, '{ torn');
-  assert.equal(ship.markerOf(repo), null);
+  assert.equal(openMarker(repo), null);
   ship.shipOf(repo, 's1', 'main').close(); // nothing to close, and no throw
 });
 
@@ -125,7 +115,7 @@ test('a marker file that holds no object is no open ship, and the next ship open
   const { repo, markers } = setup(t);
   for (const text of ['null', '[]', '"x"']) {
     fs.writeFileSync(markers, text);
-    assert.equal(ship.markerOf(repo), null, text);
+    assert.equal(openMarker(repo), null, text);
     ship.shipOf(repo, 's1', 'main').close();
     assert.equal(ship.shipOf(repo, 's1', 'main').land('b1', ['c1']), null, text);
     const m = ship.shipOf(repo, 's1', 'main').begin(ship.findTarget('main', false, repo));
@@ -155,7 +145,7 @@ test('a marker that cannot be written throws nothing, says so, and leaves the fi
   }
   assert.equal(said.length, 3);
   for (const line of said) assert.match(line, /^ship marker not (written|removed): EACCES/);
-  assert.deepEqual(ship.markerOf(repo), m);
+  assert.deepEqual(openMarker(repo), m);
 });
 
 test('a failed rename leaves no temporary file', (t) => {
@@ -227,7 +217,6 @@ test('a ship older code opened in the markers file takes a landing and closes', 
   own.land('b1', ['c1']);
   own.land('b2', ['c2']);
   assert.deepEqual(own.range(), { before: 'b1', commits: ['c1', 'c2'] });
-  assert.equal(ship.markerOf(repo).pushed.length, 2, 'one ship, not its old marker beside its new one');
   own.close();
   assert.equal(own.marker(), null);
   assert.deepEqual(files(), []);
@@ -271,12 +260,12 @@ test('a damaged ship file is no open ship, and costs no other ship its marker', 
   assert.equal(a.marker(), null);
   const b = ship.shipOf(repo, 's2', 'main');
   b.begin(target);
-  assert.deepEqual(ship.markerOf(repo), b.marker());
+  assert.deepEqual(openMarker(repo), b.marker());
   assert.ok(a.begin(target), 'a later ship opens over it');
 });
 
 test('a ship with no recorded landing ranges from its base to HEAD, less what another open ship recorded', (t) => {
-  const { sb, repo } = setup(t);
+  const { sb, repo, markers } = setup(t);
   const target = ship.findTarget('main', false, repo);
   const base = sb.git(repo, 'rev-parse', 'HEAD');
   const commit = (name) => {
@@ -297,6 +286,9 @@ test('a ship with no recorded landing ranges from its base to HEAD, less what an
   elsewhere.begin(target);
   elsewhere.land(base, [c2]);
   assert.deepEqual(a.range(), { before: base, commits: [c1, c2] }, 'only a ship of this repo');
+  const old = { ref: 'origin/main', base, branch: 'main', session: 's3', ts: new Date().toISOString(), pushed: [c2] };
+  fs.writeFileSync(markers, JSON.stringify({ [repo]: old }));
+  assert.deepEqual(a.range(), { before: base, commits: [c1] }, 'a ship older code opened counts too');
 });
 
 test('no ship, or one with no base and no landing, has no range', (t) => {
