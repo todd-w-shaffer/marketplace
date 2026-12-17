@@ -64,8 +64,8 @@ import { growingFile } from './growing-file'
 import type { FilePort } from './growing-file'
 import { cachedRead } from './kept-reads'
 import { recentRows } from './recent'
-import { emptyRunLog, lastActionOf, LOG_TAIL_BYTES, runLogAfter } from './run-log'
-import type { Action, RunLog } from './run-log'
+import { emptyRunLog, runLogAfter } from './run-log'
+import type { RunLog } from './run-log'
 import { runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { runName } from './run-name'
@@ -292,7 +292,10 @@ async function readPage($: EngineInterface, ls: Listings, main: string): Promise
 async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources): Promise<BuildLoop | null> {
   const dir = buildLoopDir(sources.archloopLogDir)
   const names = loopRunDirs((await $.fs.list(dir).catch(() => [])).filter(e => e.kind === 'dir').map(e => e.name))
-  if (names.length === 0) return null
+  if (names.length === 0) {
+    stepLogs.keep(new Set())
+    return null
+  }
   const pid = Number((await $.fs.read(`${dir}/.lock/pid`).catch(() => '')).trim())
   const isLocked = Number.isInteger(pid) && pid > 0 && (await alivePids($, [pid]).catch(() => new Set<number>())).has(pid)
   const texts = await Promise.all(names.map(name => $.fs.read(`${dir}/${name}/progress`).catch(() => '')))
@@ -312,28 +315,21 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
     const checkLog = [...files].filter(([n]) => /^check-.+\.log$/.test(n)).sort((a, b) => b[1] - a[1])[0]?.[0]
     const step = isLive ? liveStepOf(progress) : null
     const isCheck = step?.kind === 'check' && checkLog?.startsWith(`check-${step.name}-`) === true
+    const stepLog = step?.kind === 'plan' || step?.kind === 'review' ? `${run}/${step.name}.log` : null
+    stepLogs.keep(new Set(stepLog === null ? [] : [stepLog]))
     const [findings, questions, tail, tests, tool] = await Promise.all([
       $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(openFindings).catch(() => null),
       // A run with no parked file yet has parked nothing.
       parked === null ? [] : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
       isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
       isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,
-      step?.kind === 'plan' || step?.kind === 'review' ? readLastAction($, `${run}/${step.name}.log`) : null,
+      // A log that could not be read draws no action.
+      stepLog === null ? null : stepLogs.read(filePort($), stepLog, stepLog).then(read => read?.action ?? null),
     ])
     return buildLoopOf({ ...input, findings, questions, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
   }
+  stepLogs.keep(new Set())
   return null
-}
-
-/**
- * A run's newest tool call, from the end of its stream-json log. The log can
- * pass the 4 MiB read cap, so `tail -c` reads only its last LOG_TAIL_BYTES.
- */
-async function readLastAction($: EngineInterface, log: string): Promise<Action> {
-  const tail = await $.process
-    .run(['tail', '-c', String(LOG_TAIL_BYTES), log], { timeoutMs: 5000 })
-    .catch(() => ({ exitCode: 1, stdout: '' }))
-  return tail.exitCode === 0 ? lastActionOf(tail.stdout) : { text: '', sinceMs: null }
 }
 
 /** The growing files' engine adapter. `$.fs.read` rejects when a file cannot be read; a piped `tail` exits 0. */
@@ -345,6 +341,10 @@ const filePort = ($: EngineInterface): FilePort => ({
 // Each running run's log, by log path and run pid: a new run writes its log
 // afresh, and its pid is new.
 const runningLogs = growingFile(emptyRunLog(), runLogAfter)
+
+// The build loop's live plan or review log, by path: a reader of its own, so
+// each reader's `keep` forgets only its own logs.
+const stepLogs = growingFile(emptyRunLog(), runLogAfter)
 
 // token-ledger's record of what each /commit and /ship cost, under $HOME.
 const LEDGER = '.claude/token-ledger.jsonl'

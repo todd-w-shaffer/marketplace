@@ -270,7 +270,8 @@ exits, so the stage in flight is the newest session log or landing output: `p1/r
 
 For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, each run
 directory's `progress`, and the newest real run's `findings-<slice>.json`, highest `parked-<n>.json`, file times, the
-live check's test lines and last line, and the end of the live plan's or review's log. The slices a launch was given come from its process's command line. A run that closed no round and is not live, such as a dry run, is skipped. The page's
+live check's test lines and last line, and the live plan's or review's log, read as a running run's is, through a reader
+of its own: the whole log once, then only what it gained. The slices a launch was given come from its process's command line. A run that closed no round and is not live, such as a dry run, is skipped. The page's
 slices are `BUILD_SLICES` in `<main>/scripts/lib/your-page-clicks.mjs`, and their checks the titles
 `your-page-titles.mjs` gives the rows of `<main>/docs/your-page-clicks.md`, read with `node` once per mtimes. A file that is
 missing costs its own part of the card, and a line still being written waits for the next poll. The header of

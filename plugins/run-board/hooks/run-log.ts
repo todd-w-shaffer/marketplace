@@ -8,11 +8,6 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const list = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null) : []
 
-// How much of a run's stream-json log the board reads for its newest tool
-// call. A log passes the 4 MiB read cap within hours, so the board reads its
-// end with `tail -c`; one event line rarely passes 256 KiB.
-export const LOG_TAIL_BYTES = 262144
-
 // The longest tool summary the board draws, ellipsis included.
 const TOOL_SUMMARY_MAX = 48
 
@@ -124,7 +119,7 @@ function actionOf(read: ActionRead): Action {
   return { text: call.text, sinceMs: call.atMs }
 }
 
-/** What a run did last, from its log's lines; a first line `tail -c` cut fails to parse and is skipped. */
+/** What a run did last, from one read of its log's lines; a line cut short fails to parse and is skipped. */
 export function lastActionOf(tail: string): Action {
   return actionOf(tail.split('\n').reduce(actionAfter, emptyActionRead()))
 }

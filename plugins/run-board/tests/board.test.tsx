@@ -3118,6 +3118,49 @@ test('a check that hangs says so from its log', async ($, on) => {
   await ui.unmount()
 })
 
+// The loop planning its third round, with S758 still running on its own card.
+const PLANNING_PROGRESS = `${PAGELOOP_PROGRESS}${stampedAt([[NOW - 10 * MIN, `autopilot: ${BRIEFS}x.md exited 0 ($9.00)`], [NOW - 9 * MIN, 'stage: plan-3 started']])}\n`
+const PLAN_CALL = JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - 95_000).toISOString() })
+// More than 256 KiB of tool results after a call.
+const LONG_RESULTS = Array.from({ length: 300 }, () => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(1000) }] } }))
+
+test("a planning loop draws its plan's newest call however much of its log came after it", async ($, on) => {
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS, [`${PAGELOOP_RUN}/plan-3.log`]: `${[PLAN_CALL, ...LONG_RESULTS].join('\n')}\n` })
+  const { ui } = await pollPane($, on, files, tailOf(files))
+  expect(await has(ui, 'PLANNING')).toBe(true)
+  expect(await has(ui, 'Bash: Run the tests')).toBe(true)
+  await ui.unmount()
+})
+
+test('a planning loop whose plan log could not be read draws no action', async ($, on) => {
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS })
+  // Only `tail` could read the log.
+  const { ui } = await pollPane($, on, files, tailOf({ [`${PAGELOOP_RUN}/plan-3.log`]: `${PLAN_CALL}\n` }))
+  expect(await has(ui, 'no action logged yet')).toBe(true)
+  expect(await has(ui, 'Bash: Run the tests')).toBe(false)
+  await ui.unmount()
+})
+
+test("a running run's log and the plan's log are each read once, and a poll over neither grown reads neither again", async ($, on) => {
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS })
+  const looks: Record<string, number> = {}
+  // Each read of a log's text or size looks it up once.
+  const runCall = PLAN_CALL.replace('Run the tests', 'Run the checks')
+  for (const [path, text] of [[`${LOGS}/${S758}.log`, `${runCall}\n`], [`${PAGELOOP_RUN}/plan-3.log`, `${PLAN_CALL}\n`]] as const) {
+    Object.defineProperty(files, path, { enumerable: true, get: () => ((looks[path] = (looks[path] ?? 0) + 1), text) })
+  }
+  const { ui, clock } = await pollPane($, on, files)
+  expect(await has(ui, 'Bash: Run the checks')).toBe(true)
+  expect(await has(ui, 'Bash: Run the tests')).toBe(true)
+  const first = { ...looks }
+  await clock.advance(5000)
+  expect(await has(ui, 'Bash: Run the checks')).toBe(true)
+  expect(await has(ui, 'Bash: Run the tests')).toBe(true)
+  // The second poll only sizes each log: one reader's `keep` does not forget the other's log.
+  expect(Object.keys(looks).map(p => (looks[p] ?? 0) - (first[p] ?? 0))).toEqual([1, 1])
+  await ui.unmount()
+})
+
 test('the build loop puts nothing on the hint line', () => {
   const raw = statusOf({})
   const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: 1, questions: ['Which lamp?'], logs: {}, hung: null })
