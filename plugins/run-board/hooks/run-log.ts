@@ -119,11 +119,6 @@ function actionOf(read: ActionRead): Action {
   return { text: call.text, sinceMs: call.atMs }
 }
 
-/** What a run did last, from one read of its log's lines; a line cut short fails to parse and is skipped. */
-export function lastActionOf(tail: string): Action {
-  return actionOf(tail.split('\n').reduce(actionAfter, emptyActionRead()))
-}
-
 // The marks the phase fill reads from a run log's line, one alternative each:
 // a tool call's id and name; the first field of its input; a Skill call's
 // name and the start of its args, a mark of its own, since a global match

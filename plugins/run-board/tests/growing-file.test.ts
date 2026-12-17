@@ -5,6 +5,7 @@ import { growingFile } from '../hooks/growing-file'
 import type { FilePort } from '../hooks/growing-file'
 import { emptyRunLog, runLogAfter } from '../hooks/run-log'
 import type { Spend } from '../hooks/board'
+import { result, task, use } from './log-lines'
 
 // The growing file reader through a port held in memory: one file the test
 // grows, replaces or fails.
@@ -140,10 +141,10 @@ test('a log read in parts yields the events of the whole log, wherever a read st
   ]
   const text = lines.join('\n') + '\n'
   const events = [
-    { kind: 'use', id: 'T1', name: 'Bash', detail: 'npm run check', skill: '', args: '', nested: false },
-    { kind: 'result', id: 'T1' },
-    { kind: 'task', step: 'started', id: 'A1', agent: true },
-    { kind: 'use', id: 'R1', name: 'Skill', detail: '', skill: 'code-review', args: 'low abc..def', nested: false },
+    use('T1', 'Bash', { detail: 'npm run check' }),
+    result('T1'),
+    task('started', 'A1', true),
+    use('R1', 'Skill', { skill: 'code-review', args: 'low abc..def' }),
   ]
   for (let cut = 0; cut <= text.length; cut++) {
     const { file, port, write } = memoryFile(text.slice(0, cut))
@@ -167,7 +168,7 @@ test('a log keeps the newest LOG_EVENTS_KEPT events, and holds back a line still
   write(`${many}{"type":"tool_use","id":"T0"`)
   expect(await log.read(port, PATH, PATH)).toEqual(read)
   write(`${many}{"type":"tool_use","id":"T0","name":"Edit"}\n`)
-  expect((await log.read(port, PATH, PATH))?.events.at(-1)).toEqual({ kind: 'use', id: 'T0', name: 'Edit', detail: '', skill: '', args: '', nested: false })
+  expect((await log.read(port, PATH, PATH))?.events.at(-1)).toEqual(use('T0', 'Edit'))
 })
 
 // ---------- the ledger ----------

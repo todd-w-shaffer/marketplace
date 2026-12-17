@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import {
   clipLabel,
+  countUp,
   epicCellsShown,
   epicColumns,
   ago,
@@ -64,7 +65,7 @@ import {
 import { afterSittings, holdsEntry, sittingsOf } from '../hooks/queue-model'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
-import { eventsOf, logOf, near, ran, skillLine, useLine } from './log-lines'
+import { eventsOf, logOf, longResults, ran, skillLine, stamped as stampedLine, useLine } from './log-lines'
 import { laneRows, TIMELINE_AHEAD_MS, TIMELINE_BACK_MS } from '../hooks/timeline'
 import { lineTimes } from '../hooks/times'
 import type { Board, Deck, Ended, Run, SittingState, Waiting } from '../types'
@@ -315,9 +316,13 @@ test('a free slot has no card and no idle part on the hint line', async () => {
   expect(lanesOf(b).map(l => `${l.lane}:${l.runs.length}`)).toEqual(['epic:1'])
 })
 
+// The run's described call, started 95 seconds ago.
+const RUN_CALL = stampedLine(ran('1', 'npm test', 'Run the tests'), NOW - 95_000)
+
 test("a running run's card shows the timer beside its action", async ($, on) => {
-  const log = (seconds: number): string => JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - seconds * 1000).toISOString() })
-  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()), [`${LOGS}/${S758}.log`]: `${log(95)}\n` }
+  expect([29, 30, 95, 3850].map(s => countUp(NOW - s * 1000, NOW))).toEqual(['', '0:30', '1:35', '1:04:10'])
+  expect(countUp(null, NOW)).toBe('')
+  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()), [`${LOGS}/${S758}.log`]: `${RUN_CALL}\n` }
   const { ui } = await pollPane($, on, files)
   expect(await has(ui, 'Bash: Run the tests')).toBe(true)
   expect(await has(ui, '1:35')).toBe(true)
@@ -355,10 +360,7 @@ const tailOf = (files: Record<string, string>) => (argv: Argv) => {
 }
 
 test("a running card draws the run's newest call however much of its log came after it", async ($, on) => {
-  const call = JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - 95_000).toISOString() })
-  // More than 256 KiB of tool results after the call.
-  const results = Array.from({ length: 300 }, () => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(1000) }] } }))
-  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()), [`${LOGS}/${S758}.log`]: `${[call, ...results].join('\n')}\n` }
+  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()), [`${LOGS}/${S758}.log`]: `${logOf(RUN_CALL, longResults())}\n` }
   const { ui } = await pollPane($, on, files, tailOf(files))
   expect(await has(ui, 'Bash: Run the tests')).toBe(true)
   expect(await has(ui, '1:35')).toBe(true)
@@ -366,10 +368,9 @@ test("a running card draws the run's newest call however much of its log came af
 })
 
 test('a running card whose log could not be read draws no action', async ($, on) => {
-  const call = JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - 95_000).toISOString() })
   const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()) }
   // Only `tail` could read the log.
-  const { ui } = await pollPane($, on, files, tailOf({ [`${LOGS}/${S758}.log`]: `${call}\n` }))
+  const { ui } = await pollPane($, on, files, tailOf({ [`${LOGS}/${S758}.log`]: `${RUN_CALL}\n` }))
   expect(await has(ui, 'S758')).toBe(true)
   expect(await has(ui, 'Bash: Run the tests')).toBe(false)
   await ui.unmount()
@@ -448,6 +449,9 @@ test("a directory brief's blobs are every .md file directly in it, its README fi
   expect(byKey.get('docs/briefs/s411-cut')).toEqual(['bb2', 'aa1'])
   expect(byKey.get('docs/briefs/gone.md')).toBe(undefined)
 })
+
+// A fill to two places, so a checkpoint's fraction compares exactly.
+const near = (x: number | null): number | null => (x === null ? null : Math.round(x * 100) / 100)
 
 test('a running card and the hint line show the phase, the stage and the newest tool call', async () => {
   const raw = parseStatus(STATUS)
@@ -3120,12 +3124,10 @@ test('a check that hangs says so from its log', async ($, on) => {
 
 // The loop planning its third round, with S758 still running on its own card.
 const PLANNING_PROGRESS = `${PAGELOOP_PROGRESS}${stampedAt([[NOW - 10 * MIN, `autopilot: ${BRIEFS}x.md exited 0 ($9.00)`], [NOW - 9 * MIN, 'stage: plan-3 started']])}\n`
-const PLAN_CALL = JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - 95_000).toISOString() })
-// More than 256 KiB of tool results after a call.
-const LONG_RESULTS = Array.from({ length: 300 }, () => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(1000) }] } }))
+const PLAN_CALL = stampedLine(ran('1', 'npm test', 'Run the tests'), NOW - 95_000)
 
 test("a planning loop draws its plan's newest call however much of its log came after it", async ($, on) => {
-  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS, [`${PAGELOOP_RUN}/plan-3.log`]: `${[PLAN_CALL, ...LONG_RESULTS].join('\n')}\n` })
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS, [`${PAGELOOP_RUN}/plan-3.log`]: `${logOf(PLAN_CALL, longResults())}\n` })
   const { ui } = await pollPane($, on, files, tailOf(files))
   expect(await has(ui, 'PLANNING')).toBe(true)
   expect(await has(ui, 'Bash: Run the tests')).toBe(true)
