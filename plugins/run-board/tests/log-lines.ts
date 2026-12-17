@@ -8,7 +8,7 @@ export const saidOrDid = (
   { message, tool, parent }: { message?: string; tool?: string; parent?: string } = {},
 ): string => {
   const block = typeof content === 'string' ? { type: 'text', text: content } : { type: 'tool_use', ...(tool === undefined ? {} : { id: tool }), ...content }
-  return JSON.stringify({ type: 'assistant', message: { ...(message === undefined ? {} : { id: message }), content: [block] }, parent_tool_use_id: parent ?? null })
+  return JSON.stringify({ type: 'assistant', message: { ...(message === undefined ? {} : { id: message }), content: [block] }, parent_tool_use_id: parent || null })
 }
 // One event as Claude Code logs it: a message's blocks come a line each, under one id.
 export const said = (id: string, text: string, parent?: string): string => saidOrDid(text, { message: id, parent })
@@ -24,8 +24,9 @@ export const taskLine = (step: 'started' | 'progress' | 'notification', id: stri
   JSON.stringify({ type: 'system', subtype: `task_${step}`, task_id: 'a1', run_id: 'r1', tool_use_id: id, ...(type === '' ? {} : { task_type: type }) })
 export const resultLine = (id: string, content = 'ok'): string =>
   JSON.stringify({ type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content }] } })
-// More than 256 KiB of tool results, to come after a call.
-export const longResults = (): string[] => Array.from({ length: 300 }, (_, i) => resultLine(`L${i}`, 'x'.repeat(1000)))
+// More than 256 KiB of tool results, to come after a call; they name no call, so they give no events.
+export const longResults = (): string[] =>
+  Array.from({ length: 300 }, () => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(1000) }] } }))
 // A line with its stamp at `ms`.
 export const stamped = (line: string, ms: number): string => JSON.stringify({ ...JSON.parse(line), timestamp: new Date(ms).toISOString() })
 
