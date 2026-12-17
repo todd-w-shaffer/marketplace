@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { recordRead } from '../hooks/board'
-import type { ArchivedClaim, Ending } from '../hooks/board'
+import type { Ending } from '../hooks/board'
+import type { ArchivedClaim } from '../hooks/brief-store'
 import { RECENT_LIMIT, recentRows } from '../hooks/recent'
 import type { ProgressFile, RecentInput } from '../hooks/recent'
 

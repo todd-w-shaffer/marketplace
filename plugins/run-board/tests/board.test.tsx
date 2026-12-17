@@ -1,20 +1,13 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  archivedClaims,
   laneRows,
   clipLabel,
   epicCellsShown,
   epicColumns,
   ago,
   agoShort,
-  briefFiles,
-  briefFacts,
-  briefsRead,
-  cycleBlobMap,
-  lsTreeBlobs,
   shippedCount,
-  sittingsClaims,
   dotDigits,
   handoffQuestion,
   handoffStops,
@@ -32,7 +25,6 @@ import {
   loopCostOf,
   loopStageOf,
   newestRunDir,
-  onDeckOf,
   FOLD_KEY,
   outcomeDetail,
   phaseGlyphs,
@@ -61,23 +53,34 @@ import {
   isFolded,
   historyTag,
   lineTimes,
-  UNREAD_HEADER,
-  splitCounts,
   TIMELINE_AHEAD_MS,
   TIMELINE_BACK_MS,
   daySums,
-  planBlobs,
-  planHeadings,
-  recordedEpics,
   shortDollars,
   sparkGlyphs,
 } from '../hooks/board'
 import { buildLoopOf } from '../hooks/build-loop'
+import {
+  archivedClaims,
+  briefFacts,
+  briefFiles,
+  briefsRead,
+  cycleBlobMap,
+  lsTreeBlobs,
+  onDeckOf,
+  planBlobs,
+  planHeadings,
+  recordedEpics,
+  sittingsClaims,
+  splitCounts,
+  UNREAD_HEADER,
+} from '../hooks/brief-store'
 import { afterSittings, holdsEntry, sittingsOf } from '../hooks/queue-model'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
 import type { Board, Deck, Ended, Run, SittingState, Waiting } from '../types'
-import type { BriefFacts, BriefHeader, Ending, RawStatus, RecordRead } from '../hooks/board'
+import type { Ending, RawStatus, RecordRead } from '../hooks/board'
+import type { BriefFacts, BriefHeader } from '../hooks/brief-store'
 
 const STATUS = JSON.stringify({
   written: '2026-10-31T16:49:25Z',

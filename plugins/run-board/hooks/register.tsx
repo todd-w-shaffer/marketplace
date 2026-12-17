@@ -25,12 +25,7 @@ import {
   buildBoard,
   chainLine,
   buildLoop,
-  briefFiles,
-  briefsBlobs,
-  briefsRead,
-  cycleBlobMap,
   daySums,
-  lsTreeBlobs,
   shippedCount,
   elapsed,
   hoursMinutes,
@@ -40,8 +35,6 @@ import {
   JAM_OVER,
   jamLine,
   historyTag,
-  briefFacts,
-  cycleKeys,
   RECENT_SPLIT_CELLS,
   finishedToast,
   isLoopLanding,
@@ -78,11 +71,13 @@ import {
 } from './board'
 import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
+import { briefFacts, briefFiles, briefsBlobs, briefsRead, cycleBlobMap, cycleKeys, lsTreeBlobs } from './brief-store'
+import type { BriefFacts, BriefsRead } from './brief-store'
 import { recentRows } from './recent'
 import { cachedRead, prune, runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { briefKey, runName } from './run-name'
-import type { Action, BriefFacts, BriefsRead, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
+import type { Action, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads

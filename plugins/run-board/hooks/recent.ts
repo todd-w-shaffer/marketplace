@@ -1,6 +1,7 @@
 import type { Ended } from '../types'
 import { outcomeDetail, planOf, splitCells, TOTALS } from './board'
-import type { ArchivedClaim, Ending, RawStatus } from './board'
+import type { Ending, RawStatus } from './board'
+import type { ArchivedClaim } from './brief-store'
 import { baseName, runName, runOfProgress, sittingOf } from './run-name'
 
 // RECENT: which finished sittings the pane lists, and what each row carries.
