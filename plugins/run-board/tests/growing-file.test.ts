@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { emptyLogMarks, LOG_MARK_LINES, LOG_MARKS, logMarksAfter, logMarksText } from '../hooks/board'
+import { emptyLogMarks, ledgerSpends, LOG_MARK_LINES, LOG_MARKS, logMarksAfter, logMarksText } from '../hooks/board'
 import { CHUNK_BYTES, growingFile } from '../hooks/growing-file'
 import type { FilePort } from '../hooks/growing-file'
+import type { Spend } from '../hooks/board'
 
 // The growing file reader through a port held in memory: one file the test
 // grows, replaces or fails.
@@ -158,4 +159,23 @@ test('a log keeps the newest LOG_MARK_LINES marks, and holds back a line still b
   expect(await log.read(port, PATH, PATH)).toEqual(read)
   write(`${many}{"type":"tool_use","id":"T2","name":"Edit"}\n`)
   expect((await log.read(port, PATH, PATH))?.marks.at(-1)).toBe(`${LOG_MARK_LINES + 6}:"type":"tool_use","id":"T2","name":"Edit"`)
+})
+
+// ---------- the ledger ----------
+
+test('the ledger yields the same spends wherever a read stops', async () => {
+  const text = [
+    { kind: 'commit', ts: '2026-11-06T12:00:00Z', window: { start: '2026-11-06T11:00:00Z' }, cost: { usd: 6 } },
+    { kind: 'ship', ts: '2026-11-06T12:30:00Z', window: { start: '2026-11-06T12:20:00Z' }, overhead: { usd: 1.5 } },
+    { kind: 'commit', ts: '2026-11-06T12:40:00Z', cost: { usd: null } },
+    { kind: 'commit', ts: '2026-11-06T12:50:00Z', phase: 'plan', sitting: 682, cost: { usd: 2 } },
+  ].map(r => `${JSON.stringify(r)}\n`).join('')
+  expect(ledgerSpends(text).length).toBe(3)
+  for (let cut = 0; cut <= text.length; cut++) {
+    const { port, write } = memoryFile(text.slice(0, cut))
+    const ledger = growingFile<Spend[]>([], (spends, lines) => [...spends, ...ledgerSpends(lines)])
+    await ledger.read(port, PATH, PATH)
+    write(text)
+    expect(await ledger.read(port, PATH, PATH)).toEqual(ledgerSpends(text))
+  }
 })

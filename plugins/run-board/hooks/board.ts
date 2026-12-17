@@ -2127,18 +2127,6 @@ export function ledgerSpends(text: string): Spend[] {
   return out
 }
 
-/**
- * Spends from one chunk of the ledger, read from where the last chunk
- * stopped: `partial` is the cut line the last chunk ended on. Returns the
- * spends of every line the two complete, and the line this chunk leaves cut.
- */
-export function ledgerChunk(partial: string, chunk: string): { spends: Spend[]; partial: string } {
-  const text = partial + chunk
-  const end = text.lastIndexOf('\n')
-  if (end === -1) return { spends: [], partial: text }
-  return { spends: ledgerSpends(text.slice(0, end)), partial: text.slice(end + 1) }
-}
-
 const DAY_MS = 86400000
 
 // How many local days the header's sparkline sums.

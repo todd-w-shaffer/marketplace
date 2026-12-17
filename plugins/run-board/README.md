@@ -109,7 +109,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   cannot be read. It reads
   from `~/.claude/token-ledger.jsonl` (each commit's `cost.usd` and each ship's `overhead.usd`,
   across every project). The ledger outgrows one 4 MiB read, so the board reads it once in 3 MiB chunks,
-  then only the bytes past where it stopped; a file that shrank is read again from the start.
+  then only the bytes past where it stopped; a file that shrank is read again from the start, and a read that
+  fails costs no spend, since the next one goes on from what arrived.
 - **`/board`** opens a pane with a rounded card per slot that holds a run: its progress bar, phase line,
   time and cost. A free slot has no card. Then EPICS, drawn when a live brief has an `Epic:` line: one row per
   epic, `design system  ■■□□□□  1/6  ● S693 running`. The label is the plan epic's title, from the `### E2: design

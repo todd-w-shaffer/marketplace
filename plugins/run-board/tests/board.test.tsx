@@ -18,7 +18,6 @@ import {
   lanesOf,
   countUp,
   lastActionOf,
-  ledgerChunk,
   ledgerSpends,
   inFlight,
   localClock,
@@ -686,17 +685,6 @@ test('the ledger reads as spends', async () => {
   expect(spends.length).toBe(4)
   expect(spends[0]).toEqual({ startMs: Date.parse('2026-11-06T11:00:00Z'), endMs: Date.parse('2026-11-06T12:00:00Z'), usd: 6, kind: 'commit' })
   expect(spends[3]).toEqual({ startMs: Date.parse('2026-11-06T12:50:00Z'), endMs: Date.parse('2026-11-06T12:50:00Z'), usd: 2, kind: 'commit' })
-})
-
-test('the ledger reads in chunks that cut lines anywhere', async () => {
-  const text = `${LEDGER.split('\n').slice(0, 5).join('\n')}\n`
-  // Every cut point gives the same spends as one read, and leaves nothing behind; one cuts inside `"sitting"`.
-  for (const cut of [1, 37, 120, text.indexOf('"sitting"') + 4, text.length - 1]) {
-    const first = ledgerChunk('', text.slice(0, cut))
-    const second = ledgerChunk(first.partial, text.slice(cut))
-    expect([...first.spends, ...second.spends]).toEqual(ledgerSpends(text))
-    expect(second.partial).toBe('')
-  }
 })
 
 // A loop run's progress, copied from run 2026-10-28-0730 up to its first landing.
@@ -2258,7 +2246,10 @@ test('one poll reads the files and the ledger, and writes a board with plan cost
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'board' } }))
   on('ui.status', () => ({ value: undefined }))
-  on('fs.read', (_: unknown, e: { path: string }) => (e.path in POLL_FILES ? { value: POLL_FILES[e.path] } : { deny: 'no such file' }))
+  const ledger = `${PLAN_LEDGER}\n`
+  const files = { ...POLL_FILES, [LEDGER_PATH]: ledger }
+  on('fs.read', (_: unknown, e: { path: string; as?: string; offset?: number; length?: number }) => readOf(files, e))
+  on('fs.stat', (_: unknown, e: { path: string }) => statOf(files, e.path))
   on('fs.list', (_: unknown, e: { path: string }) =>
     e.path === LOGS
       ? { value: Object.entries(POLL_MTIMES).map(([name, mtimeMs]) => ({ name, kind: 'file', size: 1, mtimeMs })) }
@@ -2266,7 +2257,6 @@ test('one poll reads the files and the ledger, and writes a board with plan cost
         ? OWNER_LISTING
         : { deny: 'no such directory' },
   )
-  const ledger = `${PLAN_LEDGER}\n`
   on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
     const [cmd = '', ...args] = e.argv
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
@@ -2276,7 +2266,6 @@ test('one poll reads the files and the ledger, and writes a board with plan cost
     if (printed !== undefined) return out(printed.stdout, printed.exitCode)
     if (isPlanCosts(e.argv)) return out(PLAN_COSTS_STDOUT)
     if (cmd === 'stat') return out(String(ledger.length))
-    if (cmd === 'sh') return out(ledger.slice(Number(args[3]) - 1, Number(args[3]) - 1 + Number(args[5])))
     if (cmd === 'date') return out('-0500')
     if (cmd === 'ps') return out('1\n')
     return out('', 1)
@@ -2759,7 +2748,12 @@ test('one poll counts every brief, reads epics from sittings.json and the plan, 
   on('command.register', () => ({ value: { command: 'board' } }))
   on('ui.status', () => ({ value: undefined }))
   const status = JSON.stringify({ ...DEFAULT_STATUS, dispatcher: 1, running: [], queued: [{ entry: 1, brief: `${BRIEFS}s694-system-catalogue.md`, lane: '', reason: 'a free slot', cause: null }], finished: [] })
-  on('fs.read', (_: unknown, e: { path: string }) => (e.path === `${LOGS}/status.json` ? { value: status } : { deny: 'no such file' }))
+  // Shorter than PLAN_LEDGER, which an earlier poll read, so this poll reads the ledger again from its start.
+  // At -0500 its one commit falls at 22:00 the day before.
+  const ledger = `${JSON.stringify({ kind: 'commit', ts: '2026-10-31T03:00:00Z', cost: { usd: 5 } })}\n`
+  const files = { [`${LOGS}/status.json`]: status, [LEDGER_PATH]: ledger }
+  on('fs.read', (_: unknown, e: { path: string; as?: string; offset?: number; length?: number }) => readOf(files, e))
+  on('fs.stat', (_: unknown, e: { path: string }) => statOf(files, e.path))
   on('fs.list', (_: unknown, e: { path: string }) =>
     e.path === LOGS
       ? { value: [{ name: 'status.json', kind: 'file' as const, size: 1, mtimeMs: NOW, isLink: false }] }
@@ -2768,9 +2762,6 @@ test('one poll counts every brief, reads epics from sittings.json and the plan, 
         : { deny: 'no such directory' },
   )
   const blobs: Record<string, string> = { c7694: briefText('S694', 'dashboard/E2', '', 3), c7515: EPIC_SITTINGS, c7901: DASHBOARD_PLAN }
-  // Shorter than PLAN_LEDGER, which an earlier poll read, so this poll reads the ledger again from its start.
-  // At -0500 its one commit falls at 22:00 the day before.
-  const ledger = `${JSON.stringify({ kind: 'commit', ts: '2026-10-31T03:00:00Z', cost: { usd: 5 } })}\n`
   let planReads = 0
   on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
     const [cmd = '', ...args] = e.argv
@@ -2788,7 +2779,6 @@ test('one poll counts every brief, reads epics from sittings.json and the plan, 
     const printed = printAnswer(e.argv, sha => blobs[sha] ?? null)
     if (printed !== undefined) return out(printed.stdout, printed.exitCode)
     if (cmd === 'stat') return out(String(ledger.length))
-    if (cmd === 'sh') return out(ledger.slice(Number(args[3]) - 1, Number(args[3]) - 1 + Number(args[5])))
     if (cmd === 'date') return out('-0500')
     if (cmd === 'ps') return out('1\n')
     return out('', 1)
@@ -3464,6 +3454,7 @@ const deckFiles = (): Record<string, string> => ({
   [`${LOGS}/${S682_RUN}.progress`]: stampedAt([[NOW - 2 * HOUR, 'slot: 1'], [NOW - HOUR, 'finished: shipped; production is live (run 1). ($22.40, 60 min)']]),
   [`${SOURCES.log_dir}/${S682_RUN}.run.json`]: recordJson(endOf('shipped; production is live (run 1). ($22.40, 60 min)')),
   [`${SOURCES.main}/scripts/run-status.mjs`]: '',
+  [LEDGER_PATH]: LEDGER_TEXT,
 })
 /** Whether argv is the board's piped --print of S780's blob: pipefail, /dev/stdin, the main checkout's owner, the sha. */
 const isDeckPrint = (argv: Argv): boolean =>
@@ -3485,10 +3476,6 @@ function deckRun(deck: () => RunAnswer | Promise<RunAnswer>, plans: () => RunAns
     if (isDeckPrint(argv)) return deck()
     if (isPlanCosts(argv)) return cwd === SOURCES.main ? plans() : { exitCode: 1, stdout: '' }
     if (argv[0] === 'stat') return { exitCode: 0, stdout: String(LEDGER_TEXT.length) }
-    if (argv[0] === 'sh' && (argv[2] ?? '').includes('tail -c')) {
-      const from = Number(argv[4]) - 1
-      return { exitCode: 0, stdout: LEDGER_TEXT.slice(from, from + Number(argv[6])) }
-    }
     return undefined
   }
 }
@@ -3508,6 +3495,25 @@ test("an unqueued brief draws what --print prints for its blob, and the plan col
   expect(calls.filter(c => isPlanCosts(c.argv)).map(c => c.cwd)).toEqual([SOURCES.main])
   expect(calls.filter(c => isPlanCosts(c.argv)).map(c => c.argv[2])).toEqual([LEDGER_PATH])
   await ui.unmount()
+})
+
+test('a ledger that cannot be read draws no spend line, and the next poll that reads it draws every spend', async ($, on) => {
+  const files = deckFiles()
+  const spend = JSON.stringify({ kind: 'commit', ts: iso(NOW - MIN), cost: { usd: 5 } })
+  files[LEDGER_PATH] = `${spend}\n`
+  const { ui, clock, mount } = await pollPane($, on, files)
+  expect(await has(ui, '$5 14d')).toBe(true)
+  await ui.unmount()
+  delete files[LEDGER_PATH]
+  await clock.advance(5000)
+  const unread = await mount()
+  expect(await has(unread, '14d')).toBe(false)
+  await unread.unmount()
+  files[LEDGER_PATH] = `${spend}\n${spend}\n`
+  await clock.advance(5000)
+  const again = await mount()
+  expect(await has(again, '$10 14d')).toBe(true)
+  await again.unmount()
 })
 
 for (const [name, answer] of [

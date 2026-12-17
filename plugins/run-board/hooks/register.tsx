@@ -38,7 +38,7 @@ import {
   finishedToast,
   isLoopLanding,
   lastActionOf,
-  ledgerChunk,
+  ledgerSpends,
   phaseGlyphs,
   phaseLine,
   phaseName,
@@ -355,44 +355,7 @@ const runLogs = growingFile(emptyLogMarks(), logMarksAfter)
 
 // token-ledger's record of what each /commit and /ship cost, under $HOME.
 const LEDGER = '.claude/token-ledger.jsonl'
-// How much of the ledger one read takes: `$.process.run` keeps 4 MiB of
-// output, and the whole file passes that, so the first read takes it in
-// chunks.
-const LEDGER_CHUNK_BYTES = 3 * 1024 * 1024
-
-// The ledger as read so far. It only grows, by a line per /commit and /ship,
-// so each poll reads only the bytes past `offset`; a file shorter than
-// `offset` was replaced, and is read again from the start.
-type Ledger = { offset: number; partial: string; spends: Spend[] }
-const emptyLedger = (): Ledger => ({ offset: 0, partial: '', spends: [] })
-let ledger: Ledger = emptyLedger()
-
-// The ledger read in flight. A poll that starts while another reads awaits
-// that read, so two never advance `ledger` from the same offset.
-let ledgerRead: Promise<boolean> | null = null
-
-/** Reads the ledger past `ledger.offset`; false when it could not be read. */
-async function readLedger($: EngineInterface, path: string): Promise<boolean> {
-  const stat = await $.process.run(['stat', '-f', '%z', path], { timeoutMs: 5000 })
-  const size = Number(stat.stdout.trim())
-  if (stat.exitCode !== 0 || !Number.isFinite(size)) return false
-  if (size < ledger.offset) ledger = emptyLedger()
-  while (ledger.offset < size) {
-    const count = Math.min(LEDGER_CHUNK_BYTES, size - ledger.offset)
-    const chunk = await $.process.run(
-      ['sh', '-c', 'tail -c +"$1" "$2" | head -c "$3"', 'sh', String(ledger.offset + 1), path, String(count)],
-      { timeoutMs: 5000 },
-    )
-    if (chunk.exitCode !== 0) return false
-    const read = ledgerChunk(ledger.partial, chunk.stdout)
-    ledger = {
-      offset: ledger.offset + count,
-      partial: read.partial,
-      spends: [...ledger.spends, ...read.spends],
-    }
-  }
-  return true
-}
+const ledger = growingFile<Spend[]>([], (spends, lines) => [...spends, ...ledgerSpends(lines)])
 
 /**
  * What the spends came to on each of the last 14 local days in the offset
@@ -400,10 +363,9 @@ async function readLedger($: EngineInterface, path: string): Promise<boolean> {
  * be read.
  */
 async function readSpend($: EngineInterface, home: string, now: number, utcOffset: Promise<string>): Promise<{ days: number[] } | null> {
-  if (ledgerRead === null) ledgerRead = readLedger($, `${home}/${LEDGER}`).finally(() => (ledgerRead = null))
-  const [isRead, offset] = await Promise.all([ledgerRead, utcOffset])
-  if (!isRead) return null
-  return { days: daySums(ledger.spends, now, offset) }
+  const path = `${home}/${LEDGER}`
+  const [spends, offset] = await Promise.all([ledger.read(filePort($), path, path), utcOffset])
+  return spends === null ? null : { days: daySums(spends, now, offset) }
 }
 
 /** Each sitting's plan and build dollars, by `S<n>`, as plan-costs.mjs prints them. */
