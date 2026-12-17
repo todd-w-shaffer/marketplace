@@ -65,7 +65,7 @@ import type { FilePort } from './growing-file'
 import { cachedRead } from './kept-reads'
 import { recentRows } from './recent'
 import { emptyRunLog, lastActionOf, LOG_TAIL_BYTES, runLogAfter } from './run-log'
-import type { Action, LogEvent } from './run-log'
+import type { Action, RunLog } from './run-log'
 import { runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { runName } from './run-name'
@@ -342,9 +342,9 @@ const filePort = ($: EngineInterface): FilePort => ({
   bytes: async (path, offset, length) => Uint8Array.fromBase64((await $.fs.read(path, { as: 'bytes', offset, length })).base64),
 })
 
-// Each running run's log events, by log path and run pid: a new run writes
-// its log afresh, and its pid is new.
-const runLogs = growingFile(emptyRunLog(), runLogAfter)
+// Each running run's log, by log path and run pid: a new run writes its log
+// afresh, and its pid is new.
+const runningLogs = growingFile(emptyRunLog(), runLogAfter)
 
 // token-ledger's record of what each /commit and /ship cost, under $HOME.
 const LEDGER = '.claude/token-ledger.jsonl'
@@ -679,8 +679,7 @@ async function poll($: EngineInterface): Promise<void> {
     running: raw.running,
     onMain: Object.keys(afters),
   })
-  const tools: Record<string, Action> = {}
-  const events: Record<string, readonly LogEvent[]> = {}
+  const logs: Record<string, RunLog> = {}
   // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
   const logFiles = await ls(sources.logDir)
   const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(runName(brief).limit)))
@@ -689,13 +688,12 @@ async function poll($: EngineInterface): Promise<void> {
     const log = `${dir}/${runName(run.brief).log}`
     const key = `${log}#${run.pid ?? ''}`
     readKeys.add(key)
-    tools[run.brief] = await readLastAction($, log)
-    // A log that could not be read draws no fill, rather than an empty one.
-    const read = await runLogs.read(filePort($), log, key)
-    if (read !== null) events[run.brief] = read.events
+    // A log that could not be read draws neither the action nor the fill, rather than empty ones.
+    const read = await runningLogs.read(filePort($), log, key)
+    if (read !== null) logs[run.brief] = read
   }
-  // A run no longer running keeps no events.
-  runLogs.keep(readKeys)
+  // A run no longer running keeps no log.
+  runningLogs.keep(readKeys)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
   // Null when `ps` failed, which says nothing of any run.
   const pidsRead = await alivePids($, pids).catch(() => null)
@@ -739,9 +737,8 @@ async function poll($: EngineInterface): Promise<void> {
     records,
     recent,
     onDeck,
-    tools,
+    runLogs: logs,
     limited,
-    events,
     cycles,
     utcOffset,
     health,
@@ -860,6 +857,29 @@ export const register: Register = on => {
           ))}
         </Text>,
       ]
+    }
+
+    // A live card's bar, then its phase line, with how long the call it names has run.
+    const liveRows = (r: Run, width: number, checkedAt: number) => {
+      const line = phaseLine(r)
+      const timer = countUp(line.sinceMs, checkedAt)
+      return (
+        <Box flexDirection="column" marginTop={1}>
+          {phaseRows(r, width)}
+          <Box columnGap={2}>
+            <Box flexShrink={1} minWidth={0}>
+              <Text wrap="truncate-end" color={r.isLimited ? F.yellow : F.overlay2}>
+                {line.text}
+              </Text>
+            </Box>
+            {timer !== '' && (
+              <Box flexShrink={0}>
+                <Text color={F.peach}>{timer}</Text>
+              </Box>
+            )}
+          </Box>
+        </Box>
+      )
     }
 
     if (b === null) {
@@ -1295,22 +1315,7 @@ export const register: Register = on => {
                 {r.isAlive && r.source === 'newer' ? (
                   <Text color={F.yellow}>{RECORD_NEWER}</Text>
                 ) : r.isAlive ? (
-                  <Box flexDirection="column" marginTop={1}>
-                    {phaseRows(r, segmentWidth(e.props.bodyColumns, r.phases.length))}
-                    <Box columnGap={2}>
-                      <Box flexShrink={1} minWidth={0}>
-                        <Text wrap="truncate-end" color={r.isLimited ? F.yellow : F.overlay2}>
-                          {phaseLine(r)}
-                        </Text>
-                      </Box>
-                      {/* How long that call has run, when the line names one. */}
-                      {r.tool !== '' && phaseLine(r).endsWith(r.tool) && countUp(r.toolSinceMs, b.checkedAt) !== '' && (
-                        <Box flexShrink={0}>
-                          <Text color={F.peach}>{countUp(r.toolSinceMs, b.checkedAt)}</Text>
-                        </Box>
-                      )}
-                    </Box>
-                  </Box>
+                  liveRows(r, segmentWidth(e.props.bodyColumns, r.phases.length), b.checkedAt)
                 ) : (
                   <Text color={F.red}>launcher gone, no finished line</Text>
                 )}

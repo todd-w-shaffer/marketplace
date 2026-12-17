@@ -178,6 +178,17 @@ A sitting archived in `sittings.json` with no sitting progress file and no old-f
 **Rescued**:
 A run that stopped, or whose deploy went red, and whose sitting was then archived by hand. RECENT lists it at its stop time with the stopped run's time and cost. Any `archived` string counts, a bare day included.
 
+## Run log
+
+hooks/run-log.ts holds these.
+
+**Run log**:
+A run's stream-json `<name>.log`, which the board reads once a poll for the run's newest action and its phase fill.
+_Avoid_: progress file (the launcher's own log)
+
+**Action**:
+The newest tool call a run made, with when it started.
+
 ## Growing files
 
 hooks/growing-file.ts reads these: each running run's log, and the token ledger.

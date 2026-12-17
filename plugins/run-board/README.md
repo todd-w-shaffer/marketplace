@@ -37,8 +37,9 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   file's mtime, the brief's path and mtime, and `run-status.mjs`'s mtime), and with neither it draws from status.json
   alone, its stage `starting`. A record older than its progress file missed its last write, so a running run draws
   through `--print` too, as a finished one does. Under the bar, the phase line reads `committing · Bash: Run the focused check`: the
-  stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call (for a command with no description, the sentence the session said with it or since, else the command without its leading `cd`), with a timer such as `1:35` once it has run 30 seconds, read from the last 256 KiB of the run's
-  stream-json `.log` with `tail -c`, because the log can pass the 4 MiB read cap.
+  stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call (for a command with no description, the sentence the session said with it or since, else the command without its leading `cd`), with a timer such as `1:35` once it has run 30 seconds. Both come from the run's stream-json `.log`, in the same read
+  as the phase fill below, so the newest call is found however much of the log came after it. A poll that cannot read
+  the log draws neither the call nor the fill.
 - **Phase fill.** The block in flight fills left to right, each cell climbing `⣀⣤⣶⣿`, from the run's stream-json `.log`:
   `LOG_MARKS` pulls a few short marks from a line (tool calls and their first input field, Skill args, `task_started`,
   `task_progress` and `task_notification`, tool results, the parent id that nests an agent's calls), and the board keeps the

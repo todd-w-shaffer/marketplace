@@ -317,10 +317,61 @@ test('a free slot has no card and no idle part on the hint line', async () => {
 
 test("a running run's card shows the timer beside its action", async ($, on) => {
   const log = (seconds: number): string => JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - seconds * 1000).toISOString() })
-  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()) }
-  const { ui } = await pollPane($, on, files, argv => (argv[0] === 'tail' ? { exitCode: 0, stdout: log(95) } : undefined))
+  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()), [`${LOGS}/${S758}.log`]: `${log(95)}\n` }
+  const { ui } = await pollPane($, on, files)
   expect(await has(ui, 'Bash: Run the tests')).toBe(true)
   expect(await has(ui, '1:35')).toBe(true)
+  await ui.unmount()
+})
+
+test('the phase line says when the call it names started, and null when it names none', async () => {
+  const raw = parseStatus(runningStatus())
+  if (raw === null) throw new Error('status did not parse')
+  const action = { text: 'Bash: Run the tests', sinceMs: NOW - 95_000 }
+  const runOf = (stage: string, more: { limited?: boolean; text?: string; done?: boolean } = {}) => {
+    const phases = phasesAt(3, more.done === true ? 7 : 1)
+    const b = buildBoard(raw, new Set([11]), NOW, {
+      records: { [S758_BRIEF]: runRead({ stage, phases }) },
+      runLogs: { [S758_BRIEF]: { action: { ...action, text: more.text ?? action.text }, events: [] } },
+      limited: new Set(more.limited === true ? [S758_BRIEF] : []),
+    })
+    const run = b.running[0]
+    if (run === undefined) throw new Error('run missing')
+    return phaseLine(run)
+  }
+  expect(runOf('working')).toEqual({ text: 'Bash: Run the tests', sinceMs: NOW - 95_000 })
+  expect(runOf('committing')).toEqual({ text: 'committing · Bash: Run the tests', sinceMs: NOW - 95_000 })
+  // A log that holds no call gives a line that names none, with no start.
+  expect(runOf('working', { text: '' })).toEqual({ text: '', sinceMs: null })
+  expect(runOf('working', { limited: true })).toEqual({ text: 'waiting on limit', sinceMs: null })
+  expect(runOf('working', { done: true })).toEqual({ text: 'finishing', sinceMs: null })
+})
+
+// A `tail -c <bytes> <path>` that answers from the poll's files, as the real one would.
+const tailOf = (files: Record<string, string>) => (argv: Argv) => {
+  if (argv[0] !== 'tail') return undefined
+  const text = files[argv.at(-1) ?? '']
+  return text === undefined ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: text.slice(-Number(argv[2])) }
+}
+
+test("a running card draws the run's newest call however much of its log came after it", async ($, on) => {
+  const call = JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - 95_000).toISOString() })
+  // More than 256 KiB of tool results after the call.
+  const results = Array.from({ length: 300 }, () => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(1000) }] } }))
+  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()), [`${LOGS}/${S758}.log`]: `${[call, ...results].join('\n')}\n` }
+  const { ui } = await pollPane($, on, files, tailOf(files))
+  expect(await has(ui, 'Bash: Run the tests')).toBe(true)
+  expect(await has(ui, '1:35')).toBe(true)
+  await ui.unmount()
+})
+
+test('a running card whose log could not be read draws no action', async ($, on) => {
+  const call = JSON.stringify({ ...JSON.parse(ran('1', 'npm test', 'Run the tests')), timestamp: new Date(NOW - 95_000).toISOString() })
+  const files = { [`${LOGS}/status.json`]: runningStatus(), [S758_RECORD]: JSON.stringify(runningRecord()) }
+  // Only `tail` could read the log.
+  const { ui } = await pollPane($, on, files, tailOf({ [`${LOGS}/${S758}.log`]: `${call}\n` }))
+  expect(await has(ui, 'S758')).toBe(true)
+  expect(await has(ui, 'Bash: Run the tests')).toBe(false)
   await ui.unmount()
 })
 // S395's progress up to its xhigh review, and S393's in cycle 2, as their runs wrote them.
@@ -419,9 +470,13 @@ test('a running card and the hint line show the phase, the stage and the newest 
         [s393]: runRead({ stage: 'working', phases: phasesAt(2, 1), note: { text: "Cycle 2's build is running.", cost: 10.62 } }),
         [s395]: runRead({ phases: phasesAt(3, 4), note: { text: "Waiting for cycle 3's build.", cost: 6.06 } }),
       },
-      tools: { [s393]: { text: 'Bash: Run the focused check', sinceMs: null } },
       cycles: { [s393]: 2, [s395]: 3 },
-      events: { [s393]: eventsOf(logOf(skillLine('R1', 'code-review', 'low a~1..a'), useLine('E1', 'Edit', { file_path: '/x/a.ts' }))) },
+      runLogs: {
+        [s393]: {
+          action: { text: 'Bash: Run the focused check', sinceMs: null },
+          events: eventsOf(logOf(skillLine('R1', 'code-review', 'low a~1..a'), useLine('E1', 'Edit', { file_path: '/x/a.ts' }))),
+        },
+      },
     },
   )
   const [epic, fix] = b.running
@@ -430,12 +485,12 @@ test('a running card and the hint line show the phase, the stage and the newest 
   expect(near(epic.fill)).toBe(0.2)
   expect(fix.fill).toBeNull()
   // The bar's lit label names the phase, so the phase line names neither the phase nor its session.
-  expect(phaseLine(epic)).toBe('Bash: Run the focused check')
-  expect(phaseLine(fix)).toBe('')
-  expect(phaseLine({ ...epic, stage: 'committing', tool: '' })).toBe('committing')
-  expect(phaseLine({ ...epic, stage: 'committing' })).toBe('committing · Bash: Run the focused check')
-  expect(phaseLine({ ...epic, stage: 'review low', tool: '' })).toBe('')
-  expect(phaseLine({ ...epic, phases: epic.phases.map(p => ({ ...p, state: 'done' as const })), tool: '' })).toBe('finishing')
+  expect(phaseLine(epic).text).toBe('Bash: Run the focused check')
+  expect(phaseLine(fix).text).toBe('')
+  expect(phaseLine({ ...epic, stage: 'committing', tool: '' }).text).toBe('committing')
+  expect(phaseLine({ ...epic, stage: 'committing' }).text).toBe('committing · Bash: Run the focused check')
+  expect(phaseLine({ ...epic, stage: 'review low', tool: '' }).text).toBe('')
+  expect(phaseLine({ ...epic, phases: epic.phases.map(p => ({ ...p, state: 'done' as const })), tool: '' }).text).toBe('finishing')
   expect(statusLine(b)).toBe('● S393 ⣿⣤⣀⣀⣀⣀⡇ c2 1h06m │ ● S395 ⣿⣿⣿⣿⣤⣀⣀⡇ xhigh 1h37m │ $16.68')
 })
 
@@ -3527,12 +3582,12 @@ test('a run that waits on the limit says so on its phase line and the hint line,
   const at = (pids: number[]) =>
     buildBoard(raw, new Set(pids), NOW, {
       records: { [S758_BRIEF]: runRead() },
-      tools: { [S758_BRIEF]: { text: 'Bash: Run the focused check', sinceMs: null } },
+      runLogs: { [S758_BRIEF]: { action: { text: 'Bash: Run the focused check', sinceMs: null }, events: [] } },
       limited: new Set([S758_BRIEF]),
     })
   const [run] = at([11]).running
   if (run === undefined) throw new Error('run missing')
-  expect(phaseLine(run)).toBe('waiting on limit')
+  expect(phaseLine(run).text).toBe('waiting on limit')
   expect(statusLine(at([11]))).toBe('‖ S758 waiting on limit 30m │ $3.00')
   expect(statusLine(at([]))).toBe('✗ S758 launcher gone │ $3.00')
 })

@@ -1,7 +1,7 @@
 import type { Block, BlockKind, Board, BriefCost, BuildLoop, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, TimelineBar, TreeRow, Waiting } from '../types'
 import { pathsPeer, queueModel, sittingNumber } from './queue-model'
 import { phaseFill } from './run-log'
-import type { Action, LogEvent } from './run-log'
+import type { RunLog } from './run-log'
 import { baseName, briefKey, sittingOf } from './run-name'
 import { DOT_BIT, slotNumber, timelineOf } from './timeline'
 import { elapsed, finishedAt, hour12, hoursMinutes, MINUTE_MS, offsetMinutes, parseMs, TOTALS } from './times'
@@ -322,6 +322,9 @@ const QUIET_STAGES = new Set(['savor', 'starting', 'working', 'review low', 'sim
 /** What a run that waits on the usage limit reads, on its card and the hint line. */
 export const LIMIT_WAIT = 'waiting on limit'
 
+/** A running card's phase line, and when the tool call it names started: null when it names none, or the call has no stamp. */
+export type PhaseLine = { text: string; sinceMs: number | null }
+
 /**
  * A running card's phase line: the stage when it adds to the phase, then the
  * newest tool call. The bar's lit label names the phase, and the bar's `⋮`
@@ -329,15 +332,15 @@ export const LIMIT_WAIT = 'waiting on limit'
  * phase in flight reads `finishing`, and one that waits on the usage limit
  * reads `LIMIT_WAIT`.
  */
-export function phaseLine(r: Run): string {
-  if (r.isLimited) return LIMIT_WAIT
+export function phaseLine(r: Run): PhaseLine {
+  const bare = (text: string): PhaseLine => ({ text, sinceMs: null })
+  if (r.isLimited) return bare(LIMIT_WAIT)
   // A run with no record draws from status.json alone: its stage, and no phases.
-  if (r.source !== 'record') return r.stage
-  if (!r.phases.some(p => p.state === 'live')) return 'finishing'
-  const parts: string[] = []
-  if (!QUIET_STAGES.has(r.stage)) parts.push(r.stage)
-  if (r.tool !== '') parts.push(r.tool)
-  return parts.join(' · ')
+  if (r.source !== 'record') return bare(r.stage)
+  if (!r.phases.some(p => p.state === 'live')) return bare('finishing')
+  const stage = QUIET_STAGES.has(r.stage) ? [] : [r.stage]
+  if (r.tool === '') return bare(stage.join(' · '))
+  return { text: [...stage, r.tool].join(' · '), sinceMs: r.toolSinceMs }
 }
 
 /** One braille cell per phase for the hint line, `⣿` done, `⣤` in flight, `⣀` to come, then a `⡇` cap. */
@@ -513,12 +516,10 @@ export function buildBoard(
     /** RECENT's rows as recentRows gives them, costs included. */
     recent?: Ended[]
     onDeck?: Deck[]
-    /** Each running brief's newest tool call, read from its log. */
-    tools?: Readonly<Record<string, Action>>
+    /** Each running brief's run log, its newest action and its events, from one read; a brief whose log was not read is absent. */
+    runLogs?: Readonly<Record<string, Pick<RunLog, 'action' | 'events'>>>
     /** The running briefs whose run waits on the usage limit. */
     limited?: ReadonlySet<string>
-    /** Each running brief's log events; a brief whose log was not read is absent. */
-    events?: Readonly<Record<string, readonly LogEvent[]>>
     /** Each brief's cycle count by its key, as `--print` prints it for the brief's `origin/main` blobs; an unread brief is absent. */
     cycles?: Readonly<Record<string, number>>
     /** The machine's UTC offset as `date +%z` prints it, `-0500`. */
@@ -551,7 +552,7 @@ export function buildBoard(
     planTitles?: Readonly<Record<string, Readonly<Record<string, string>>>>
   } = {},
 ): Board {
-  const { loop = null, tools = {}, cycles = {}, utcOffset = '', spend = null, afters = {}, plans = null } = extra
+  const { loop = null, runLogs = {}, cycles = {}, utcOffset = '', spend = null, afters = {}, plans = null } = extra
   const { blocks, drawn, sittings } = blockedOf({
     raw,
     endings: extra.endings ?? [],
@@ -575,6 +576,8 @@ export function buildBoard(
     const record = read?.kind === 'record' ? read.record : null
     const phases = record?.phases ?? []
     const live = phases.find(p => p.state === 'live')
+    // A log that could not be read draws neither the action nor the fill.
+    const log = runLogs[r.brief]
     return {
       entry: r.entry,
       ...sittingOf(r.brief),
@@ -583,12 +586,12 @@ export function buildBoard(
       cost: Math.max(r.cost, record?.note?.cost ?? 0),
       stage: record?.stage ?? 'starting',
       source: read === undefined || read.kind === 'none' ? 'status' : read.kind,
-      tool: tools[r.brief]?.text ?? '',
-      toolSinceMs: tools[r.brief]?.sinceMs ?? null,
+      tool: log?.action.text ?? '',
+      toolSinceMs: log?.action.sinceMs ?? null,
       phases,
       phaseSinceMs: record?.phaseSinceMs ?? null,
       phaseMedianMs: live === undefined ? null : (medians[phaseKey(live.label)] ?? null),
-      fill: live === undefined || extra.events?.[r.brief] === undefined ? null : phaseFill(live.label, extra.events[r.brief] ?? []),
+      fill: live === undefined || log === undefined ? null : phaseFill(live.label, log.events),
       isAlive: r.pid !== null && alive.has(r.pid),
       isLimited: extra.limited?.has(r.brief) ?? false,
     }
