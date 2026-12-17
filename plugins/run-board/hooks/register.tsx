@@ -333,8 +333,7 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
 
 /**
  * A run's newest tool call, from the end of its stream-json log. The log can
- * pass the 4 MiB read cap, and `$.fs.read` reads a whole file, so `tail -c`
- * reads its last LOG_TAIL_BYTES.
+ * pass the 4 MiB read cap, so `tail -c` reads only its last LOG_TAIL_BYTES.
  */
 async function readLastAction($: EngineInterface, log: string): Promise<Action> {
   const tail = await $.process
