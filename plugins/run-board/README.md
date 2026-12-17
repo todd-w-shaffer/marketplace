@@ -44,7 +44,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `task_progress` and `task_notification`, tool results, the parent id that nests an agent's calls), the newest `LOG_MARK_LINES` of them.
   The board reads each log once, in 3 MiB chunks, then only the bytes past where it stopped, and matches in JS, so a
   poll over a log that has not grown reads nothing. A line still being written waits for the next poll. A log that shrank, or a
-  run with a new pid, is read again from the start.
+  run with a new pid, is read again from the start. A poll that cannot read the log draws no fill, and the next one that can misses nothing.
   Each phase opens at its skill call and passes checkpoints: a cycle its first edit, a build and its commit; the savor and
   simplify first fill by how many of their agents are back; the xhigh review at its forked task's end, then a fix and its commit;
   the ship at its `/ship`'s end; the archive at its commit and its push. Between checkpoints the fill creeps toward the next one

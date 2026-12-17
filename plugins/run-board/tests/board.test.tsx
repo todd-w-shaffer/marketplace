@@ -30,11 +30,7 @@ import {
   phaseGlyphs,
   phaseFill,
   LOG_MARKS,
-  LOG_MARK_LINES,
-  emptyLogMarks,
   logEventsOf,
-  logMarksChunk,
-  logMarksText,
   phaseLine,
   phaseName,
   splitCells,
@@ -560,7 +556,7 @@ test('a phase block fills with braille: full when done, filled to its fraction i
   expect(phaseGlyphs('live', 2, 0.99)).toBe('⣿⣶')
 })
 
-// A run log's marks as readLogMarks prints them, one `grep -noE` match a line: `<log line>:<match>`.
+// A run log's marks as logMarksText prints them, one `grep -noE` match a line: `<log line>:<match>`.
 const useMark = (n: number, id: string, name: string, input = '', nestedIn = ''): string[] => [
   `${n}:"type":"tool_use","id":"${id}","name":"${name}"`,
   ...(input === '' ? [] : [`${n}:"input":{${input}`]),
@@ -599,38 +595,6 @@ test('logEventsOf reads tool calls, their inputs, nesting, task events and resul
     { kind: 'use', id: 'B1', name: 'Bash', detail: 'git diff --stat', skill: '', args: '', nested: true },
     { kind: 'task', step: 'notification', id: 'A1', agent: false },
   ])
-})
-
-test('a log read in chunks yields the marks grep -noE prints over the whole log, wherever a chunk ends', async () => {
-  const lines = [
-    '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"T1","name":"Bash","input":{"command":"npm run check"}}]}}',
-    '{"type":"user","message":{"content":[{"tool_use_id":"T1","type":"tool_result","content":"ok"}]}}',
-    '{"type":"system","subtype":"task_started","task_id":"K1","tool_use_id":"A1","task_type":"local_agent"}',
-    'no mark on this line',
-    '{"type":"tool_use","id":"R1","name":"Skill","input":{"skill":"code-review","args":"low abc..def"}}',
-  ]
-  const text = lines.join('\n') + '\n'
-  // What `grep -noE LOG_MARKS` prints: each match on its own line, after its 1-based line number.
-  const grep = lines.flatMap((line, i) => [...line.matchAll(new RegExp(LOG_MARKS, 'g'))].map(m => `${i + 1}:${m[0]}`)).join('\n')
-  expect(logMarksText(logMarksChunk(emptyLogMarks(), text, text.length))).toBe(grep)
-  for (let cut = 0; cut <= text.length; cut++) {
-    const first = logMarksChunk(emptyLogMarks(), text.slice(0, cut), cut)
-    const both = logMarksChunk(first, text.slice(cut), text.length - cut)
-    expect(logMarksText(both)).toBe(grep)
-    expect(both.offset).toBe(text.length)
-  }
-})
-
-test('a log read in chunks keeps the newest LOG_MARK_LINES marks, and holds back a line still being written', async () => {
-  const line = '{"type":"tool_use","id":"T1","name":"Bash"}\n'
-  const many = line.repeat(LOG_MARK_LINES + 5)
-  const read = logMarksChunk(emptyLogMarks(), many, many.length)
-  expect(read.marks.length).toBe(LOG_MARK_LINES)
-  expect(read.marks[0]).toBe(`6:"type":"tool_use","id":"T1","name":"Bash"`)
-  const cut = logMarksChunk(read, '{"type":"tool_use","id":"T2"', 28)
-  expect(logMarksText(cut)).toBe(logMarksText(read))
-  const done = logMarksChunk(cut, ',"name":"Edit"}\n', 16)
-  expect(done.marks.at(-1)).toBe(`${LOG_MARK_LINES + 6}:"type":"tool_use","id":"T2","name":"Edit"`)
 })
 
 test("LOG_MARKS reads a Skill call's name and args from a real log line", async () => {
@@ -2988,6 +2952,21 @@ const S758_PROGRESS = stampedAt([[NOW - 30 * MIN, 'slot: 1'], [NOW - 2 * MIN, 's
 type Argv = readonly string[]
 type RunAnswer = { exitCode: number; stdout: string } | undefined
 
+/** What `$.fs.read` answers over `files`: the text, or the asked range as base64. */
+function readOf(files: Record<string, string>, e: { path: string; as?: string; offset?: number; length?: number }) {
+  const text = files[e.path]
+  if (text === undefined) return { deny: 'no such file' }
+  if (e.as !== 'bytes') return { value: text }
+  const from = e.offset ?? 0
+  return { value: { base64: new TextEncoder().encode(text).slice(from, from + (e.length ?? text.length)).toBase64() } }
+}
+
+/** What `$.fs.stat` answers over `files`. */
+const statOf = (files: Record<string, string>, path: string) =>
+  path in files
+    ? { value: { kind: 'file' as const, size: new TextEncoder().encode(files[path]).length, mtimeMs: NOW, isLink: false } }
+    : { deny: 'no such file' }
+
 /**
  * Polls over `files` as a file tree, each file at its `mtimes` entry or NOW,
  * with `run` answering the commands it knows. Returns the pane the last poll
@@ -3008,7 +2987,8 @@ async function pollPane(
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'board' } }))
   on('ui.status', () => ({ value: undefined }))
-  on('fs.read', (_: unknown, e: { path: string }) => (e.path in files ? { value: files[e.path] } : { deny: 'no such file' }))
+  on('fs.read', (_: unknown, e: { path: string; as?: string; offset?: number; length?: number }) => readOf(files, e))
+  on('fs.stat', (_: unknown, e: { path: string }) => statOf(files, e.path))
   on('fs.list', (_: unknown, e: { path: string }) => {
     const entries = new Map<string, { name: string; kind: 'file' | 'dir'; size: number; mtimeMs: number; isLink: boolean }>()
     for (const p of Object.keys(files)) {
@@ -3049,6 +3029,40 @@ const litLabels = async (ui: Ui): Promise<string[]> =>
     .map(t => (t.text ?? '').trim())
 
 const isPrint = (argv: Argv): boolean => argv[0] === 'node' && argv.includes('--print')
+
+/** The braille of the phase in flight: peach, and not its label. */
+const liveGlyphs = async (ui: Ui): Promise<string[]> =>
+  (await ui.findAll({ type: 'Text' })).filter(t => t.props?.color === PEACH && /^[⠀-⣿]+$/.test(t.text ?? '')).map(t => t.text ?? '')
+
+test("a running run's phase fills from its log, empties for a poll that cannot read it, and then misses nothing", async ($, on) => {
+  const log = `${LOGS}/${S758}.log`
+  const opened = '{"type":"tool_use","id":"X1","name":"Skill","input":{"skill":"code-review","args":"xhigh abc"}}\n'
+  const calls = '{"type":"tool_use","id":"B1","name":"Bash","input":{"command":"ls"}}\n'.repeat(60)
+  const files: Record<string, string> = {
+    [`${LOGS}/status.json`]: runningStatus(),
+    [S758_RECORD]: JSON.stringify(runningRecord()),
+    [log]: opened,
+  }
+  const drawn = async (mount: () => Promise<Ui>) => {
+    const ui = await mount()
+    const glyphs = await liveGlyphs(ui)
+    await ui.unmount()
+    return glyphs
+  }
+  const { ui, clock, mount } = await pollPane($, on, files)
+  const atStart = await liveGlyphs(ui)
+  await ui.unmount()
+  files[log] = opened + calls
+  await clock.advance(5000)
+  const filled = await drawn(mount)
+  expect(filled).not.toEqual(atStart)
+  delete files[log]
+  await clock.advance(5000)
+  expect(await drawn(mount)).toEqual(atStart)
+  files[log] = opened + calls
+  await clock.advance(5000)
+  expect(await drawn(mount)).toEqual(filled)
+})
 
 test('the record base passes the reader, and so does the --print answer', () => {
   expect(recordRead(JSON.stringify(RECORD_BASE)).kind).toBe('record')

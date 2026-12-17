@@ -16,9 +16,8 @@ import {
   foldSummary,
   isFolded,
   emptyLogMarks,
-  logMarksChunk,
+  logMarksAfter,
   logMarksText,
-  type LogMarks,
   LOG_TAIL_BYTES,
   LOOP_LANE,
   agoShort,
@@ -72,6 +71,8 @@ import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launc
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { briefStore } from './brief-store'
 import type { BriefPort, BriefsRead } from './brief-store'
+import { growingFile } from './growing-file'
+import type { FilePort } from './growing-file'
 import { cachedRead } from './kept-reads'
 import { recentRows } from './recent'
 import { runStore } from './run-store'
@@ -342,51 +343,15 @@ async function readLastAction($: EngineInterface, log: string): Promise<Action> 
   return tail.exitCode === 0 ? lastActionOf(tail.stdout) : { text: '', sinceMs: null }
 }
 
-// Each running log's marks as read so far, by log path and run pid: a new
-// run writes its log afresh, and its pid is new. A log only grows while its
-// run lives, so each poll reads only the bytes past `offset`; a file shorter
-// than `offset` was replaced, and is read again from the start.
-const logMarks = new Map<string, LogMarks>()
-// The log reads in flight, by the same key, so an overlapping poll awaits
-// the read and two never advance one state from the same offset.
-const logMarksReads = new Map<string, Promise<string | undefined>>()
+/** The growing files' engine adapter. `$.fs.read` rejects when a file cannot be read; a piped `tail` exits 0. */
+const filePort = ($: EngineInterface): FilePort => ({
+  size: async path => (await $.fs.stat(path)).size,
+  bytes: async (path, offset, length) => Uint8Array.fromBase64((await $.fs.read(path, { as: 'bytes', offset, length })).base64),
+})
 
-/**
- * A run's phase-fill marks, the newest LOG_MARK_LINES of them, as
- * `grep -noE LOG_MARKS` prints them over the whole log. Each poll reads only
- * the bytes the log gained, in chunks the 4 MiB output cap holds, and
- * matches them in JS. Undefined when a read fails, so the card draws no fill
- * rather than an empty one; the bytes read before the failure are kept.
- */
-async function readLogMarks($: EngineInterface, log: string, key: string): Promise<string | undefined> {
-  const stat = await $.process.run(['stat', '-f', '%z', log], { timeoutMs: 5000 }).catch(() => ({ exitCode: 1, stdout: '' }))
-  const size = Number(stat.stdout.trim())
-  if (stat.exitCode !== 0 || !Number.isFinite(size)) return undefined
-  let state = logMarks.get(key) ?? emptyLogMarks()
-  if (size < state.offset) state = emptyLogMarks()
-  while (state.offset < size) {
-    const count = Math.min(LEDGER_CHUNK_BYTES, size - state.offset)
-    const chunk = await $.process
-      .run(['sh', '-c', 'tail -c +"$1" "$2" | head -c "$3"', 'sh', String(state.offset + 1), log, String(count)], { timeoutMs: 5000 })
-      .catch(() => ({ exitCode: 1, stdout: '' }))
-    if (chunk.exitCode !== 0) {
-      logMarks.set(key, state)
-      return undefined
-    }
-    state = logMarksChunk(state, chunk.stdout, count)
-  }
-  logMarks.set(key, state)
-  return logMarksText(state)
-}
-
-/** `readLogMarks` once per key at a time, an overlapping poll awaiting the read in flight. */
-function logMarksOf($: EngineInterface, log: string, key: string): Promise<string | undefined> {
-  const live = logMarksReads.get(key)
-  if (live !== undefined) return live
-  const read = readLogMarks($, log, key).finally(() => logMarksReads.delete(key))
-  logMarksReads.set(key, read)
-  return read
-}
+// Each running run's phase-fill marks, by log path and run pid: a new run
+// writes its log afresh, and its pid is new.
+const runLogs = growingFile(emptyLogMarks(), logMarksAfter)
 
 // token-ledger's record of what each /commit and /ship cost, under $HOME.
 const LEDGER = '.claude/token-ledger.jsonl'
@@ -780,11 +745,12 @@ async function poll($: EngineInterface): Promise<void> {
     const key = `${log}#${run.pid ?? ''}`
     readKeys.add(key)
     tools[run.brief] = await readLastAction($, log)
-    const read = await logMarksOf($, log, key)
-    if (read !== undefined) marks[run.brief] = read
+    // A log that could not be read draws no fill, rather than an empty one.
+    const read = await runLogs.read(filePort($), log, key)
+    if (read !== null) marks[run.brief] = logMarksText(read)
   }
   // A run no longer running keeps no marks.
-  for (const key of logMarks.keys()) if (!readKeys.has(key)) logMarks.delete(key)
+  runLogs.keep(readKeys)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
   // Null when `ps` failed, which says nothing of any run.
   const pidsRead = await alivePids($, pids).catch(() => null)

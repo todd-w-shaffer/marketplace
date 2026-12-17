@@ -163,3 +163,16 @@ A sitting archived in `sittings.json` with no sitting progress file and no old-f
 
 **Rescued**:
 A run that stopped, or whose deploy went red, and whose sitting was then archived by hand. RECENT lists it at its stop time with the stopped run's time and cost. Any `archived` string counts, a bare day included.
+
+## Growing files
+
+hooks/growing-file.ts reads these: each running run's log, and the token ledger.
+
+**Growing file**:
+A file that only gains lines while the board reads it. Each poll reads the bytes it gained. One that got shorter was replaced, and is read again from the start.
+
+**Cut line**:
+The line a read stopped inside, or one still being written. It waits as bytes until the rest arrives, so only complete lines are folded.
+
+**Fold**:
+What a file's complete lines come to, added to poll by poll: a log's marks, or the ledger's spends.

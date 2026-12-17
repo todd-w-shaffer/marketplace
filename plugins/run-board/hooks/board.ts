@@ -513,33 +513,24 @@ export const LOG_MARKS = [
 export const LOG_MARK_LINES = 8000
 
 /**
- * A run log's marks as read so far. `offset` is the bytes taken, `partial`
- * the line the last chunk cut, `lines` the complete lines before it, and
- * `marks` the newest LOG_MARK_LINES marks, each `<line>:<match>` as
+ * A run log's marks as read so far: how many `lines` they were read from, and
+ * the newest LOG_MARK_LINES `marks`, each `<line>:<match>` as
  * `grep -noE LOG_MARKS` prints it.
  */
-export type LogMarks = { offset: number; partial: string; lines: number; marks: string[] }
+export type LogMarks = { lines: number; marks: string[] }
 
-export const emptyLogMarks = (): LogMarks => ({ offset: 0, partial: '', lines: 0, marks: [] })
+export const emptyLogMarks = (): LogMarks => ({ lines: 0, marks: [] })
 
-/**
- * The marks after one more chunk of the log, `bytes` long, read from
- * `state.offset`. Only complete lines are matched: the line the chunk cuts
- * waits in `partial` for the next chunk, so a line still being written
- * yields no half mark.
- */
-export function logMarksChunk(state: LogMarks, chunk: string, bytes: number): LogMarks {
-  const text = state.partial + chunk
-  const end = text.lastIndexOf('\n')
-  if (end === -1) return { ...state, offset: state.offset + bytes, partial: text }
+/** The marks after the log's next complete lines, `text`. */
+export function logMarksAfter(state: LogMarks, text: string): LogMarks {
   const found: string[] = []
   let line = state.lines
-  for (const l of text.slice(0, end).split('\n')) {
+  for (const l of text.split('\n')) {
     line += 1
     for (const m of l.matchAll(new RegExp(LOG_MARKS, 'g'))) found.push(`${line}:${m[0]}`)
   }
   const marks = found.length >= LOG_MARK_LINES ? found.slice(-LOG_MARK_LINES) : [...state.marks, ...found].slice(-LOG_MARK_LINES)
-  return { offset: state.offset + bytes, partial: text.slice(end + 1), lines: line, marks }
+  return { lines: line, marks }
 }
 
 /** The marks as `logEventsOf` reads them. */
