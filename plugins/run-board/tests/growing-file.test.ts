@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { emptyLogMarks, ledgerSpends, logMarksAfter, logMarksText } from '../hooks/board'
+import { ledgerSpends } from '../hooks/board'
 import { growingFile } from '../hooks/growing-file'
 import type { FilePort } from '../hooks/growing-file'
+import { emptyLogMarks, logMarksAfter, logMarksText } from '../hooks/run-log'
 import type { Spend } from '../hooks/board'
 
 // The growing file reader through a port held in memory: one file the test

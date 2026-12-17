@@ -15,10 +15,6 @@ import {
   supersededBy,
   foldSummary,
   isFolded,
-  emptyLogMarks,
-  logMarksAfter,
-  logMarksText,
-  LOG_TAIL_BYTES,
   LOOP_LANE,
   agoShort,
   buildBoard,
@@ -35,7 +31,6 @@ import {
   RECENT_SPLIT_CELLS,
   finishedToast,
   isLoopLanding,
-  lastActionOf,
   ledgerSpends,
   phaseGlyphs,
   phaseLine,
@@ -69,13 +64,15 @@ import { growingFile } from './growing-file'
 import type { FilePort } from './growing-file'
 import { cachedRead } from './kept-reads'
 import { recentRows } from './recent'
+import { emptyLogMarks, lastActionOf, LOG_TAIL_BYTES, logMarksAfter, logMarksText } from './run-log'
+import type { Action } from './run-log'
 import { runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { runName } from './run-name'
 import { axisCells, heldCells, laneRows, nowCell } from './timeline'
 import type { CellTone, TimelineCell } from './timeline'
 import { elapsed, hoursMinutes } from './times'
-import type { Action, Ending, LoopFile, RawStatus, Sources, Spend } from './board'
+import type { Ending, LoopFile, RawStatus, Sources, Spend } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads

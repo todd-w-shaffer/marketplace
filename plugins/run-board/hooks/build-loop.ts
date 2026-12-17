@@ -3,7 +3,7 @@
 // Everything here is pure; register.tsx reads the files and paints the rows.
 import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind } from '../types'
 import { clipLabel, countUp, dollars, isObject, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
-import type { Action } from './board'
+import type { Action } from './run-log'
 import { sittingOf } from './run-name'
 import { hoursMinutes, lineTimes } from './times'
 
