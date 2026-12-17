@@ -3557,6 +3557,36 @@ test('plan-costs.mjs runs once per ledger size and origin/main sha, and again on
   expect(asked()).toBe(4)
 })
 
+test('a poll that overlaps a push draws the plan costs of the new origin/main, not those still being read for the old', async ($, on) => {
+  const NEXT_SHA = 'beef'.padEnd(40, '1')
+  let sha = MAIN_SHA
+  const held: ((a: RunAnswer) => void)[] = []
+  const run = deckRun(() => ({ exitCode: 0, stdout: DECK_PRINTED }), () => undefined, () => sha)
+  const { clock, mount } = await pollPane(
+    $,
+    on,
+    deckFiles(),
+    (argv, cwd) => (isPlanCosts(argv) ? new Promise<RunAnswer>(r => held.push(r)) : run(argv, cwd)),
+    {},
+    Promise.resolve(),
+  )
+  const settle = () => new Promise(r => setTimeout(r, 30))
+  const first = clock.advance(0)
+  await settle()
+  sha = NEXT_SHA
+  const second = clock.advance(5000)
+  await settle()
+  held[0]?.({ exitCode: 0, stdout: '{"plan":{"S682":7},"build":{}}' })
+  await settle()
+  held[1]?.({ exitCode: 0, stdout: '{"plan":{"S682":8},"build":{}}' })
+  await first
+  await second
+  await settle()
+  const ui = await mount()
+  expect(await has(ui, '+$8')).toBe(true)
+  await ui.unmount()
+})
+
 test('a hand run draws hand in its time cell and its build cost from plan-costs.mjs', async ($, on) => {
   const registry = JSON.stringify({ claims: { s958: { slug: 'gallery-pass', at: 'x', record: { archived: iso(NOW - 3 * HOUR) } } } })
   const run = deckRun(() => ({ exitCode: 0, stdout: DECK_PRINTED }), () => ({ exitCode: 0, stdout: PLAN_COSTS_STDOUT }))

@@ -372,10 +372,9 @@ async function readSpend($: EngineInterface, home: string, now: number, utcOffse
 type PlanCosts = { plan: Record<string, number>; build: Record<string, number> }
 
 // The plan costs scripts/plan-costs.mjs printed, under the key it printed
-// them for: the ledger's size and `origin/main`'s sha. A refusal keeps nothing.
-let planCache: { key: string; plans: PlanCosts } | null = null
-// The plan-costs.mjs read in flight, so an overlapping poll awaits it.
-let planRead: Promise<PlanCosts | null> | null = null
+// them for: the ledger's size and `origin/main`'s sha.
+const planCache = new Map<string, { key: string; value: PlanCosts }>()
+const planReads = new Map<string, Promise<PlanCosts | null>>()
 
 /** One object of `S<n>` keys to finite numbers, else null. */
 function sittingDollars(data: unknown): Record<string, number> | null {
@@ -412,19 +411,10 @@ async function readPlans($: EngineInterface, home: string, main: string): Promis
   const sha = head.stdout.trim()
   if (stat.exitCode !== 0 || !/^\d+$/.test(size) || head.exitCode !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return null
   const key = `${size}:${sha}`
-  if (planCache?.key === key) return planCache.plans
-  if (planRead === null) {
-    planRead = $.process
-      .run(['node', `${main}/scripts/plan-costs.mjs`, path], { cwd: main, timeoutMs: 20000 })
-      .then(r => {
-        const plans = r.exitCode === 0 ? planCostsOf(r.stdout) : null
-        if (plans !== null) planCache = { key, plans }
-        return plans
-      })
-      .catch(() => null)
-      .finally(() => (planRead = null))
-  }
-  return planRead
+  return cachedRead(planCache, planReads, path, key, async () => {
+    const r = await $.process.run(['node', `${main}/scripts/plan-costs.mjs`, path], { cwd: main, timeoutMs: 20000 })
+    return r.exitCode === 0 ? planCostsOf(r.stdout) : null
+  })
 }
 
 // The last health report the board draws, or null while it does not ask.
