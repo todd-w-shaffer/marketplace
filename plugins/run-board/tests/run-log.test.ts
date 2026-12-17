@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { countUp } from '../hooks/board'
-import { emptyLogMarks, lastActionOf, logEventsOf, logMarksAfter, logMarksText, phaseFill } from '../hooks/run-log'
-import { marks, near, ran, resultMark, said, skillMark, taskMark, useMark } from './log-lines'
+import { lastActionOf, phaseFill } from '../hooks/run-log'
+import { eventsOf, logOf, near, ran, resultLine, said, skillLine, taskLine, useLine } from './log-lines'
 
 const NOW = Date.parse('2026-10-31T16:49:25Z')
 
@@ -60,15 +60,15 @@ test('a command with no newer sentence reads without its cd', () => {
   expect(lastToolOf([said('9', 'I am an agent.', 'toolu_1'), ran('1', 'ls')].join('\n'))).toBe('Bash: ls')
 })
 
-test('logEventsOf reads tool calls, their inputs, nesting, task events and results from the marks', async () => {
-  const events = logEventsOf(
-    marks(
-      '1:"type":"tool_use","id":"cut-off',
-      skillMark(2, 'S1', 'simplify', 'over the changed'),
-      taskMark(3, 'started', 'A1', 'local_agent'),
-      resultMark(4, 'A1'),
-      useMark(5, 'B1', 'Bash', '"command":"git diff --stat', 'A1'),
-      taskMark(6, 'notification', 'A1'),
+test('a run log gives tool calls, their inputs, nesting, task events and results from its marks', async () => {
+  const events = eventsOf(
+    logOf(
+      '"tool_use","id":"cut-off"}]}}',
+      skillLine('S1', 'simplify', 'over the changed'),
+      taskLine('started', 'A1', 'local_agent'),
+      resultLine('A1'),
+      useLine('B1', 'Bash', { command: 'git diff --stat' }, 'A1'),
+      taskLine('notification', 'A1'),
       'not a mark',
     ),
   )
@@ -82,76 +82,85 @@ test('logEventsOf reads tool calls, their inputs, nesting, task events and resul
 })
 
 test("the log's marks hold a Skill call's name and args, from a real log line", async () => {
-  // `grep -o` resumes after each match, as a global JS match does: an earlier mark must not take the skill's name.
+  // A global match resumes after each match: an earlier mark must not take the skill's name.
   const line = '{"type":"tool_use","id":"R1","name":"Skill","input":{"skill":"code-review","args":"low abc..def"}}'
-  const found = logMarksAfter(emptyLogMarks(), line).marks
-  expect(found).toEqual(['1:"type":"tool_use","id":"R1","name":"Skill"', '1:"skill":"code-review","args":"low abc..def'])
+  expect(eventsOf(line)).toEqual([{ kind: 'use', id: 'R1', name: 'Skill', detail: '', skill: 'code-review', args: 'low abc..def', nested: false }])
   const bare = '{"type":"tool_use","id":"S1","name":"Skill","input":{"skill":"simplify"}}'
-  const events = logEventsOf(logMarksText(logMarksAfter(emptyLogMarks(), bare)))
+  const events = eventsOf(bare)
   expect(events).toEqual([{ kind: 'use', id: 'S1', name: 'Skill', detail: '', skill: 'simplify', args: '', nested: false }])
 })
 
+test('a run log keeps its newest 8000 events, however many marks each line holds', async () => {
+  // An agent's call is three marks: its id and name, its input, and the agent it belongs to.
+  const calls = Array.from({ length: 3000 }, (_, i) => useLine(`N${i}`, 'Bash', { command: 'ls' }, 'A1'))
+  const events = eventsOf(logOf(skillLine('V1', 'sittings:savor', 'launch x'), ...calls))
+  expect(events.length).toBe(3001)
+  expect(events[0]).toEqual({ kind: 'use', id: 'V1', name: 'Skill', detail: '', skill: 'sittings:savor', args: 'launch x', nested: false })
+  const more = Array.from({ length: 6000 }, (_, i) => useLine(`M${i}`, 'Read'))
+  expect(eventsOf(logOf(...calls, ...more))[0]).toEqual({ kind: 'use', id: 'N1000', name: 'Bash', detail: 'ls', skill: '', args: '', nested: true })
+})
+
 test('simplify fills by how many of its agents are back, then by its fixes, build and commit', async () => {
-  const opened = [skillMark(1, 'S1', 'code-review', 'low abc'), skillMark(10, 'S2', 'simplify', 'over the range')]
-  const fanned = [...opened, ...['A1', 'A2', 'A3', 'A4'].map((id, i) => taskMark(11 + i, 'started', id, 'local_agent'))]
-  const fill = (...more: (string | string[])[]) => phaseFill('simplify', logEventsOf(marks(...fanned, ...more)))
+  const opened = [skillLine('S1', 'code-review', 'low abc'), skillLine('S2', 'simplify', 'over the range')]
+  const fanned = [...opened, ...['A1', 'A2', 'A3', 'A4'].map((id, i) => taskLine('started', id, 'local_agent'))]
+  const fill = (...more: (string | string[])[]) => phaseFill('simplify', eventsOf(logOf(...fanned, ...more)))
   const none = fill()
-  const two = fill(taskMark(20, 'notification', 'A2'), taskMark(21, 'notification', 'A4'))
-  const all = fill(...['A1', 'A2', 'A3', 'A4'].map((id, i) => taskMark(20 + i, 'notification', id)))
-  const fixed = fill(...['A1', 'A2', 'A3', 'A4'].map((id, i) => taskMark(20 + i, 'notification', id)), useMark(30, 'E1', 'Edit', '"file_path":"/x/a.ts'))
-  const committed = fill(useMark(30, 'E1', 'Edit', '"file_path":"/x/a.ts'), skillMark(40, 'C1', 'commit-skill:commit', 'refactor: x'))
+  const two = fill(taskLine('notification', 'A2'), taskLine('notification', 'A4'))
+  const all = fill(...['A1', 'A2', 'A3', 'A4'].map((id, i) => taskLine('notification', id)))
+  const fixed = fill(...['A1', 'A2', 'A3', 'A4'].map((id, i) => taskLine('notification', id)), useLine('E1', 'Edit', { file_path: '/x/a.ts' }))
+  const committed = fill(useLine('E1', 'Edit', { file_path: '/x/a.ts' }), skillLine('C1', 'commit-skill:commit', 'refactor: x'))
   expect(none).toBeLessThan(0.1)
   expect(near(two)).toBe(0.3)
   expect(near(all)).toBe(0.55)
   expect(near(fixed)).toBe(0.65)
   expect(near(committed)).toBe(0.9)
   // A second wave of agents does not draw the fill backwards.
-  const wave = fill(taskMark(20, 'notification', 'A1'), taskMark(21, 'notification', 'A2'), taskMark(22, 'notification', 'A3'), taskMark(23, 'notification', 'A4'), taskMark(24, 'started', 'A5', 'local_agent'))
+  const wave = fill(taskLine('notification', 'A1'), taskLine('notification', 'A2'), taskLine('notification', 'A3'), taskLine('notification', 'A4'), taskLine('started', 'A5', 'local_agent'))
   expect(near(wave)).toBe(0.55)
   // A background build is no agent: it neither counts toward the fan-out nor holds it back.
-  expect(near(fill(taskMark(16, 'started', 'K1', 'local_bash'), taskMark(20, 'notification', 'A2'), taskMark(21, 'notification', 'A4')))).toBe(0.3)
+  expect(near(fill(taskLine('started', 'K1', 'local_bash'), taskLine('notification', 'A2'), taskLine('notification', 'A4')))).toBe(0.3)
 })
 
 test('a phase creeps toward its next checkpoint as tool calls land, and never reaches it', async () => {
-  const opened = skillMark(1, 'X1', 'code-review', 'xhigh 719d3f796..HEAD')
-  const calls = (n: number) => Array.from({ length: n }, (_, i) => useMark(2 + i, `N${i}`, 'Bash', '"command":"git diff', 'X1'))
-  const fills = [0, 5, 20, 60, 400].map(n => phaseFill('review xhigh', logEventsOf(marks(opened, ...calls(n)))))
+  const opened = skillLine('X1', 'code-review', 'xhigh 719d3f796..HEAD')
+  const calls = (n: number) => Array.from({ length: n }, (_, i) => useLine(`N${i}`, 'Bash', { command: 'git diff' }, 'X1'))
+  const fills = [0, 5, 20, 60, 400].map(n => phaseFill('review xhigh', eventsOf(logOf(opened, ...calls(n)))))
   for (let i = 1; i < fills.length; i++) expect(fills[i]).toBeGreaterThan(fills[i - 1] ?? 1)
   expect(fills[4]).toBeLessThan(0.7)
   // The review's end is a checkpoint; a fix after it and its commit are the next two.
-  const ended = marks(opened, ...calls(60), taskMark(80, 'notification', 'X1'))
-  expect(near(phaseFill('review xhigh', logEventsOf(ended)))).toBe(0.7)
-  expect(near(phaseFill('review xhigh', logEventsOf(marks(ended, skillMark(90, 'C1', 'commit-skill:commit', 'fix: y')))))).toBe(0.9)
+  const ended = logOf(opened, ...calls(60), taskLine('notification', 'X1'))
+  expect(near(phaseFill('review xhigh', eventsOf(ended)))).toBe(0.7)
+  expect(near(phaseFill('review xhigh', eventsOf(logOf(ended, skillLine('C1', 'commit-skill:commit', 'fix: y')))))).toBe(0.9)
   // Nothing fills past the cap.
-  expect(phaseFill('review xhigh', logEventsOf(marks(ended, skillMark(90, 'C1', 'commit-skill:commit', 'fix: y'), ...calls(400))))).toBeLessThan(0.96)
+  expect(phaseFill('review xhigh', eventsOf(logOf(ended, skillLine('C1', 'commit-skill:commit', 'fix: y'), ...calls(400))))).toBeLessThan(0.96)
 })
 
 test('a cycle opens at the last review low and fills by its first edit, its build and its commit', async () => {
-  const before = [skillMark(1, 'C0', 'commit-skill:commit', 'cycle 1 of S1'), useMark(2, 'E0', 'Edit', '"file_path":"/x/old.ts'), skillMark(3, 'R0', 'code-review', 'low a~1..a')]
-  const fill = (...more: (string | string[])[]) => phaseFill('cycle 2', logEventsOf(marks(...before, ...more)))
+  const before = [skillLine('C0', 'commit-skill:commit', 'cycle 1 of S1'), useLine('E0', 'Edit', { file_path: '/x/old.ts' }), skillLine('R0', 'code-review', 'low a~1..a')]
+  const fill = (...more: (string | string[])[]) => phaseFill('cycle 2', eventsOf(logOf(...before, ...more)))
   // The last cycle's edit and commit sit before the opener, so they count for nothing here.
   expect(fill()).toBeLessThan(0.05)
-  expect(near(fill(useMark(10, 'E1', 'Write', '"file_path":"/x/a.test.ts')))).toBe(0.2)
-  expect(near(fill(useMark(10, 'E1', 'Edit', '"file_path":"/x/a.ts'), useMark(11, 'B1', 'Bash', '"command":"npm run check:cycle')))).toBe(0.5)
-  expect(near(fill(useMark(10, 'E1', 'Edit', '"file_path":"/x/a.ts'), skillMark(12, 'C1', 'commit-skill:commit', 'cycle 2 of S1')))).toBe(0.8)
+  expect(near(fill(useLine('E1', 'Write', { file_path: '/x/a.test.ts' })))).toBe(0.2)
+  expect(near(fill(useLine('E1', 'Edit', { file_path: '/x/a.ts' }), useLine('B1', 'Bash', { command: 'npm run check:cycle' })))).toBe(0.5)
+  expect(near(fill(useLine('E1', 'Edit', { file_path: '/x/a.ts' }), skillLine('C1', 'commit-skill:commit', 'cycle 2 of S1')))).toBe(0.8)
   // An edit inside an agent is the agent's, not the cycle's.
-  expect(fill(useMark(10, 'E1', 'Edit', '"file_path":"/x/a.ts', 'A9'))).toBeLessThan(0.05)
+  expect(fill(useLine('E1', 'Edit', { file_path: '/x/a.ts' }, 'A9'))).toBeLessThan(0.05)
 })
 
 test('the savor fills by its agents, the ship by its push, the archive by its commit and push', async () => {
-  const savor = [skillMark(1, 'V1', 'sittings:savor', 'launch docs/briefs/x.md'), ...['A1', 'A2'].map((id, i) => taskMark(2 + i, 'started', id, 'local_agent'))]
-  expect(near(phaseFill('savor', logEventsOf(marks(...savor, taskMark(5, 'notification', 'A1')))))).toBe(0.4)
-  expect(near(phaseFill('savor', logEventsOf(marks(...savor, skillMark(9, 'C1', 'commit-skill:commit', 'step 0')))))).toBe(0.9)
-  const shipped = [skillMark(1, 'X1', 'code-review', 'xhigh a..HEAD'), skillMark(2, 'P1', 'commit-skill:ship', 'autopilot run')]
-  expect(phaseFill('shipping', logEventsOf(marks(...shipped)))).toBeLessThan(0.1)
-  expect(near(phaseFill('shipping', logEventsOf(marks(...shipped, taskMark(3, 'notification', 'P1')))))).toBe(0.8)
-  const archived = [...shipped, taskMark(3, 'notification', 'P1'), skillMark(4, 'C2', 'commit-skill:commit', 'archive commit')]
-  expect(phaseFill('archiving', logEventsOf(marks(...archived)))).toBeLessThan(0.1)
-  expect(near(phaseFill('archiving', logEventsOf(marks(...archived, resultMark(5, 'C2')))))).toBe(0.4)
-  expect(near(phaseFill('archiving', logEventsOf(marks(...archived, resultMark(5, 'C2'), skillMark(6, 'P2', 'commit-skill:ship', 'archive push')))))).toBe(0.6)
+  const savor = [skillLine('V1', 'sittings:savor', 'launch docs/briefs/x.md'), ...['A1', 'A2'].map((id, i) => taskLine('started', id, 'local_agent'))]
+  expect(near(phaseFill('savor', eventsOf(logOf(...savor, taskLine('notification', 'A1')))))).toBe(0.4)
+  expect(near(phaseFill('savor', eventsOf(logOf(...savor, skillLine('C1', 'commit-skill:commit', 'step 0')))))).toBe(0.9)
+  const shipped = [skillLine('X1', 'code-review', 'xhigh a..HEAD'), skillLine('P1', 'commit-skill:ship', 'autopilot run')]
+  expect(phaseFill('shipping', eventsOf(logOf(...shipped)))).toBeLessThan(0.1)
+  expect(near(phaseFill('shipping', eventsOf(logOf(...shipped, taskLine('notification', 'P1')))))).toBe(0.8)
+  const archived = [...shipped, taskLine('notification', 'P1'), skillLine('C2', 'commit-skill:commit', 'archive commit')]
+  expect(phaseFill('archiving', eventsOf(logOf(...archived)))).toBeLessThan(0.1)
+  expect(near(phaseFill('archiving', eventsOf(logOf(...archived, resultLine('C2')))))).toBe(0.4)
+  expect(near(phaseFill('archiving', eventsOf(logOf(...archived, resultLine('C2'), skillLine('P2', 'commit-skill:ship', 'archive push')))))).toBe(0.6)
 })
 
 test('no marks fill a phase to nothing, and an unknown phase reads from its first event', async () => {
   expect(phaseFill('simplify', [])).toBe(0)
-  expect(phaseFill('observations', logEventsOf(marks(useMark(1, 'E1', 'Edit', '"file_path":"/x/a.ts'))))).toBeGreaterThan(0)
+  expect(phaseFill('observations', eventsOf(logOf(useLine('E1', 'Edit', { file_path: '/x/a.ts' }))))).toBeGreaterThan(0)
 })

@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { ledgerSpends } from '../hooks/board'
 import { growingFile } from '../hooks/growing-file'
 import type { FilePort } from '../hooks/growing-file'
-import { emptyLogMarks, logMarksAfter, logMarksText } from '../hooks/run-log'
+import { emptyRunLog, runLogAfter } from '../hooks/run-log'
 import type { Spend } from '../hooks/board'
 
 // The growing file reader through a port held in memory: one file the test
@@ -12,8 +12,8 @@ import type { Spend } from '../hooks/board'
 const PATH = '/log'
 // The most one read takes.
 const CHUNK_BYTES = 3 * 1024 * 1024
-// How many marks a log keeps.
-const LOG_MARK_LINES = 8000
+// How many events a log keeps.
+const LOG_EVENTS_KEPT = 8000
 
 /** A port over one file's `text`, counting the reads of its bytes; a test replaces an operation to fail it. */
 function memoryFile(text = '') {
@@ -128,9 +128,9 @@ test('each key has its own place, and a key that is not kept is read again from 
 
 // ---------- a run's log ----------
 
-const marksReader = () => growingFile(emptyLogMarks(), logMarksAfter)
+const logReader = () => growingFile(emptyRunLog(), runLogAfter)
 
-test('a log read in parts yields the marks grep -noE prints over the whole log, wherever a read stops', async () => {
+test('a log read in parts yields the events of the whole log, wherever a read stops', async () => {
   const lines = [
     '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"T1","name":"Bash","input":{"command":"npm run check"}}]}}',
     '{"type":"user","message":{"content":[{"tool_use_id":"T1","type":"tool_result","content":"ok"}]}}',
@@ -139,39 +139,35 @@ test('a log read in parts yields the marks grep -noE prints over the whole log, 
     '{"type":"tool_use","id":"R1","name":"Skill","input":{"skill":"code-review","args":"low abc..def"}}',
   ]
   const text = lines.join('\n') + '\n'
-  // What `grep -noE` prints: each match on its own line, after its 1-based line number.
-  const grep = [
-    '1:"type":"tool_use","id":"T1","name":"Bash"',
-    '1:"input":{"command":"npm run check',
-    '2:"tool_use_id":"T1","type":"tool_result"',
-    '3:"subtype":"task_started","task_id":"K1","tool_use_id":"A1"',
-    '3:"task_type":"local_agent"',
-    '5:"type":"tool_use","id":"R1","name":"Skill"',
-    '5:"skill":"code-review","args":"low abc..def',
-  ].join('\n')
+  const events = [
+    { kind: 'use', id: 'T1', name: 'Bash', detail: 'npm run check', skill: '', args: '', nested: false },
+    { kind: 'result', id: 'T1' },
+    { kind: 'task', step: 'started', id: 'A1', agent: true },
+    { kind: 'use', id: 'R1', name: 'Skill', detail: '', skill: 'code-review', args: 'low abc..def', nested: false },
+  ]
   for (let cut = 0; cut <= text.length; cut++) {
     const { file, port, write } = memoryFile(text.slice(0, cut))
-    const log = marksReader()
+    const log = logReader()
     await log.read(port, PATH, PATH)
     write(text)
     const both = await log.read(port, PATH, PATH)
-    expect(both === null ? null : logMarksText(both)).toBe(grep)
+    expect(both?.events).toEqual(events)
     // Every byte is read once.
     expect(file.reads.reduce((a, b) => a + b, 0)).toBe(text.length)
   }
 })
 
-test('a log keeps the newest LOG_MARK_LINES marks, and holds back a line still being written', async () => {
-  const many = '{"type":"tool_use","id":"T1","name":"Bash"}\n'.repeat(LOG_MARK_LINES + 5)
+test('a log keeps the newest LOG_EVENTS_KEPT events, and holds back a line still being written', async () => {
+  const many = Array.from({ length: LOG_EVENTS_KEPT + 5 }, (_, i) => `{"type":"tool_use","id":"T${i + 1}","name":"Bash"}\n`).join('')
   const { port, write } = memoryFile(many)
-  const log = marksReader()
+  const log = logReader()
   const read = await log.read(port, PATH, PATH)
-  expect(read?.marks.length).toBe(LOG_MARK_LINES)
-  expect(read?.marks[0]).toBe(`6:"type":"tool_use","id":"T1","name":"Bash"`)
-  write(`${many}{"type":"tool_use","id":"T2"`)
+  expect(read?.events.length).toBe(LOG_EVENTS_KEPT)
+  expect(read?.events[0]?.id).toBe('T6')
+  write(`${many}{"type":"tool_use","id":"T0"`)
   expect(await log.read(port, PATH, PATH)).toEqual(read)
-  write(`${many}{"type":"tool_use","id":"T2","name":"Edit"}\n`)
-  expect((await log.read(port, PATH, PATH))?.marks.at(-1)).toBe(`${LOG_MARK_LINES + 6}:"type":"tool_use","id":"T2","name":"Edit"`)
+  write(`${many}{"type":"tool_use","id":"T0","name":"Edit"}\n`)
+  expect((await log.read(port, PATH, PATH))?.events.at(-1)).toEqual({ kind: 'use', id: 'T0', name: 'Edit', detail: '', skill: '', args: '', nested: false })
 })
 
 // ---------- the ledger ----------

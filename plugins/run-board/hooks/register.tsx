@@ -64,8 +64,8 @@ import { growingFile } from './growing-file'
 import type { FilePort } from './growing-file'
 import { cachedRead } from './kept-reads'
 import { recentRows } from './recent'
-import { emptyLogMarks, lastActionOf, LOG_TAIL_BYTES, logMarksAfter, logMarksText } from './run-log'
-import type { Action } from './run-log'
+import { emptyRunLog, lastActionOf, LOG_TAIL_BYTES, runLogAfter } from './run-log'
+import type { Action, LogEvent } from './run-log'
 import { runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { runName } from './run-name'
@@ -342,9 +342,9 @@ const filePort = ($: EngineInterface): FilePort => ({
   bytes: async (path, offset, length) => Uint8Array.fromBase64((await $.fs.read(path, { as: 'bytes', offset, length })).base64),
 })
 
-// Each running run's phase-fill marks, by log path and run pid: a new run
-// writes its log afresh, and its pid is new.
-const runLogs = growingFile(emptyLogMarks(), logMarksAfter)
+// Each running run's log events, by log path and run pid: a new run writes
+// its log afresh, and its pid is new.
+const runLogs = growingFile(emptyRunLog(), runLogAfter)
 
 // token-ledger's record of what each /commit and /ship cost, under $HOME.
 const LEDGER = '.claude/token-ledger.jsonl'
@@ -680,7 +680,7 @@ async function poll($: EngineInterface): Promise<void> {
     onMain: Object.keys(afters),
   })
   const tools: Record<string, Action> = {}
-  const marks: Record<string, string> = {}
+  const events: Record<string, readonly LogEvent[]> = {}
   // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
   const logFiles = await ls(sources.logDir)
   const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(runName(brief).limit)))
@@ -692,9 +692,9 @@ async function poll($: EngineInterface): Promise<void> {
     tools[run.brief] = await readLastAction($, log)
     // A log that could not be read draws no fill, rather than an empty one.
     const read = await runLogs.read(filePort($), log, key)
-    if (read !== null) marks[run.brief] = logMarksText(read)
+    if (read !== null) events[run.brief] = read.events
   }
-  // A run no longer running keeps no marks.
+  // A run no longer running keeps no events.
   runLogs.keep(readKeys)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
   // Null when `ps` failed, which says nothing of any run.
@@ -741,7 +741,7 @@ async function poll($: EngineInterface): Promise<void> {
     onDeck,
     tools,
     limited,
-    marks,
+    events,
     cycles,
     utcOffset,
     health,

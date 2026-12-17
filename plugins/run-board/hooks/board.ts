@@ -1,7 +1,7 @@
 import type { Block, BlockKind, Board, BriefCost, BuildLoop, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, TimelineBar, TreeRow, Waiting } from '../types'
 import { pathsPeer, queueModel, sittingNumber } from './queue-model'
-import { logEventsOf, phaseFill } from './run-log'
-import type { Action } from './run-log'
+import { phaseFill } from './run-log'
+import type { Action, LogEvent } from './run-log'
 import { baseName, briefKey, sittingOf } from './run-name'
 import { DOT_BIT, slotNumber, timelineOf } from './timeline'
 import { elapsed, finishedAt, hour12, hoursMinutes, MINUTE_MS, offsetMinutes, parseMs, TOTALS } from './times'
@@ -517,8 +517,8 @@ export function buildBoard(
     tools?: Readonly<Record<string, Action>>
     /** The running briefs whose run waits on the usage limit. */
     limited?: ReadonlySet<string>
-    /** Each running brief's log marks, as `grep -noE LOG_MARKS` prints them; a brief whose log was not read is absent. */
-    marks?: Readonly<Record<string, string>>
+    /** Each running brief's log events; a brief whose log was not read is absent. */
+    events?: Readonly<Record<string, readonly LogEvent[]>>
     /** Each brief's cycle count by its key, as `--print` prints it for the brief's `origin/main` blobs; an unread brief is absent. */
     cycles?: Readonly<Record<string, number>>
     /** The machine's UTC offset as `date +%z` prints it, `-0500`. */
@@ -588,7 +588,7 @@ export function buildBoard(
       phases,
       phaseSinceMs: record?.phaseSinceMs ?? null,
       phaseMedianMs: live === undefined ? null : (medians[phaseKey(live.label)] ?? null),
-      fill: live === undefined || extra.marks?.[r.brief] === undefined ? null : phaseFill(live.label, logEventsOf(extra.marks[r.brief] ?? '')),
+      fill: live === undefined || extra.events?.[r.brief] === undefined ? null : phaseFill(live.label, extra.events[r.brief] ?? []),
       isAlive: r.pid !== null && alive.has(r.pid),
       isLimited: extra.limited?.has(r.brief) ?? false,
     }

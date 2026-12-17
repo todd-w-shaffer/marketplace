@@ -107,50 +107,43 @@ function saidWith(lines: readonly string[], at: number, command: { id: unknown; 
   return ''
 }
 
-// The marks the phase fill reads from a run's stream-json log, one `grep -oE`
-// alternative each: a tool call's id and name; the first field of its input;
-// a Skill call's name and the start of its args, a mark of its own, since
-// `grep -o` resumes after a match and an input mark would take the name; a task's start, progress or
-// end, with the tool call it belongs to; a task's type; a tool result; and
-// the agent a nested event belongs to. Each match stops at a quote, so a mark
-// never runs into the large fields that follow.
-const LOG_MARKS = [
-  '"type":"tool_use","id":"[^"]+","name":"[^"]+"',
-  '"input":\\{"(command|description|file_path)":"[^"]{0,80}',
-  '"skill":"[^"]+"(,"args":"[^"]{0,24})?',
-  '"subtype":"task_(started|progress|notification)","task_id":"[^"]+",("run_id":"[^"]+",)?"tool_use_id":"[^"]+"',
-  '"task_type":"[a-z_]+"',
-  '"tool_use_id":"[^"]+","type":"tool_result"',
-  '"parent_tool_use_id":"[^"]+"',
-].join('|')
+// The marks the phase fill reads from a run log's line, one alternative each:
+// a tool call's id and name; the first field of its input; a Skill call's
+// name and the start of its args, a mark of its own, since a global match
+// resumes after a match and an input mark would take the name; a task's
+// start, progress or end, with the tool call it belongs to; a task's type; a
+// tool result; and the agent a nested event belongs to. Each match stops at a
+// quote, so a mark never runs into the large fields that follow, and a line
+// with no mark is passed over without parsing it.
+const LOG_MARKS = new RegExp(
+  [
+    '"type":"tool_use","id":"(?<use>[^"]+)","name":"(?<name>[^"]+)"',
+    '"input":\\{"(?:command|description|file_path)":"(?<detail>[^"]{0,80})',
+    '"skill":"(?<skill>[^"]+)"(?:,"args":"(?<args>[^"]{0,24}))?',
+    '"subtype":"task_(?<step>started|progress|notification)","task_id":"[^"]+",(?:"run_id":"[^"]+",)?"tool_use_id":"(?<task>[^"]+)"',
+    '"task_type":"(?<type>[a-z_]+)"',
+    '"tool_use_id":"(?<result>[^"]+)","type":"tool_result"',
+    '"parent_tool_use_id":"(?<parent>[^"]+)"',
+  ].join('|'),
+  'g',
+)
 
-// How many of the newest marks the board reads. A phase's opener sits within
-// a few thousand marks of the end, and the output stays under the 4 MiB cap.
-const LOG_MARK_LINES = 8000
+// How many of the newest events the board keeps. A phase's opener sits within
+// a few thousand events of the end.
+const LOG_EVENTS_KEPT = 8000
 
-/**
- * A run log's marks as read so far: how many `lines` they were read from, and
- * the newest LOG_MARK_LINES `marks`, each `<line>:<match>` as
- * `grep -noE LOG_MARKS` prints it.
- */
-export type LogMarks = { lines: number; marks: string[] }
+/** A run log as read so far: the newest LOG_EVENTS_KEPT events its complete lines hold. */
+export type RunLog = { events: LogEvent[] }
 
-export const emptyLogMarks = (): LogMarks => ({ lines: 0, marks: [] })
+export const emptyRunLog = (): RunLog => ({ events: [] })
 
-/** The marks after the log's next complete lines, `text`. */
-export function logMarksAfter(state: LogMarks, text: string): LogMarks {
-  const found: string[] = []
-  let line = state.lines
-  for (const l of text.split('\n')) {
-    line += 1
-    for (const m of l.matchAll(new RegExp(LOG_MARKS, 'g'))) found.push(`${line}:${m[0]}`)
-  }
-  const marks = found.length >= LOG_MARK_LINES ? found.slice(-LOG_MARK_LINES) : [...state.marks, ...found].slice(-LOG_MARK_LINES)
-  return { lines: line, marks }
+/** The run log after its next complete lines, `text`. */
+export function runLogAfter(state: RunLog, text: string): RunLog {
+  const found: LogEvent[] = []
+  for (const line of text.split('\n')) found.push(...lineEvents(line))
+  const events = found.length >= LOG_EVENTS_KEPT ? found.slice(-LOG_EVENTS_KEPT) : [...state.events, ...found].slice(-LOG_EVENTS_KEPT)
+  return { events }
 }
-
-/** The marks as `logEventsOf` reads them. */
-export const logMarksText = (state: LogMarks): string => state.marks.join('\n')
 
 /** One event of a run's log that the phase fill reads, in log order. */
 export type LogEvent =
@@ -159,42 +152,31 @@ export type LogEvent =
   | { kind: 'result'; id: string }
 
 /**
- * The events in `grep -noE LOG_MARKS` output, in log order. The marks of one
- * log line describe one event, so they are read together: an input or a
- * Skill's args belongs to the tool call before it on the line, a task type
- * to the task, and a parent id nests every tool call on the line. A line
- * that is no mark, such as one `tail` cut, is skipped.
+ * The events one log line holds, from its marks. The marks of a line
+ * describe one event, so they are read together: an input or a Skill's args
+ * belongs to the tool call before it on the line, a task type to the task,
+ * and a parent id nests every tool call on the line.
  */
-export function logEventsOf(marks: string): LogEvent[] {
-  const lines = new Map<string, string[]>()
-  for (const line of marks.split('\n')) {
-    const m = /^(\d+):(.*)$/.exec(line)
-    if (m) (lines.get(m[1] ?? '') ?? lines.set(m[1] ?? '', []).get(m[1] ?? ''))?.push(m[2] ?? '')
-  }
+function lineEvents(line: string): LogEvent[] {
+  const marks = [...line.matchAll(LOG_MARKS)].map(m => m.groups ?? {})
+  if (marks.length === 0) return []
+  const nested = marks.some(g => g.parent !== undefined)
+  const agent = marks.some(g => g.type === 'local_agent')
   const out: LogEvent[] = []
-  for (const group of lines.values()) {
-    const nested = group.some(g => g.startsWith('"parent_tool_use_id":'))
-    const agent = group.some(g => g === '"task_type":"local_agent"')
-    let use: Extract<LogEvent, { kind: 'use' }> | null = null
-    for (const g of group) {
-      const call = /^"type":"tool_use","id":"([^"]+)","name":"([^"]+)"$/.exec(g)
-      const input = /^"input":\{"([a-z_]+)":"(.*)$/.exec(g)
-      const skill = /^"skill":"([^"]+)"(?:,"args":"(.*))?$/.exec(g)
-      const task = /^"subtype":"task_(started|progress|notification)",.*"tool_use_id":"([^"]+)"$/.exec(g)
-      const result = /^"tool_use_id":"([^"]+)","type":"tool_result"$/.exec(g)
-      if (call) {
-        use = { kind: 'use', id: call[1] ?? '', name: call[2] ?? '', detail: '', skill: '', args: '', nested }
-        out.push(use)
-      } else if (input && use !== null) {
-        use.detail = input[2] ?? ''
-      } else if (skill && use !== null) {
-        use.skill = skill[1] ?? ''
-        use.args = skill[2] ?? ''
-      } else if (task) {
-        const step = task[1] as 'started' | 'progress' | 'notification'
-        out.push({ kind: 'task', step, id: task[2] ?? '', agent: step === 'started' && agent })
-      } else if (result) out.push({ kind: 'result', id: result[1] ?? '' })
-    }
+  let use: Extract<LogEvent, { kind: 'use' }> | null = null
+  for (const g of marks) {
+    if (g.use !== undefined) {
+      use = { kind: 'use', id: g.use, name: g.name ?? '', detail: '', skill: '', args: '', nested }
+      out.push(use)
+    } else if (g.detail !== undefined && use !== null) {
+      use.detail = g.detail
+    } else if (g.skill !== undefined && use !== null) {
+      use.skill = g.skill
+      use.args = g.args ?? ''
+    } else if (g.task !== undefined) {
+      const step = g.step as 'started' | 'progress' | 'notification'
+      out.push({ kind: 'task', step, id: g.task, agent: step === 'started' && agent })
+    } else if (g.result !== undefined) out.push({ kind: 'result', id: g.result })
   }
   return out
 }

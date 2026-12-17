@@ -40,8 +40,9 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   stage when it adds to the phase (the bar's lit label names the phase), and the newest tool call (for a command with no description, the sentence the session said with it or since, else the command without its leading `cd`), with a timer such as `1:35` once it has run 30 seconds, read from the last 256 KiB of the run's
   stream-json `.log` with `tail -c`, because the log can pass the 4 MiB read cap.
 - **Phase fill.** The block in flight fills left to right, each cell climbing `⣀⣤⣶⣿`, from the run's stream-json `.log`:
-  `LOG_MARKS` pulls a few short marks per event (tool calls and their first input field, Skill args, `task_started`,
-  `task_progress` and `task_notification`, tool results, the parent id that nests an agent's calls), the newest `LOG_MARK_LINES` of them.
+  `LOG_MARKS` pulls a few short marks from a line (tool calls and their first input field, Skill args, `task_started`,
+  `task_progress` and `task_notification`, tool results, the parent id that nests an agent's calls), and the board keeps the
+  events they make, the newest `LOG_EVENTS_KEPT` of them.
   The board reads each log once, in 3 MiB chunks, then only the bytes past where it stopped, and matches in JS, so a
   poll over a log that has not grown reads nothing. A line still being written waits for the next poll. A log that shrank, or a
   run with a new pid, is read again from the start. A poll that cannot read the log draws no fill, and the next one that can misses nothing.
@@ -49,7 +50,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   simplify first fill by how many of their agents are back; the xhigh review at its forked task's end, then a fix and its commit;
   the ship at its `/ship`'s end; the archive at its commit and its push. Between checkpoints the fill creeps toward the next one
   with each tool call, agents' calls included, and never reaches it, so a long step still moves but claims nothing it has not
-  passed. A live block never fills and never steps backwards. When the marks cannot be read the block shows one step.
+  passed. A live block never fills and never steps backwards. When the log cannot be read the block shows one step.
 - **Time in phase.** A live card's header reads `9m · 15m · $10.63`: the time in the phase in flight, then the run's
   time and cost. The clock starts at the record's `phase_since`. It is peach, the lit label's colour, and red once it passes that phase's median
   over RECENT. Every cycle is one sample of the cycle median; a phase no recent run timed has no median and stays peach.

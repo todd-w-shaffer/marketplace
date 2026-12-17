@@ -64,7 +64,7 @@ import {
 import { afterSittings, holdsEntry, sittingsOf } from '../hooks/queue-model'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
-import { marks, near, ran, skillMark, useMark } from './log-lines'
+import { eventsOf, logOf, near, ran, skillLine, useLine } from './log-lines'
 import { laneRows, TIMELINE_AHEAD_MS, TIMELINE_BACK_MS } from '../hooks/timeline'
 import { lineTimes } from '../hooks/times'
 import type { Board, Deck, Ended, Run, SittingState, Waiting } from '../types'
@@ -421,12 +421,12 @@ test('a running card and the hint line show the phase, the stage and the newest 
       },
       tools: { [s393]: { text: 'Bash: Run the focused check', sinceMs: null } },
       cycles: { [s393]: 2, [s395]: 3 },
-      marks: { [s393]: marks(skillMark(1, 'R1', 'code-review', 'low a~1..a'), useMark(2, 'E1', 'Edit', '"file_path":"/x/a.ts')) },
+      events: { [s393]: eventsOf(logOf(skillLine('R1', 'code-review', 'low a~1..a'), useLine('E1', 'Edit', { file_path: '/x/a.ts' }))) },
     },
   )
   const [epic, fix] = b.running
   if (epic === undefined || fix === undefined) throw new Error('runs missing')
-  // The live phase fills from the run's log marks; a run whose marks were not read has no fill.
+  // The live phase fills from the run's log events; a run whose log was not read has no fill.
   expect(near(epic.fill)).toBe(0.2)
   expect(fix.fill).toBeNull()
   // The bar's lit label names the phase, so the phase line names neither the phase nor its session.

@@ -189,4 +189,4 @@ A file that only gains lines while the board reads it. Each poll reads the bytes
 The line a read stopped inside, or one still being written. It waits as bytes until the rest arrives, so only complete lines are folded.
 
 **Fold**:
-What a file's complete lines come to, added to poll by poll: a log's marks, or the ledger's spends.
+What a file's complete lines come to, added to poll by poll: a run log's events, or the ledger's spends.
