@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
 import { countUp } from '../hooks/board'
-import { lastActionOf, phaseFill } from '../hooks/run-log'
+import { growingFile } from '../hooks/growing-file'
+import type { FilePort } from '../hooks/growing-file'
+import { emptyRunLog, lastActionOf, phaseFill, runLogAfter } from '../hooks/run-log'
 import { eventsOf, logOf, near, ran, resultLine, said, skillLine, taskLine, useLine } from './log-lines'
 
 const NOW = Date.parse('2026-10-31T16:49:25Z')
@@ -163,4 +165,64 @@ test('the savor fills by its agents, the ship by its push, the archive by its co
 test('no marks fill a phase to nothing, and an unknown phase reads from its first event', async () => {
   expect(phaseFill('simplify', [])).toBe(0)
   expect(phaseFill('observations', eventsOf(logOf(useLine('E1', 'Edit', { file_path: '/x/a.ts' }))))).toBeGreaterThan(0)
+})
+
+// ---------- one read for the action and the events ----------
+
+/** A log in memory whose reads each return at most the next of `steps` bytes, so reads stop inside lines and characters. */
+function chunkedFile(text: string, steps: readonly number[]) {
+  const file = { data: new TextEncoder().encode(text), n: 0 }
+  const port: FilePort = {
+    size: async () => file.data.length,
+    bytes: async (_, offset, length) => file.data.slice(offset, offset + Math.min(length, steps[file.n++ % steps.length] ?? length)),
+  }
+  return { port, write: (next: string) => void (file.data = new TextEncoder().encode(next)) }
+}
+
+const stamped = (line: string, s: number): string => JSON.stringify({ ...JSON.parse(line), timestamp: new Date(NOW - s * 1000).toISOString() })
+
+// A session that says what it does, an agent that talks over it, and a command with no description, as one log.
+const RUN_LOG = [
+  stamped(skillLine('S1', 'sittings:savor', 'launch docs/briefs/x.md'), 90),
+  stamped(taskLine('started', 'A1', 'local_agent'), 89),
+  stamped(said('1', 'Reading the shelf first. Then the till.'), 80),
+  stamped(said('9', 'I am the agent, looking around.', 'A1'), 79),
+  stamped(ran('9', 'ls -la', undefined, 'A1'), 78),
+  stamped(ran('1', 'cd /w && cat shelf.ts'), 77),
+  stamped(resultLine('A1'), 70),
+  stamped(taskLine('notification', 'A1'), 69),
+  stamped(said('9', 'The agent is done here.', 'A1'), 60),
+  stamped(useLine('E1', 'Edit', { file_path: '/w/till.ts' }), 50),
+  stamped(said('2', 'Running the tests 🎞 now.'), 40),
+  stamped(ran('2', 'npm test'), 39),
+  stamped(said('9', 'An agent sentence after the call.', 'A1'), 30),
+].join('\n')
+
+test('a log read in uneven chunks gives the action, its start and the events one read of the whole log gives', async () => {
+  const whole = runLogAfter(emptyRunLog(), RUN_LOG)
+  expect(whole.action).toEqual({ text: 'Running the tests 🎞 now.', sinceMs: NOW - 39000 })
+  expect(whole.events.map(e => `${e.kind} ${e.id}`)).toEqual(['use S1', 'task A1', 'result A1', 'task A1', 'use E1'])
+  const text = `${RUN_LOG}\n`
+  for (const steps of [[1], [7, 31, 3], [113, 2, 64], [text.length]]) {
+    for (let grown = 0; grown <= text.length; grown += 41) {
+      const { port, write } = chunkedFile(text.slice(0, grown), steps)
+      const log = growingFile(emptyRunLog(), runLogAfter)
+      await log.read(port, '/log', 'run')
+      write(text)
+      const read = await log.read(port, '/log', 'run')
+      expect(read === null ? null : { action: read.action, events: read.events }).toEqual({ action: whole.action, events: whole.events })
+    }
+  }
+})
+
+test('a log replaced by a shorter one reads as the shorter log alone', async () => {
+  // Its command shares a message id with the old log's last, so a sentence kept from the old log would name it.
+  const shorter = `${stamped(ran('2', 'git status'), 19)}\n`
+  const { port, write } = chunkedFile(`${RUN_LOG}\n`, [97, 5])
+  const log = growingFile(emptyRunLog(), runLogAfter)
+  await log.read(port, '/log', 'run')
+  write(shorter)
+  const read = await log.read(port, '/log', 'run')
+  expect(read?.action).toEqual({ text: 'Bash: git status', sinceMs: NOW - 19000 })
+  expect(read?.events).toEqual([])
 })

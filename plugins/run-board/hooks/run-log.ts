@@ -58,53 +58,75 @@ function assistantEvent(line: string): { id: unknown; parent: unknown; atMs: num
 /** What a run did last, and when it started that. */
 export type Action = { text: string; sinceMs: number | null }
 
-/**
- * What a run did last, from the tail of its stream-json log: its newest tool
- * call, as `Bash: Run the focused check`, or empty when the tail holds none.
- * A command with no description reads as the last sentence the session said
- * with it or since, and with none, as the command without its leading `cd`.
- * `sinceMs` is when the call was made, or null with no stamp. The tail's first
- * line is cut by `tail -c` and fails to parse, so it is skipped.
- */
-export function lastActionOf(tail: string): Action {
-  const lines = tail.split('\n')
-  // The newest sentence of each speaker, the session or an agent of it, after the command.
-  const since = new Map<unknown, Action>()
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const event = assistantEvent(lines[i] ?? '')
-    if (event === null) continue
-    const use = event.blocks.filter(c => c.type === 'tool_use' && typeof c.name === 'string').at(-1)
-    if (use === undefined) {
-      const said = sentenceOf(event.blocks)
-      if (said !== '' && !since.has(event.parent)) since.set(event.parent, { text: said, sinceMs: event.atMs })
-      continue
-    }
-    const name = str(use.name)
-    const input = obj(use.input) ?? {}
-    if (name === 'Bash' && str(input.description) === '') {
-      const after = since.get(event.parent)
-      if (after !== undefined) return after
-      const said = saidWith(lines, i, event)
-      if (said !== '') return { text: said, sinceMs: event.atMs }
-    }
-    const detail = toolDetail(name, input).replace(/\s+/g, ' ').trim()
-    return { text: clipTo(detail === '' ? name : `${name}: ${detail}`, TOOL_SUMMARY_MAX), sinceMs: event.atMs }
-  }
-  return { text: '', sinceMs: null }
-}
-
 const sentenceOf = (blocks: readonly Record<string, unknown>[]): string => lastSentence(str(blocks.filter(c => c.type === 'text').at(-1)?.text))
 
-/** The sentence a session said between the command at line `at` and its message before that called a tool, or empty. */
-function saidWith(lines: readonly string[], at: number, command: { id: unknown; parent: unknown }): string {
-  for (let i = at; i >= 0; i--) {
-    const event = assistantEvent(lines[i] ?? '')
-    if (event === null || event.parent !== command.parent) continue
-    if (event.id !== command.id && event.blocks.some(c => c.type === 'tool_use')) return ''
-    const said = sentenceOf(event.blocks)
-    if (said !== '') return said
+/**
+ * What one speaker, the session or an agent of it, has said so far. `said`
+ * is its newest sentence since its message before the newest that called a
+ * tool: a message's blocks come a line each under one id, so the lines of
+ * the newest calling message, and what was said between them, all count.
+ * `sinceCall` is its newest sentence after its newest call.
+ */
+type Speaker = { calls: boolean; callId: unknown; said: string; sinceCall: string }
+
+/** The newest tool call: who made it and when, how it reads, whether it is a Bash call with no description, and what its speaker said with it. */
+type Call = { parent: unknown; atMs: number | null; text: string; isBare: boolean; said: string }
+
+/** The newest action as read so far: the newest call, the newest sentence its speaker said after it, and each speaker's window. */
+type ActionRead = { call: Call | null; after: Action | null; speakers: ReadonlyMap<unknown, Speaker> }
+
+const emptyActionRead = (): ActionRead => ({ call: null, after: null, speakers: new Map() })
+
+/** The action read after one more log line. */
+function actionAfter(read: ActionRead, line: string): ActionRead {
+  const event = assistantEvent(line)
+  if (event === null) return read
+  const said = sentenceOf(event.blocks)
+  const use = event.blocks.filter(c => c.type === 'tool_use' && typeof c.name === 'string').at(-1)
+  const was = read.speakers.get(event.parent) ?? { calls: false, callId: undefined, said: '', sinceCall: '' }
+  let now: Speaker
+  if (event.blocks.some(c => c.type === 'tool_use')) {
+    // A message with a new id starts the window after the speaker's call before it.
+    const window = was.calls && was.callId === event.id ? was.said : was.sinceCall
+    now = { calls: true, callId: event.id, said: said || window, sinceCall: '' }
+  } else now = said === '' ? was : { ...was, said, sinceCall: said }
+  const speakers = now === was ? read.speakers : new Map(read.speakers).set(event.parent, now)
+  if (use === undefined) {
+    const after = said !== '' && read.call !== null && read.call.parent === event.parent ? { text: said, sinceMs: event.atMs } : read.after
+    return { call: read.call, after, speakers }
   }
-  return ''
+  const name = str(use.name)
+  const input = obj(use.input) ?? {}
+  const detail = toolDetail(name, input).replace(/\s+/g, ' ').trim()
+  const call = {
+    parent: event.parent,
+    atMs: event.atMs,
+    text: clipTo(detail === '' ? name : `${name}: ${detail}`, TOOL_SUMMARY_MAX),
+    isBare: name === 'Bash' && str(input.description) === '',
+    said: now.said,
+  }
+  return { call, after: null, speakers }
+}
+
+/**
+ * What a run did last: its newest tool call, as `Bash: Run the focused
+ * check`, or empty when the log holds none. A command with no description
+ * reads as the newest sentence its speaker said after it, else what it said
+ * with it, back to its message before that called a tool, and with neither,
+ * as the command without its leading `cd`. `sinceMs` is the stamp of the
+ * event that gave the text, or null with no stamp.
+ */
+function actionOf(read: ActionRead): Action {
+  const { call, after } = read
+  if (call === null) return { text: '', sinceMs: null }
+  if (call.isBare && after !== null) return after
+  if (call.isBare && call.said !== '') return { text: call.said, sinceMs: call.atMs }
+  return { text: call.text, sinceMs: call.atMs }
+}
+
+/** What a run did last, from its log's lines; a first line `tail -c` cut fails to parse and is skipped. */
+export function lastActionOf(tail: string): Action {
+  return actionOf(tail.split('\n').reduce(actionAfter, emptyActionRead()))
 }
 
 // The marks the phase fill reads from a run log's line, one alternative each:
@@ -132,17 +154,25 @@ const LOG_MARKS = new RegExp(
 // a few thousand events of the end.
 const LOG_EVENTS_KEPT = 8000
 
-/** A run log as read so far: the newest LOG_EVENTS_KEPT events its complete lines hold. */
-export type RunLog = { events: LogEvent[] }
+/**
+ * A run log as read so far, from its complete lines: the run's newest
+ * `action`, the newest LOG_EVENTS_KEPT `events` the phase fill reads, and
+ * what the next lines' action is read against.
+ */
+export type RunLog = { action: Action; events: LogEvent[]; actionRead: ActionRead }
 
-export const emptyRunLog = (): RunLog => ({ events: [] })
+export const emptyRunLog = (): RunLog => ({ action: actionOf(emptyActionRead()), events: [], actionRead: emptyActionRead() })
 
 /** The run log after its next complete lines, `text`. */
 export function runLogAfter(state: RunLog, text: string): RunLog {
   const found: LogEvent[] = []
-  for (const line of text.split('\n')) found.push(...lineEvents(line))
+  let actionRead = state.actionRead
+  for (const line of text.split('\n')) {
+    found.push(...lineEvents(line))
+    actionRead = actionAfter(actionRead, line)
+  }
   const events = found.length >= LOG_EVENTS_KEPT ? found.slice(-LOG_EVENTS_KEPT) : [...state.events, ...found].slice(-LOG_EVENTS_KEPT)
-  return { events }
+  return { action: actionOf(actionRead), events, actionRead }
 }
 
 /** One event of a run's log that the phase fill reads, in log order. */
