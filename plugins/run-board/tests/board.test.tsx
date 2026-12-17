@@ -3643,6 +3643,43 @@ test("an earlier launch that stopped keeps its stopped bar after a later launch 
   expect(barsOf(b, 2)).toEqual(['S700 live -120..-60'])
 })
 
+test('a stopped launch whose span a fresh relaunch erased draws from status.json', () => {
+  const brief = `${BRIEFS}s700-relaunched.md`
+  const raw = statusOf({
+    finished: [
+      { entry: 1, brief, lane: '', status: 1, outcome: 'x', kind: 'decision', slot: 1, slot_taken: iso(NOW - 5 * HOUR), slot_released: iso(NOW - 4 * HOUR) },
+      { entry: 2, brief, lane: '', status: 0, outcome: 'x', kind: null, slot: 2, slot_taken: iso(NOW - 2 * HOUR), slot_released: iso(NOW - HOUR) },
+    ],
+  })
+  // The relaunch emptied the progress file, so the record holds its own span alone.
+  const record = { launch_spans: [spanAt(2, -120, -60, true)] }
+  const b = buildBoard(raw, new Set(), NOW, { endings: [ending('kickoff-sitting-s700-relaunched', NOW - HOUR, endOf('shipped; production is live (run 1). ($9.00, 60 min)'), record)], afters: {} })
+  expect(barsOf(b, 1)).toEqual(['S700 stopped -300..-240'])
+  expect(barsOf(b, 2)).toEqual(['S700 live -120..-60'])
+})
+
+test("a relaunch that has not written its slot line draws on status.json's slot, beside the launch its record still holds", () => {
+  const brief = `${BRIEFS}s700-relaunched.md`
+  const raw = statusOf({
+    running: [{ entry: 5, brief, lane: '', pid: 11, started: iso(NOW - 10 * MIN), session_cost: 0, slot: 3, slot_taken: iso(NOW - 10 * MIN), slot_released: null }],
+  })
+  const records = { [brief]: runRead({ launch_spans: [spanAt(2, -240, -120, false)] }) }
+  const b = buildBoard(raw, new Set([11]), NOW, { records, endings: [], afters: {} })
+  expect(barsOf(b, 1)).toEqual([])
+  expect(barsOf(b, 2)).toEqual(['S700 stopped -240..-120'])
+  expect(barsOf(b, 3)).toEqual(['S700 running -10..0'])
+})
+
+test("a landed run whose record is newer than the board draws on status.json's slot, to its release", () => {
+  const brief = `${BRIEFS}s701-newer-record.md`
+  const raw = statusOf({
+    running: [{ entry: 5, brief, lane: '', pid: 11, started: iso(NOW - 60 * MIN), session_cost: 1, slot: 3, slot_taken: iso(NOW - 60 * MIN), slot_released: iso(NOW - 10 * MIN) }],
+  })
+  const b = buildBoard(raw, new Set([11]), NOW, { records: { [brief]: { kind: 'newer' } }, endings: [], afters: {} })
+  expect(barsOf(b, 1)).toEqual([])
+  expect(barsOf(b, 3)).toEqual(['S701 running -60..-10'])
+})
+
 test('a finished run whose record is newer than the board is named on one line, and its --print answer is kept', async ($, on) => {
   const newer = JSON.stringify({ ...JSON.parse(recordJson(FIN_LIVE)), version: 2 })
   const { ui, clock, calls } = await pollPane($, on, finFiles(), argv => (isFinPrint(argv) ? { exitCode: 0, stdout: newer } : undefined))

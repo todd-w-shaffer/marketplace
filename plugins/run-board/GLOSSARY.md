@@ -82,6 +82,20 @@ The file a run's stop writes for the person or split that answers it, `handoff/<
 **Run store**:
 The one reader of run records, for running and ended runs alike. It owns freshness, the print fallback, newer records, and what it keeps between polls, and reads through a port of three operations: list a directory, read a file, run `--print`.
 
+## Timeline
+
+hooks/timeline.ts holds these.
+
+**Launch**:
+One time a run took a slot. A run launched again has several, each its own bar on its own slot. status.json's slot fields and the record's launch spans each miss some, so the timeline reads both and matches them by start.
+_Avoid_: run (which can hold several launches)
+
+**Launch span**:
+A launch as the run record holds it: its slot, start, end and whether it went live. It opens at the `slot:` line, a few seconds after the slot is taken, or as long as a wait on an earlier deploy.
+
+**Fresh relaunch**:
+A launch that empties the progress file rather than resuming a handover. The record then holds no span of the brief's earlier launches, and only status.json's finished list does, until a new dispatcher empties it.
+
 ## What main holds
 
 hooks/brief-store.ts reads these from `origin/main` as the main checkout last fetched it.
