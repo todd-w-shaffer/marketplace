@@ -171,23 +171,19 @@ function shipOf(repo, session, branch, cwd = repo) {
   }
 
   /**
-   * The pushed range, `{before, commits}` with commits oldest first, or null when there is no base to measure from. A
-   * ship with a landing answers from its marker. Otherwise, the rule of an unrecorded ship and of one whose ship-run
-   * was stopped before it could record: the marker's base, else, when a push moved the target to HEAD, the target's
-   * previous sha from its reflog; then every commit from there to HEAD that no other open ship in the repo recorded.
-   * That can reach back over commits a pull --rebase brought in.
+   * The pushed range, `{before, commits}` with commits oldest first, or null when no ship is open or it has no base to
+   * measure from. A ship with a landing answers from its marker. Otherwise, the rule of an unrecorded ship and of one
+   * whose ship-run was stopped before it could record: every commit from the marker's base to HEAD that no other open
+   * ship in the repo recorded, which can reach back over commits a pull --rebase brought in.
    */
   function range() {
     const m = marker();
+    if (!m) return null;
     if (isRecorded(m) && m.pushed.length) return { before: m.base, commits: [...m.pushed] };
-    const head = gitOut(['rev-parse', 'HEAD'], cwd);
-    const ref = (m && m.ref) || unrecordedTargetRef(cwd);
-    const moved = ref && gitOut(['rev-parse', ref], cwd) === head ? gitOut(['rev-parse', `${ref}@{1}`], cwd) : null;
-    const before = (m && m.base) || moved;
-    if (!before || !head) return null;
-    const out = gitOut(['rev-list', '--reverse', `${before}..${head}`], cwd);
+    const out = m.base && gitOut(['rev-list', '--reverse', `${m.base}..HEAD`], cwd);
+    if (typeof out !== 'string') return null;
     const theirs = new Set(markersIn(repo).flatMap((o) => o.pushed || []));
-    return { before, commits: (out ? out.split('\n') : []).filter((sha) => !theirs.has(sha)) };
+    return { before: m.base, commits: out.split('\n').filter((sha) => sha && !theirs.has(sha)) };
   }
 
   /** Closes the ship, if it is open. */

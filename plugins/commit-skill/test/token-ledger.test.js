@@ -294,20 +294,51 @@ test('ship from a worktree branch with no upstream, on an unrecorded ship: base 
   assert.equal(ship.branch, 'feature');
 });
 
-test('ship from a worktree branch with no upstream and no open ship: base is the reflog', (t) => {
+test('a push by hand with no open ship is refused, not guessed from the target\'s reflog', (t) => {
   const sb = sandbox(t);
   const { wt } = worktree(sb);
-  const base = sb.git(wt, 'rev-parse', 'origin/main');
-
-  const a = sb.tracked(wt, 's1', 'a.txt');
-  const b = sb.tracked(wt, 's1', 'b.txt');
+  sb.tracked(wt, 's1', 'a.txt');
   sb.git(wt, 'push', '-q', 'origin', 'HEAD:main');
-  sb.ledger(wt, 's1', 'ship');
+  const r = sb.ledgerRun(wt, 's1', ['ship']);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /no ship base/);
+  assert.equal(last(sb.rows(), 'ship'), undefined);
+});
 
-  const ship = last(sb.rows(), 'ship');
-  assert.equal(ship.range, `${base}..${b}`);
-  assert.deepEqual(ship.commits.map((c) => c.sha), [a, b]);
-  assert.ok(ship.commits.every((c) => c.matched));
+test('a bare ship refuses another session\'s open ship, and leaves it open', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+  sb.tracked(dir, 's1', 'a.txt');
+  sb.spend('s2', { input_tokens: 1e6 });
+  sb.unrecorded(dir, 's1');
+  sb.git(dir, 'push', '-q');
+  const r = sb.ledgerRun(dir, 's2', ['ship']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no ship base/);
+  assert.equal(sb.marker(dir).session, 's1');
+});
+
+test('a ship whose every commit is already paid for writes no entry, prints nothing and closes', (t) => {
+  const sb = sandbox(t);
+  const dir = sb.repo();
+  const base = sb.git(dir, 'rev-parse', 'HEAD');
+  const a = sb.tracked(dir, 's1', 'a.txt');
+  sb.git(dir, 'push', '-q');
+  process.env.TOKEN_LEDGER_MARKERS = sb.env.TOKEN_LEDGER_MARKERS;
+  const open = () => {
+    const own = ship.shipOf(dir, 's1', 'main');
+    own.begin(ship.findTarget('main', false, dir));
+    own.land(base, [a]);
+  };
+  open();
+  sb.ledger(dir, 's1', 'ship');
+  open();
+  const r = sb.ledgerRun(dir, 's1', ['ship']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.equal(sb.rows().filter((x) => x.kind === 'ship').length, 1);
+  assert.equal(sb.marker(dir), null);
 });
 
 test('ship --stdin prices exactly the range it is handed, and leaves the open ship to its caller', (t) => {
@@ -870,28 +901,29 @@ function raceToMain(sb, { unrecorded }) {
   assert.notEqual(sb.gitStatus(a, 'push', '-q'), 0, 'first push is rejected');
   sb.git(a, 'pull', '-q', '--rebase');
   sb.git(a, 'push', '-q');
-  sb.ledger(a, 'sA', 'ship');
+  const runA = sb.ledgerRun(a, 'sA', ['ship']);
 
   const ships = sb.rows().filter((r) => r.kind === 'ship');
-  return { bSha, shipA: ships.find((r) => r.session === 'sA'), shipB: ships.find((r) => r.session === 'sB') };
+  return { bSha, runA, shipA: ships.find((r) => r.session === 'sA'), shipB: ships.find((r) => r.session === 'sB') };
 }
 
 test('rebase between an unrecorded ship opening and its push: the ship claims only its own commits', (t) => {
   const sb = sandbox(t);
-  const { bSha, shipA } = raceToMain(sb, { unrecorded: true });
+  const { bSha, runA, shipA } = raceToMain(sb, { unrecorded: true });
+  assert.equal(runA.status, 0, runA.stderr);
   assert.ok(!shipA.commits.some((c) => c.sha === bSha));
   assert.equal(shipA.commits.length, 1);
   assert.equal(shipA.skipped, 1);
   assert.equal(shipA.cost.usd, 1);
 });
 
-test('rebase before the push with no open ship: the reflog base claims only its own commits', (t) => {
+test('rebase before the push with no open ship: refused, not guessed from the target\'s reflog', (t) => {
   const sb = sandbox(t);
-  const { bSha, shipA, shipB } = raceToMain(sb, { unrecorded: false });
+  const { runA, shipA, shipB } = raceToMain(sb, { unrecorded: false });
   assert.equal(shipB.commits.length, 1);
-  assert.equal(shipA.commits.length, 1);
-  assert.ok(!shipA.commits.some((c) => c.sha === bSha));
-  assert.equal(shipA.cost.usd, 1);
+  assert.equal(runA.status, 1);
+  assert.match(runA.stderr, /no ship base/);
+  assert.equal(shipA, undefined);
 });
 
 // ---------- review findings ----------

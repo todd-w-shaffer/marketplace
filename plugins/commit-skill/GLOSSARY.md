@@ -5,7 +5,7 @@
 ## Ship
 
 **Ship**:
-One /ship run's pushes of a branch: the code push, then `--finish`'s push of the docs commit. It is priced once, as one ledger entry.
+One /ship run's pushes of a branch: the code push, then `--finish`'s push of the docs commit. A `--finish` that pushes with no ship open is a ship of its own. It is priced once, as one ledger entry, and has none when an earlier ship paid for every commit.
 
 **Target**:
 The remote-tracking ref a ship pushes to: the branch's upstream; with none, the remote's default branch when the ship goes straight to it (`--to-default`), else `origin/<branch>`, which the push publishes.
@@ -36,7 +36,7 @@ The session and branch, in one worktree, that a ship belongs to. Only its owner 
 The record of an open ship: its target, base and pushed range, one file per ship in `~/.claude/token-ledger-ship-markers.d/`. Ships older code opened are in `~/.claude/token-ledger-ship-markers.json`, one per worktree; they are still read and closed there, and none is added. Only `lib/ship.js` reads or writes it.
 
 **Unrecorded ship**:
-An open ship whose marker holds no pushed range: one an older ship-run or token-ledger opened. Its range is reconstructed: the marker's base to HEAD, else the target's reflog, less any commit another open ship recorded or an earlier ship already paid for. A ship whose ship-run was stopped between its push and its record is ranged the same way.
+An open ship whose marker holds no pushed range: one an older ship-run or token-ledger opened. Its range is reconstructed: the marker's base to HEAD, less any commit another open ship recorded or an earlier ship already paid for. A ship whose ship-run was stopped between its push and its record is ranged the same way.
 
 ## Gate
 

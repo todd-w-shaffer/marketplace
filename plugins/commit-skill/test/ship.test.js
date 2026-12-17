@@ -298,3 +298,13 @@ test('a ship with no recorded landing ranges from its base to HEAD, less what an
   elsewhere.land(base, [c2]);
   assert.deepEqual(a.range(), { before: base, commits: [c1, c2] }, 'only a ship of this repo');
 });
+
+test('no ship, or one with no base and no landing, has no range', (t) => {
+  const { sb, repo } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  const own = ship.shipOf(repo, 's1', 'feature');
+  assert.equal(own.range(), null, 'no ship');
+  own.begin(ship.findTarget('feature', false, repo)); // not published yet, so its target has no sha
+  assert.equal(own.marker().base, null);
+  assert.equal(own.range(), null, 'no base');
+});

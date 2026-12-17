@@ -16,8 +16,9 @@
 // 2. The target: the branch's upstream; with none, `--to-default` makes it the
 //    remote's default branch (origin/HEAD, else origin/main, else
 //    origin/master), and its absence makes it origin/<branch>, published.
-// 3. Opens the ship (lib/ship.js), only while no ship of this session and
-//    branch is open, so a retry and --finish keep the first call's ship. Each
+// 3. Opens the ship (lib/ship.js) when there is something to push and no ship
+//    of this session and branch is open, so a retry and --finish keep the
+//    first call's ship, and a --finish with none open ships its own push. Each
 //    landing records its base and commits in the ship's marker, and a rerun
 //    after a landing reports that landing from it.
 // 4. The push: `npm run push:checked -- <remote> <refspec>` when package.json
@@ -37,7 +38,8 @@
 //    `staleness` (scripts/staleness.mjs's output) and `ship_cost`: the open
 //    ship's pushed range priced by `token-ledger ship --stdin`, after which the
 //    ship closes. Either is null when missing or failing, and the ship stays
-//    open.
+//    open. `ship_cost` is null too when no ship is open, and when an earlier
+//    ship paid for every commit, which closes this one.
 //
 // Exits 0 for landed and nothing-to-push, 1 for refused, conflict and
 // transport, 2 for bad usage, a dirty tree and no target.
@@ -105,13 +107,16 @@ function print(obj, code) {
   return code;
 }
 
-/** token-ledger beside this script, PATH as the fallback, as commit-run finds it. `input` goes to its stdin. */
+/**
+ * token-ledger beside this script, PATH as the fallback, as commit-run finds it. `input` goes to its stdin. Its trimmed
+ * stdout, which may be empty, or null when it is missing or fails.
+ */
 function ledger(args, input) {
   const local = path.join(__dirname, 'token-ledger');
   const opts = input === undefined ? {} : { input };
   const r = fs.existsSync(local) ? sh(process.execPath, [local, ...args], opts) : sh('token-ledger', args, opts);
   if (r.error || r.status !== 0) return null;
-  return r.stdout.trim() || null;
+  return r.stdout.trim();
 }
 
 function scripts(root) {
@@ -295,17 +300,16 @@ function changedSince(before, t, landed) {
 }
 
 /**
- * `token-ledger ship`'s block for the ship. This session's open ship on this branch hands the ledger its pushed range
- * and closes once the ledger has recorded it; with none open, a bare `token-ledger ship` finds the range itself. Null
- * when the ledger is missing or fails, which leaves the ship open.
+ * `token-ledger ship`'s block for this session's open ship on this branch: the ledger prices its pushed range, and the
+ * ship closes once it has. Null when no ship is open, when an earlier ship paid for every commit, and when the ledger
+ * is missing or fails, which alone leaves the ship open.
  */
 function shipCost(own) {
-  if (!own.marker()) return ledger(['ship']);
   const range = own.range();
   if (!range) return null;
   const out = ledger(['ship', '--stdin'], JSON.stringify(range));
-  if (out) own.close();
-  return out;
+  if (out !== null) own.close();
+  return out || null;
 }
 
 function untrackedPaths() {
@@ -358,7 +362,7 @@ function main() {
   if (!pending.length) {
     // A rerun while the ship is open, its push already landed: report that landing, recorded or not. commitsOf's
     // --reverse turns the newest-first list back to oldest first.
-    const landed = !args.finish && marker ? own.range() : null;
+    const landed = !args.finish ? own.range() : null;
     if (landed && landed.commits.length) {
       report = { ...base, before: landed.before, outcome: 'landed', commits: commitsOf(['--no-walk=unsorted', ...[...landed.commits].reverse()]) };
       report.changed = changedSince(landed.before, t, landed.commits.at(-1));
@@ -367,7 +371,7 @@ function main() {
     }
   } else {
     // 3. Open the ship, only while none is.
-    if (!args.finish && !marker) own.begin(t);
+    if (!marker) own.begin(t);
     // 4–5. Push
     const r = push(t, scripts(root), gitDir);
     report = { ...base, outcome: r.outcome, retries: r.retries, push_lines: r.pushLines };

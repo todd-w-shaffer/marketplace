@@ -15,8 +15,8 @@
 // Subcommands: commit, ship, record-session,
 // session-end, sweep, and report and stats, which are run by hand to read the
 // ledger back. The ship marker is lib/ship.js's: ship-run hands `ship --stdin`
-// the pushed range. A bare `ship`, which ship-run calls when the session has
-// no open ship, reaches the marker only through that module.
+// the pushed range. A bare `ship`, run by hand, prices the session's own open
+// ship, which it reaches only through that module.
 
 const fs = require('fs');
 const os = require('os');
@@ -763,14 +763,15 @@ async function rangeFromStdin() {
 
 // Prices a ship and records it. With --stdin it prices the pushed range it is
 // handed and leaves the open ship to its caller. Without, it takes the range
-// from lib/ship.js (an unrecorded ship's rule, or a recorded ship's marker)
-// and closes the ship once the entry is written.
+// from this session's own open ship on this branch (lib/ship.js), refuses when
+// there is none, and closes the ship once it is priced. A range whose every
+// commit an earlier ship paid for writes no entry and prints nothing.
 async function cmdShip(args) {
   const { id, sess, repo, project, branch } = currentSession();
   const given = args.stdin ? await rangeFromStdin() : null;
   const own = ship.shipOf(repo, id, branch, process.cwd());
   const range = given || own.range();
-  if (!range) throw new Error('no ship base: no open ship, and no push to the target to read it from');
+  if (!range) throw new Error('no ship base: this session has no open ship on this branch with a base to measure from');
   const head = given ? range.commits.at(-1) || null : git(['rev-parse', 'HEAD']);
   // A recorded range is a list of commits, so the entry's range names it only
   // when it has a base: a published branch's has none.
@@ -798,6 +799,10 @@ async function cmdShip(args) {
     const priced = priceShip(rows, shas.map((sha) => ({ sha, patchId: patchIds.get(sha), subject: subjects.get(sha) })), project);
     const { commits, untracked, skipped } = priced;
     let { partial } = priced;
+    if (!commits.length) {
+      if (!given) own.close();
+      return '';
+    }
 
     const o = summarise(lead, sub);
     if (o.unknown.length) partial = true;
@@ -844,7 +849,7 @@ async function cmdShip(args) {
     }
     return out;
   });
-  process.stdout.write(out + '\n');
+  if (out) process.stdout.write(out + '\n');
 }
 
 // The commits a ship paid for, leaving out /ship's own docs commit.

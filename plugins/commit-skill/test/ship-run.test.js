@@ -686,6 +686,66 @@ test('one session shipping two branches of one checkout prices each branch\'s ow
   assert.deepEqual(shipsOf(sb).map(([, shas]) => shas), [[a], [b]]);
 });
 
+test('--finish with no ship open ships and prices its own push', (t) => {
+  const { sb, shipRun, commit, marker } = setup(t);
+  spend(sb);
+  const a = commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  assert.match(shipRun(['--finish']).json.ship_cost, /across 1 commit /);
+  const b = commit('b.txt');
+  const r = shipRun(['--finish']);
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.match(r.json.ship_cost, /across 1 commit /);
+  assert.deepEqual(shipsOf(sb).map(([, shas]) => shas), [[a], [b]]);
+  assert.equal(marker(), null);
+});
+
+test('--finish with no ship open and nothing to push has no cost and records nothing', (t) => {
+  const { repo, sb, shipRun, commit, teammate, marker } = setup(t);
+  spend(sb);
+  teammate('t.txt');
+  sb.git(repo, 'pull', '-q'); // moves the target to HEAD, as a push of this session's would
+  const pulled = shipRun(['--finish']);
+  assert.equal(pulled.json.outcome, 'nothing-to-push');
+  assert.equal(pulled.json.ship_cost, null);
+  assert.deepEqual(shipsOf(sb), []);
+
+  const a = commit('a.txt');
+  shipRun();
+  assert.ok(shipRun(['--finish']).json.ship_cost);
+  assert.equal(shipRun(['--finish']).json.ship_cost, null, 'a second --finish');
+  assert.deepEqual(shipsOf(sb).map(([, shas]) => shas), [[a]]);
+  assert.equal(marker(), null);
+});
+
+test('--finish leaves another session\'s open ship alone, whether or not it pushes', (t) => {
+  const { sb, shipRun, commit, marker } = setup(t);
+  for (const s of ['sess-a', 'sess-b']) spend(sb, s);
+  const a = commit('a.txt');
+  assert.equal(shipRun([], { session: 'sess-a' }).json.outcome, 'landed');
+  assert.equal(shipRun(['--finish'], { session: 'sess-b' }).json.ship_cost, null);
+  assert.equal(marker().session, 'sess-a');
+  const b = commit('b.txt');
+  assert.match(shipRun(['--finish'], { session: 'sess-b' }).json.ship_cost, /across 1 commit /);
+  assert.match(shipRun(['--finish'], { session: 'sess-a' }).json.ship_cost, /across 1 commit /);
+  assert.deepEqual(shipsOf(sb), [['sess-b', [b]], ['sess-a', [a]]]);
+});
+
+test('a ship whose every commit an earlier ship paid for closes with no cost and no entry', (t) => {
+  const { sb, shipRun, commit, hook, marker } = setup(t);
+  for (const s of ['sess-a', 'sess-b']) spend(sb, s);
+  commit('a.txt');
+  hook('exit 1');
+  assert.equal(shipRun([], { session: 'sess-a' }).json.outcome, 'refused');
+  hook('exit 0');
+  assert.equal(shipRun([], { session: 'sess-b' }).json.outcome, 'landed');
+  assert.ok(shipRun(['--finish'], { session: 'sess-b' }).json.ship_cost);
+  assert.equal(marker().session, 'sess-a');
+  assert.equal(shipRun(['--finish'], { session: 'sess-a' }).json.ship_cost, null);
+  assert.equal(shipsOf(sb).length, 1);
+  assert.equal(marker(), null);
+});
+
 test('a ship another session opens while this one is priced stays open', (t) => {
   const { repo, sb, shipRun, commit, marker } = setup(t);
   spend(sb);
