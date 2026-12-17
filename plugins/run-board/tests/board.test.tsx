@@ -3124,10 +3124,9 @@ test('a check that hangs says so from its log', async ($, on) => {
 
 // The loop planning its third round, with S758 still running on its own card.
 const PLANNING_PROGRESS = `${PAGELOOP_PROGRESS}${stampedAt([[NOW - 10 * MIN, `autopilot: ${BRIEFS}x.md exited 0 ($9.00)`], [NOW - 9 * MIN, 'stage: plan-3 started']])}\n`
-const PLAN_CALL = stampedLine(ran('1', 'npm test', 'Run the tests'), NOW - 95_000)
 
 test("a planning loop draws its plan's newest call however much of its log came after it", async ($, on) => {
-  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS, [`${PAGELOOP_RUN}/plan-3.log`]: `${logOf(PLAN_CALL, longResults())}\n` })
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS, [`${PAGELOOP_RUN}/plan-3.log`]: `${logOf(RUN_CALL, longResults())}\n` })
   const { ui } = await pollPane($, on, files, tailOf(files))
   expect(await has(ui, 'PLANNING')).toBe(true)
   expect(await has(ui, 'Bash: Run the tests')).toBe(true)
@@ -3137,7 +3136,7 @@ test("a planning loop draws its plan's newest call however much of its log came 
 test('a planning loop whose plan log could not be read draws no action', async ($, on) => {
   const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS })
   // Only `tail` could read the log.
-  const { ui } = await pollPane($, on, files, tailOf({ [`${PAGELOOP_RUN}/plan-3.log`]: `${PLAN_CALL}\n` }))
+  const { ui } = await pollPane($, on, files, tailOf({ [`${PAGELOOP_RUN}/plan-3.log`]: `${RUN_CALL}\n` }))
   expect(await has(ui, 'no action logged yet')).toBe(true)
   expect(await has(ui, 'Bash: Run the tests')).toBe(false)
   await ui.unmount()
@@ -3147,8 +3146,8 @@ test("a running run's log and the plan's log are each read once, and a poll over
   const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS })
   const looks: Record<string, number> = {}
   // Each read of a log's text or size looks it up once.
-  const runCall = PLAN_CALL.replace('Run the tests', 'Run the checks')
-  for (const [path, text] of [[`${LOGS}/${S758}.log`, `${runCall}\n`], [`${PAGELOOP_RUN}/plan-3.log`, `${PLAN_CALL}\n`]] as const) {
+  const checksCall = RUN_CALL.replace('Run the tests', 'Run the checks')
+  for (const [path, text] of [[`${LOGS}/${S758}.log`, `${checksCall}\n`], [`${PAGELOOP_RUN}/plan-3.log`, `${RUN_CALL}\n`]] as const) {
     Object.defineProperty(files, path, { enumerable: true, get: () => ((looks[path] = (looks[path] ?? 0) + 1), text) })
   }
   const { ui, clock } = await pollPane($, on, files)

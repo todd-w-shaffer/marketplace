@@ -114,7 +114,7 @@ test('simplify fills by how many of its agents are back, then by its fixes, buil
   expect(near(fixed)).toBe(0.65)
   expect(near(committed)).toBe(0.9)
   // A second wave of agents does not draw the fill backwards.
-  const wave = fill(taskLine('notification', 'A1'), taskLine('notification', 'A2'), taskLine('notification', 'A3'), taskLine('notification', 'A4'), taskLine('started', 'A5', 'local_agent'))
+  const wave = fill(back, taskLine('started', 'A5', 'local_agent'))
   expect(near(wave)).toBe(0.55)
   // A background build is no agent: it neither counts toward the fan-out nor holds it back.
   expect(near(fill(taskLine('started', 'K1', 'local_bash'), taskLine('notification', 'A2'), taskLine('notification', 'A4')))).toBe(0.3)

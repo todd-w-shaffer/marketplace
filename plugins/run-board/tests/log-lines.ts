@@ -16,8 +16,8 @@ export const ran = (id: string, command: string, description?: string, parent?: 
   saidOrDid({ name: 'Bash', input: { command, ...(description === undefined ? {} : { description }) } }, { message: id, parent })
 
 // A tool call with its id, in a line of its own; one inside an agent names the agent's call.
-export const useLine = (id: string, name: string, input: Record<string, unknown> = {}, nestedIn = ''): string =>
-  saidOrDid({ name, input }, { tool: id, parent: nestedIn === '' ? undefined : nestedIn })
+export const useLine = (id: string, name: string, input: Record<string, unknown> = {}, nestedIn?: string): string =>
+  saidOrDid({ name, input }, { tool: id, parent: nestedIn })
 export const skillLine = (id: string, skill: string, args: string): string => useLine(id, 'Skill', args === '' ? { skill } : { skill, args })
 // A task's start, progress or end, as the session logs it for an agent or a background command.
 export const taskLine = (step: 'started' | 'progress' | 'notification', id: string, type = ''): string =>
