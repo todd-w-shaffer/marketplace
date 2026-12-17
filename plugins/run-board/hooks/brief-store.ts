@@ -9,7 +9,7 @@ import { briefKey, sittingOf } from './run-name'
 // registry, from one listing's blobs and the facts and texts read for them.
 
 /** A blob in `git ls-tree -r origin/main docs/briefs/ docs/plans/`: its path and id. */
-export type TreeBlob = { path: string; sha: string }
+type TreeBlob = { path: string; sha: string }
 
 /** The blobs an `ls-tree -r` listing names, in listing order. */
 export function lsTreeBlobs(lsTree: string): TreeBlob[] {
@@ -89,7 +89,7 @@ export function briefFacts(record: RunRecord): BriefFacts | null {
 }
 
 /** A brief on `origin/main`: its path and its header, read once. */
-export type HeadedBrief = { path: string; header: BriefHeader }
+type HeadedBrief = { path: string; header: BriefHeader }
 
 /**
  * The claims in a `sittings.json`, by claim id; none when it does not parse
@@ -128,7 +128,7 @@ export function splitCounts(briefs: readonly HeadedBrief[], claims: Readonly<Rec
  * listing's blobs, or null when it lists none. Each archived claim's record
  * holds its `split_from` list and its `epic`.
  */
-export const sittingsBlob = (blobs: readonly TreeBlob[]): string | null => blobs.find(b => b.path === REGISTRY)?.sha ?? null
+const sittingsBlob = (blobs: readonly TreeBlob[]): string | null => blobs.find(b => b.path === REGISTRY)?.sha ?? null
 
 /**
  * The unqueued briefs, lowest sitting first: every brief on `origin/main` that
@@ -212,14 +212,14 @@ export type BriefsRead = {
 }
 
 /** The keys whose cycles the board counts: every brief's, and each running brief's. */
-export const cycleKeys = (briefs: readonly TreeBlob[], running: readonly string[]): Set<string> =>
+const cycleKeys = (briefs: readonly TreeBlob[], running: readonly string[]): Set<string> =>
   new Set([...briefs.map(f => briefKey(f.path)), ...running.map(briefKey)])
 
 /**
  * The files `briefsRead` reads the text of: every plan, and the claims
  * registry. A brief's facts come through `--print`, not its text.
  */
-export function textFiles(blobs: readonly TreeBlob[]): TreeBlob[] {
+function textFiles(blobs: readonly TreeBlob[]): TreeBlob[] {
   return blobs.filter(b => b.path === REGISTRY || PLAN_FILE.test(b.path))
 }
 

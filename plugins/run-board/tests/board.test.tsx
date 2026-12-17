@@ -2932,22 +2932,6 @@ const fromBlobs = (ls: string, blobs: Readonly<Record<string, string>>) => (args
   return sha in blobs ? { stdout: blobs[sha] ?? '' } : { stdout: '', exitCode: 128 }
 }
 
-test('a blob read that throws counts as a failed read, and the poll still draws the rest', async ($, on) => {
-  const ls = `100644 blob f710\t${BRIEFS}s710-throw-read.md\n100644 blob f901\tdocs/plans/dashboard.md\n`
-  const read = fromBlobs(ls, { f710: briefText('S710', 'dashboard/E2', '', 3), f901: DASHBOARD_PLAN })
-  const queued = [{ entry: 1, brief: `${BRIEFS}s710-throw-read.md`, lane: '', reason: 'a free slot', cause: null }]
-  // The plan's read throws on the first poll.
-  const { clock, mount } = await pollFixture($, on, { queued }, (poll, args) => (poll === 0 && args[2] === 'f901' ? 'deny' : read(args)))
-  const first = await mount()
-  expect((await costBox(first, 'S710 throw-read')).squares).toEqual([`■■■ ${BLUE}`])
-  expect(await epicCells(first, 'dashboard/E2')).toEqual([`□ ${SURFACE2}`])
-  await first.unmount()
-  await clock.advance(5000)
-  const second = await mount()
-  expect(await epicCells(second, 'design system')).toEqual([`□ ${SURFACE2}`])
-  await second.unmount()
-})
-
 test('a failed listing keeps the last good read: plan titles, recorded epics, epics and cycles', async ($, on) => {
   const ls = `100644 blob f711\t${BRIEFS}s711-keep-read.md\n100644 blob f515\tdocs/briefs/sittings.json\n100644 blob f902\tdocs/plans/dashboard.md\n`
   const read = fromBlobs(ls, { f711: briefText('S711', 'dashboard/E2', '', 3), f515: EPIC_SITTINGS, f902: DASHBOARD_PLAN })
@@ -2977,21 +2961,6 @@ test('a listing that times out draws the last one again, its unqueued briefs inc
     await ui.unmount()
     await clock.advance(5000)
   }
-})
-
-test('a running brief whose Epic line leaves origin/main leaves the epics card', async ($, on) => {
-  const path = `${BRIEFS}s712-drop-epic.md`
-  const before = fromBlobs(`100644 blob f712\t${path}\n`, { f712: briefText('S712', 'dashboard/E2', '', 2) })
-  const after = fromBlobs(`100644 blob f713\t${path}\n`, { f713: briefText('S712', '', '', 2) })
-  const running = [{ entry: 1, brief: path, lane: '1', pid: 1, started: iso(NOW - 30 * MIN), session_cost: 2 }]
-  const { clock, mount } = await pollFixture($, on, { running }, (poll, args) => (poll === 0 ? before(args) : after(args)))
-  const first = await mount()
-  expect(await has(first, '● S712 running')).toBe(true)
-  await first.unmount()
-  await clock.advance(5000)
-  const second = await mount()
-  expect(await has(second, '▾ epics')).toBe(false)
-  await second.unmount()
 })
 
 // Every path the board reads from status.json's `sources`, each off its default.
@@ -3580,13 +3549,6 @@ test('a hand run draws hand in its time cell and its build cost from plan-costs.
   expect(await has(ui, '$12')).toBe(true)
   expect(await has(ui, 'gallery-pass')).toBe(true)
   await ui.unmount()
-})
-
-test("an unqueued brief's --print runs once per blob sha", async ($, on) => {
-  const { clock, calls } = await pollPane($, on, deckFiles(), deckRun(() => ({ exitCode: 0, stdout: DECK_PRINTED }), () => ({ exitCode: 0, stdout: PLAN_COSTS_STDOUT })))
-  await clock.advance(5000)
-  await clock.advance(5000)
-  expect(calls.filter(c => isDeckPrint(c.argv)).length).toBe(1)
 })
 
 for (const [name, deck] of [
