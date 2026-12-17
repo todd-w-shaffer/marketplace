@@ -26,8 +26,6 @@ import {
   buildLoop,
   daySums,
   shippedCount,
-  elapsed,
-  hoursMinutes,
   healthLines,
   healthOf,
   isJammedAfter,
@@ -62,10 +60,6 @@ import {
   tileFace,
   yoursOf,
   waitingOf,
-  axisCells,
-  heldCells,
-  laneRows,
-  nowCell,
 } from './board'
 import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
@@ -78,7 +72,10 @@ import { recentRows } from './recent'
 import { runStore } from './run-store'
 import type { RunPort } from './run-store'
 import { runName } from './run-name'
-import type { Action, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
+import { axisCells, heldCells, laneRows, nowCell } from './timeline'
+import type { CellTone, TimelineCell } from './timeline'
+import { elapsed, hoursMinutes } from './times'
+import type { Action, Ending, LoopFile, RawStatus, Sources, Spend } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads

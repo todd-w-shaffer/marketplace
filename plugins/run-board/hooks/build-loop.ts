@@ -2,9 +2,10 @@
 // The contract is the header of scripts/pageloop.sh in the shootsfilm repo.
 // Everything here is pure; register.tsx reads the files and paints the rows.
 import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind } from '../types'
-import { clipLabel, countUp, dollars, hoursMinutes, isObject, lineTimes, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
+import { clipLabel, countUp, dollars, isObject, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
 import type { Action } from './board'
 import { sittingOf } from './run-name'
+import { hoursMinutes, lineTimes } from './times'
 
 /** How long a live stage's log can go unwritten before its stage reads as quiet. */
 export const QUIET_MS = 5 * 60_000

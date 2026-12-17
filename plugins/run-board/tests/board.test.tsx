@@ -1,7 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  laneRows,
   clipLabel,
   epicCellsShown,
   epicColumns,
@@ -49,9 +48,6 @@ import {
   foldSummary,
   isFolded,
   historyTag,
-  lineTimes,
-  TIMELINE_AHEAD_MS,
-  TIMELINE_BACK_MS,
   daySums,
   shortDollars,
   sparkGlyphs,
@@ -75,6 +71,8 @@ import {
 import { afterSittings, holdsEntry, sittingsOf } from '../hooks/queue-model'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
+import { laneRows, TIMELINE_AHEAD_MS, TIMELINE_BACK_MS } from '../hooks/timeline'
+import { lineTimes } from '../hooks/times'
 import type { Board, Deck, Ended, Run, SittingState, Waiting } from '../types'
 import type { Ending, RawStatus, RecordRead } from '../hooks/board'
 import type { BriefFacts, BriefHeader } from '../hooks/brief-store'
