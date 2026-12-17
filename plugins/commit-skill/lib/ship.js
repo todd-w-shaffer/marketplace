@@ -1,8 +1,8 @@
 'use strict';
 
 // What a ship is, in one place: its target, and the marker that records an open
-// ship. ship-run and token-ledger both ask this module; neither reads the
-// marker file itself. GLOSSARY.md defines the terms.
+// ship. ship-run and token-ledger both ask this module; neither reads a marker
+// itself. GLOSSARY.md defines the terms.
 //
 // Every git call runs in `cwd`, the caller's working tree, and returns null on
 // failure, and a marker that cannot be written is said on stderr: a ship's
@@ -12,8 +12,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { createHash } = require('crypto');
 
-/** The marker file, read from the environment on each call so a test can point it elsewhere. */
+/** The markers file of older code, read from the environment on each call so a test can point it elsewhere. */
 function markersFile() {
   return process.env.TOKEN_LEDGER_MARKERS || path.join(os.homedir(), '.claude', 'token-ledger-ship-markers.json');
 }
@@ -66,24 +67,33 @@ function unrecordedTargetRef(cwd) {
 }
 
 // ---------- marker ----------
+//
+// Each open ship is a file of its own, named by its owner, in a directory
+// beside the markers file. Two ships never write one file, so neither can lose
+// the other's. The markers file is where older code kept one ship per repo:
+// its ships are still found and closed, and none is added.
 
-/** Every marker, by repo; none when the file is missing, unreadable or not a JSON object. */
-function readMarkers() {
+/** The directory of open ships: the markers file's path with `.d` for `.json`. */
+function shipsDir() {
+  return `${markersFile().replace(/\.json$/, '')}.d`;
+}
+
+/** The JSON object `file` holds, or null. */
+function readObject(file) {
   let m = null;
-  try { m = JSON.parse(fs.readFileSync(markersFile(), 'utf8')); } catch { /* none */ }
-  return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+  try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none */ }
+  return m && typeof m === 'object' && !Array.isArray(m) ? m : null;
 }
 
 /**
- * Writes the whole file through a rename, so a reader never sees half of it. Answers whether it was written; a
- * failure leaves the file as it was and is said on stderr.
+ * Writes `file` through a rename, so a reader never sees half of it. Answers whether it was written; a failure leaves
+ * the file as it was and is said on stderr.
  */
-function writeMarkers(m) {
-  const file = markersFile();
+function writeObject(file, value) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(m, null, 2));
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
     fs.renameSync(tmp, file);
     return true;
   } catch (e) {
@@ -93,32 +103,18 @@ function writeMarkers(m) {
   }
 }
 
-/** The marker of `repo`'s open ship, whoever opened it; null when none. */
+/** Every open ship in `repo`, whoever's: its file's marker, and the older one the markers file holds. */
+function markersIn(repo) {
+  let names = [];
+  try { names = fs.readdirSync(shipsDir()).filter((f) => f.endsWith('.json')); } catch { /* none yet */ }
+  const own = names.map((f) => readObject(path.join(shipsDir(), f))).filter((m) => m && m.repo === repo);
+  const old = (readObject(markersFile()) || {})[repo];
+  return old && !own.some((m) => m.session === old.session && m.branch === old.branch) ? [...own, old] : own;
+}
+
+/** The marker of the ship last opened in `repo`, whoever opened it; null when none is open. */
 function markerOf(repo) {
-  return readMarkers()[repo] || null;
-}
-
-/** `repo`'s open ship when `session` opened it on `branch`; null otherwise. */
-function openShip(repo, session, branch) {
-  const m = markerOf(repo);
-  return m && m.session === session && m.branch === branch ? m : null;
-}
-
-/**
- * Opens `repo`'s ship to `target` (findTarget's), recorded: its base is the target's sha for now, and its pushed
- * range starts empty. Each landing then records itself (recordLanding). Null when the marker could not be written.
- */
-function begin(repo, session, branch, target, cwd = repo) {
-  const markers = readMarkers();
-  markers[repo] = {
-    ref: target.ref,
-    base: gitOut(['rev-parse', '--verify', '--quiet', `refs/remotes/${target.ref}`], cwd),
-    branch,
-    session,
-    ts: new Date().toISOString(),
-    pushed: [],
-  };
-  return writeMarkers(markers) ? markers[repo] : null;
+  return markersIn(repo).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)).at(-1) || null;
 }
 
 /** Whether `marker` holds a pushed range; one without is an unrecorded ship. */
@@ -127,46 +123,88 @@ function isRecorded(marker) {
 }
 
 /**
- * Records a landing on `repo`'s recorded open ship: the first landing's `before`, git's own pre-push sha (null for a
- * published branch), becomes the base, and `shas`, oldest first, join the pushed range. An unrecorded ship stays so.
- * Null when nothing was recorded.
+ * The ship of one owner, `session` on `branch` in `repo`, open or not. Nothing it does reads or changes another
+ * owner's. With no session there is no owner: it is never open, and nothing is recorded. git runs in `cwd`.
  */
-function recordLanding(repo, before, shas) {
-  const markers = readMarkers();
-  const m = markers[repo];
-  if (!isRecorded(m)) return null;
-  if (!m.pushed.length) m.base = before;
-  for (const sha of shas) if (!m.pushed.includes(sha)) m.pushed.push(sha);
-  return writeMarkers(markers) ? m : null;
-}
+function shipOf(repo, session, branch, cwd = repo) {
+  const name = createHash('sha256').update([repo, branch, session].join('\0')).digest('hex').slice(0, 32);
+  const file = path.join(shipsDir(), `${name}.json`);
+  const mine = (m) => Boolean(m && session && m.session === session && m.branch === branch);
 
-/**
- * `repo`'s pushed range, `{before, commits}` with commits oldest first, or null when there is no base to measure
- * from. A recorded ship with a landing answers from its marker. Otherwise the unrecorded rule: the marker's base,
- * else, when a push moved the target to HEAD, the target's previous sha from its reflog; then every commit from there
- * to HEAD, which can reach back over commits a pull --rebase brought in.
- */
-function pushedRange(repo, cwd = repo) {
-  const m = markerOf(repo);
-  if (isRecorded(m) && m.pushed.length) return { before: m.base, commits: [...m.pushed] };
-  const head = gitOut(['rev-parse', 'HEAD'], cwd);
-  const ref = (m && m.ref) || unrecordedTargetRef(cwd);
-  const moved = ref && gitOut(['rev-parse', ref], cwd) === head ? gitOut(['rev-parse', `${ref}@{1}`], cwd) : null;
-  const before = (m && m.base) || moved;
-  if (!before || !head) return null;
-  const out = gitOut(['rev-list', '--reverse', `${before}..${head}`], cwd);
-  return { before, commits: out ? out.split('\n') : [] };
-}
+  /** The open ship's marker, or null. */
+  function marker() {
+    const m = readObject(file);
+    if (mine(m)) return m;
+    const old = (readObject(markersFile()) || {})[repo];
+    return mine(old) ? old : null;
+  }
 
-/** Closes `repo`'s open ship, if any. */
-function close(repo) {
-  const markers = readMarkers();
-  if (!(repo in markers)) return;
-  delete markers[repo];
-  writeMarkers(markers);
+  /**
+   * Opens the ship to `target` (findTarget's), recorded: its base is the target's sha for now, and its pushed range
+   * starts empty. Each landing then records itself (land). Answers the marker, or null when it was not written.
+   */
+  function begin(target) {
+    if (!session) return null;
+    const m = {
+      repo,
+      ref: target.ref,
+      base: gitOut(['rev-parse', '--verify', '--quiet', `refs/remotes/${target.ref}`], cwd),
+      branch,
+      session,
+      ts: new Date().toISOString(),
+      pushed: [],
+    };
+    return writeObject(file, m) ? m : null;
+  }
+
+  /**
+   * Records a landing on the open ship: the first landing's `before`, git's own pre-push sha (null for a published
+   * branch), becomes the base, and `shas`, oldest first, join the pushed range. An unrecorded ship stays so. Null when
+   * nothing was recorded.
+   */
+  function land(before, shas) {
+    const m = marker();
+    if (!isRecorded(m)) return null;
+    if (!m.pushed.length) m.base = before;
+    for (const sha of shas) if (!m.pushed.includes(sha)) m.pushed.push(sha);
+    return writeObject(file, { repo, ...m }) ? m : null;
+  }
+
+  /**
+   * The pushed range, `{before, commits}` with commits oldest first, or null when there is no base to measure from. A
+   * ship with a landing answers from its marker. Otherwise, the rule of an unrecorded ship and of one whose ship-run
+   * was stopped before it could record: the marker's base, else, when a push moved the target to HEAD, the target's
+   * previous sha from its reflog; then every commit from there to HEAD that no other open ship in the repo recorded.
+   * That can reach back over commits a pull --rebase brought in.
+   */
+  function range() {
+    const m = marker();
+    if (isRecorded(m) && m.pushed.length) return { before: m.base, commits: [...m.pushed] };
+    const head = gitOut(['rev-parse', 'HEAD'], cwd);
+    const ref = (m && m.ref) || unrecordedTargetRef(cwd);
+    const moved = ref && gitOut(['rev-parse', ref], cwd) === head ? gitOut(['rev-parse', `${ref}@{1}`], cwd) : null;
+    const before = (m && m.base) || moved;
+    if (!before || !head) return null;
+    const out = gitOut(['rev-list', '--reverse', `${before}..${head}`], cwd);
+    const theirs = new Set(markersIn(repo).flatMap((o) => o.pushed || []));
+    return { before, commits: (out ? out.split('\n') : []).filter((sha) => !theirs.has(sha)) };
+  }
+
+  /** Closes the ship, if it is open. */
+  function close() {
+    if (!marker()) return;
+    try { fs.unlinkSync(file); } catch (e) {
+      if (e.code !== 'ENOENT') process.stderr.write(`ship marker not removed: ${e.message}\n`);
+    }
+    const old = readObject(markersFile());
+    if (!old || !mine(old[repo])) return;
+    delete old[repo];
+    writeObject(markersFile(), old);
+  }
+
+  return { marker, begin, land, range, close };
 }
 
 module.exports = {
-  markersFile, upstreamRemote, findTarget, unrecordedTargetRef,
-  markerOf, openShip, begin, isRecorded, recordLanding, pushedRange, close,
+  markersFile, upstreamRemote, findTarget, unrecordedTargetRef, markerOf, isRecorded, shipOf,
 };

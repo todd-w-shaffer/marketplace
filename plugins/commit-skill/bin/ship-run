@@ -299,12 +299,12 @@ function changedSince(before, t, landed) {
  * and closes once the ledger has recorded it; with none open, a bare `token-ledger ship` finds the range itself. Null
  * when the ledger is missing or fails, which leaves the ship open.
  */
-function shipCost(root, session, branch) {
-  if (!(session && ship.openShip(root, session, branch))) return ledger(['ship']);
-  const range = ship.pushedRange(root);
+function shipCost(own) {
+  if (!own.marker()) return ledger(['ship']);
+  const range = own.range();
   if (!range) return null;
   const out = ledger(['ship', '--stdin'], JSON.stringify(range));
-  if (out) ship.close(root);
+  if (out) own.close();
   return out;
 }
 
@@ -351,28 +351,23 @@ function main() {
 
   const range = base.before ? [`${t.ref}..HEAD`] : ['HEAD', '--not', `--remotes=${t.remote}`];
   const pending = commitsOf(range);
-  const session = process.env.CLAUDE_CODE_SESSION_ID;
-  const marker = session ? ship.openShip(root, session, branch) : null;
+  const own = ship.shipOf(root, process.env.CLAUDE_CODE_SESSION_ID, branch);
+  const marker = own.marker();
 
   let report;
   if (!pending.length) {
-    const head = gitOut(['rev-parse', 'HEAD']);
-    // A rerun while the ship is open, its push already landed: report that landing. commitsOf's --reverse turns
-    // the newest-first list back to oldest first.
-    if (!args.finish && ship.isRecorded(marker) && marker.pushed.length && isAncestor(head, t.ref)) {
-      report = { ...base, before: marker.base, outcome: 'landed', commits: commitsOf(['--no-walk=unsorted', ...[...marker.pushed].reverse()]) };
-      report.changed = changedSince(marker.base, t, marker.pushed.at(-1));
-    // An unrecorded ship, opened before ship-run recorded landings: its base to HEAD.
-    } else if (!args.finish && marker && marker.base && base.before && marker.base !== base.before
-        && isAncestor(marker.base, base.before) && isAncestor(head, t.ref)) {
-      report = { ...base, before: marker.base, outcome: 'landed', commits: commitsOf([`${marker.base}..HEAD`]) };
-      report.changed = changedSince(marker.base, t, head);
+    // A rerun while the ship is open, its push already landed: report that landing, recorded or not. commitsOf's
+    // --reverse turns the newest-first list back to oldest first.
+    const landed = !args.finish && marker ? own.range() : null;
+    if (landed && landed.commits.length) {
+      report = { ...base, before: landed.before, outcome: 'landed', commits: commitsOf(['--no-walk=unsorted', ...[...landed.commits].reverse()]) };
+      report.changed = changedSince(landed.before, t, landed.commits.at(-1));
     } else {
       report = { ...base, outcome: 'nothing-to-push' };
     }
   } else {
     // 3. Open the ship, only while none is.
-    if (!args.finish && !marker && session) ship.begin(root, session, branch, t);
+    if (!args.finish && !marker) own.begin(t);
     // 4–5. Push
     const r = push(t, scripts(root), gitDir);
     report = { ...base, outcome: r.outcome, retries: r.retries, push_lines: r.pushLines };
@@ -381,7 +376,7 @@ function main() {
       report.commits = r.before ? commitsOf([`${r.before}..${r.landed}`])
         : commitsOf([r.landed, '--not', `--exclude=${t.ref}`, `--remotes=${t.remote}`]);
       report.changed = changedSince(r.before, t, r.landed);
-      if (session && ship.openShip(root, session, branch)) ship.recordLanding(root, r.before, report.commits.map((c) => c.sha));
+      own.land(r.before, report.commits.map((c) => c.sha));
     } else {
       report.commits = pending;
       report.output_tail = tail(r.output);
@@ -398,7 +393,7 @@ function main() {
       if (!s.error && s.status === 0) staleness = s.stdout.trim() || null;
     }
     report.staleness = staleness;
-    report.ship_cost = done ? shipCost(root, session, branch) : null;
+    report.ship_cost = done ? shipCost(own) : null;
   }
 
   return print(report, done ? 0 : 1);

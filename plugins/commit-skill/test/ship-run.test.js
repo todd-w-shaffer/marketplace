@@ -30,7 +30,8 @@ function setup(t, opts) {
     npm_config_update_notifier: 'false',
     npm_config_cache: path.join(sb.root, 'npm-cache'),
   };
-  const shipRun = (args = [], { bin = BIN, cwd = repo, env: extra = {} } = {}) => {
+  const shipRun = (args = [], { bin = BIN, cwd = repo, session, env: extra = {} } = {}) => {
+    if (session) extra = { ...extra, CLAUDE_CODE_SESSION_ID: session };
     const r = run(bin, args, { cwd, timeout: 30000, env: sb.envWith({ ...env, ...extra }) });
     let json = null;
     try { json = JSON.parse(r.stdout); } catch { /* usage errors print no JSON */ }
@@ -486,6 +487,61 @@ test('a rerun diffs to the ship\'s last landed commit, not to one another sessio
   assert.deepEqual(r.json.changed, [{ status: 'A', path: 'a.txt' }]);
 });
 
+test('with no ship open, a commit already on the target is nothing to push, not a landing', (t) => {
+  const { repo, sb, shipRun, commit } = setup(t);
+  commit('a.txt');
+  sb.git(repo, 'push', '-q'); // by hand
+  const r = shipRun();
+  assert.equal(r.json.outcome, 'nothing-to-push', r.stdout);
+  assert.deepEqual(r.json.commits, []);
+});
+
+test('--finish with nothing new reports nothing to push, not the first call\'s landing again', (t) => {
+  const { shipRun, commit } = setup(t);
+  commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  const r = shipRun(['--finish']);
+  assert.equal(r.json.outcome, 'nothing-to-push', r.stdout);
+  assert.deepEqual(r.json.commits, []);
+});
+
+test('a rerun of a published branch answers landed, with no base', (t) => {
+  const { repo, sb, shipRun, commit } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  const head = commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  const r = shipRun();
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.equal(r.json.before, null);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [head]);
+});
+
+test('a rerun after ship-run was stopped between its push and its record answers landed', (t) => {
+  const { repo, sb, shipRun, commit, hook, marker } = setup(t);
+  const before = sb.git(repo, 'rev-parse', 'origin/main');
+  const head = commit('a.txt');
+  hook('exit 1');
+  assert.equal(shipRun().json.outcome, 'refused');
+  sb.git(repo, 'push', '-q', '--no-verify'); // the push that landed; the ship holds no record of it
+  assert.deepEqual(marker().pushed, []);
+  const r = shipRun();
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.equal(r.json.before, before);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [head]);
+});
+
+test('a rerun after another session pushed this one\'s refused commit claims none of that push', (t) => {
+  const { shipRun, commit, hook } = setup(t);
+  commit('a.txt');
+  hook('exit 1');
+  assert.equal(shipRun([], { session: 'sess-a' }).json.outcome, 'refused');
+  commit('b.txt');
+  hook('exit 0');
+  assert.equal(shipRun([], { session: 'sess-b' }).json.commits.length, 2);
+  const r = shipRun([], { session: 'sess-a' });
+  assert.equal(r.json.outcome, 'nothing-to-push', r.stdout);
+});
+
 test('a marker file that cannot be written stops no push and loses no report', (t) => {
   const { sb, shipRun, commit, remoteSha } = setup(t);
   const dir = path.join(sb.root, 'locked');
@@ -506,9 +562,9 @@ test('a marker file that turns unwritable during the push still reports the land
   const dir = path.join(sb.root, 'locked');
   fs.mkdirSync(dir);
   const head = commit('a.txt');
-  const env = { ...gitShim(`chmod 555 '${dir}'`), TOKEN_LEDGER_MARKERS: path.join(dir, 'markers.json') };
+  const env = { ...gitShim(`chmod -R a-w '${dir}'`), TOKEN_LEDGER_MARKERS: path.join(dir, 'markers.json') };
   const r = shipRun([], { env });
-  fs.chmodSync(dir, 0o755);
+  for (const d of [dir, path.join(dir, 'markers.d')]) fs.chmodSync(d, 0o755);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /ship marker not written/);
   assert.deepEqual(r.json.commits.map((c) => c.sha), [head]);
@@ -541,12 +597,12 @@ test('--finish adds its landing to the pushed range, which stays open while the 
 });
 
 /** A transcript line for the session, so `token-ledger ship` has spend to bill. */
-function spend(sb) {
+function spend(sb, session = SESSION) {
   const dir = path.join(sb.home, '.claude', 'projects', '-sandbox');
   fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(path.join(dir, `${SESSION}.jsonl`), JSON.stringify({
+  fs.appendFileSync(path.join(dir, `${session}.jsonl`), JSON.stringify({
     type: 'assistant', timestamp: new Date().toISOString(), cwd: sb.root, gitBranch: 'main',
-    message: { id: `msg_${Date.now()}`, model: 'claude-haiku-4-5', usage: { input_tokens: 1e6 } },
+    message: { id: `msg_${session}_${Date.now()}`, model: 'claude-haiku-4-5', usage: { input_tokens: 1e6 } },
   }) + '\n');
 }
 
@@ -593,6 +649,60 @@ test('the ship bills only its own pushes: not a teammate\'s commit a rebase pull
   assert.equal(entry.skipped, 0);
   assert.equal(entry.range, `${theirs}..${first.json.commits.at(-1).sha}`);
   assert.equal(marker(), null);
+});
+
+/** The ledger's ship entries, each `[session, its commits' shas]`. */
+function shipsOf(sb) {
+  let text = '';
+  try { text = fs.readFileSync(path.join(sb.root, 'ledger.jsonl'), 'utf8'); } catch { /* none */ }
+  return text.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.kind === 'ship')
+    .map((r) => [r.session, r.commits.map((c) => c.sha)]);
+}
+
+test('two sessions shipping from one checkout each price their own commits', (t) => {
+  const { sb, shipRun, commit } = setup(t);
+  for (const s of ['sess-a', 'sess-b']) spend(sb, s);
+  const a = commit('a.txt');
+  assert.equal(shipRun([], { session: 'sess-a' }).json.outcome, 'landed');
+  const b = commit('b.txt');
+  assert.equal(shipRun([], { session: 'sess-b' }).json.outcome, 'landed');
+  assert.match(shipRun(['--finish'], { session: 'sess-a' }).json.ship_cost, /across 1 commit /);
+  assert.match(shipRun(['--finish'], { session: 'sess-b' }).json.ship_cost, /across 1 commit /);
+  assert.deepEqual(shipsOf(sb), [['sess-a', [a]], ['sess-b', [b]]]);
+});
+
+test('one session shipping two branches of one checkout prices each branch\'s own commits', (t) => {
+  const { repo, sb, shipRun, commit } = setup(t);
+  spend(sb);
+  const a = commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  sb.git(repo, 'checkout', '-q', '-b', 'two');
+  const b = commit('b.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  sb.git(repo, 'checkout', '-q', 'main');
+  assert.match(shipRun(['--finish']).json.ship_cost, /across 1 commit /);
+  sb.git(repo, 'checkout', '-q', 'two');
+  assert.match(shipRun(['--finish']).json.ship_cost, /across 1 commit /);
+  assert.deepEqual(shipsOf(sb).map(([, shas]) => shas), [[a], [b]]);
+});
+
+test('a ship another session opens while this one is priced stays open', (t) => {
+  const { repo, sb, shipRun, commit, marker } = setup(t);
+  spend(sb);
+  commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  assert.equal(marker().session, SESSION);
+  // ship-run and lib/ as installed, beside a token-ledger that opens the other session's ship, then prices.
+  const lone = path.join(sb.root, 'lone');
+  for (const d of ['bin', 'lib']) fs.cpSync(path.join(__dirname, '..', d), path.join(lone, d), { recursive: true });
+  fs.renameSync(path.join(lone, 'bin', 'token-ledger'), path.join(lone, 'bin', 'real'));
+  fs.writeFileSync(path.join(lone, 'bin', 'token-ledger'), `require('../lib/ship').shipOf(${JSON.stringify(repo)}, 'sess-b', 'main').begin({ ref: 'origin/main' });
+process.exitCode = require('child_process').spawnSync(process.execPath, [__dirname + '/real', ...process.argv.slice(2)], { stdio: 'inherit' }).status;
+`);
+  const r = shipRun(['--finish'], { bin: path.join(lone, 'bin', 'ship-run') });
+  assert.match(r.json.ship_cost, /across 1 commit /, r.stdout);
+  assert.equal(ship.shipOf(repo, SESSION, 'main').marker(), null);
+  assert.ok(ship.shipOf(repo, 'sess-b', 'main').marker());
 });
 
 test('a published branch cut from another pushed branch bills only its own commits', (t) => {

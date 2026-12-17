@@ -768,7 +768,8 @@ async function rangeFromStdin() {
 async function cmdShip(args) {
   const { id, sess, repo, project, branch } = currentSession();
   const given = args.stdin ? await rangeFromStdin() : null;
-  const range = given || ship.pushedRange(repo, process.cwd());
+  const own = ship.shipOf(repo, id, branch, process.cwd());
+  const range = given || own.range();
   if (!range) throw new Error('no ship base: no open ship, and no push to the target to read it from');
   const head = given ? range.commits.at(-1) || null : git(['rev-parse', 'HEAD']);
   // A recorded range is a list of commits, so the entry's range names it only
@@ -833,7 +834,7 @@ async function cmdShip(args) {
       skipped,
     });
 
-    if (!given) ship.close(repo);
+    if (!given) own.close();
 
     const n = codeCommits(commits);
     let out = `**Ship cost:** ${fmtUsd(total)}${plus} across ${plural(n, 'commit')}`

@@ -27,13 +27,16 @@ The one commit a ship makes itself: step 6's sync of the docs its push made stal
 _Avoid_: docs sync (the step, not the commit)
 
 **Open ship**:
-A ship of this session and branch whose first push has run and whose cost is not yet recorded. It stays open across a refused push and a rerun, and closes when the ledger records its cost.
+A ship of this session and branch whose first push has run and whose cost is not yet recorded. It stays open across a refused push and a rerun, and closes when the ledger records its cost. One checkout can hold several, each its owner's alone.
+
+**Owner**:
+The session and branch, in one worktree, that a ship belongs to. Only its owner lands on it, prices it or closes it (`lib/ship.js`'s `shipOf`).
 
 **Marker**:
-The record of an open ship: its target, base and pushed range, one per worktree in `~/.claude/token-ledger-ship-markers.json`. Only `lib/ship.js` reads or writes it.
+The record of an open ship: its target, base and pushed range, one file per ship in `~/.claude/token-ledger-ship-markers.d/`. Ships older code opened are in `~/.claude/token-ledger-ship-markers.json`, one per worktree; they are still read and closed there, and none is added. Only `lib/ship.js` reads or writes it.
 
 **Unrecorded ship**:
-An open ship whose marker holds no pushed range: one an older ship-run or token-ledger opened. Its range is reconstructed: the marker's base to HEAD, else the target's reflog, less any commit an earlier ship already paid for.
+An open ship whose marker holds no pushed range: one an older ship-run or token-ledger opened. Its range is reconstructed: the marker's base to HEAD, else the target's reflog, less any commit another open ship recorded or an earlier ship already paid for. A ship whose ship-run was stopped between its push and its record is ranged the same way.
 
 ## Gate
 

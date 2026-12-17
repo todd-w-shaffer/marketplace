@@ -358,9 +358,10 @@ test('a bare ship on a ship ship-run recorded prices the recorded range and clos
   const base = sb.git(dir, 'rev-parse', 'origin/main');
   const a = sb.tracked(dir, 's1', 'a.txt');
   process.env.TOKEN_LEDGER_MARKERS = sb.env.TOKEN_LEDGER_MARKERS;
-  ship.begin(dir, 's1', 'main', ship.findTarget('main', false, dir));
+  const own = ship.shipOf(dir, 's1', 'main');
+  own.begin(ship.findTarget('main', false, dir));
   sb.git(dir, 'push', '-q');
-  ship.recordLanding(dir, base, [a]);
+  own.land(base, [a]);
   sb.commit(dir, 'later.txt'); // on HEAD, but never pushed by this ship
   sb.ledger(dir, 's1', 'ship');
   assert.deepEqual(last(sb.rows(), 'ship').commits.map((x) => x.sha), [a]);
