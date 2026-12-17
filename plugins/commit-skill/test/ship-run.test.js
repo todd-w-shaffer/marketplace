@@ -486,6 +486,35 @@ test('a rerun diffs to the ship\'s last landed commit, not to one another sessio
   assert.deepEqual(r.json.changed, [{ status: 'A', path: 'a.txt' }]);
 });
 
+test('a marker file that cannot be written stops no push and loses no report', (t) => {
+  const { sb, shipRun, commit, remoteSha } = setup(t);
+  const dir = path.join(sb.root, 'locked');
+  fs.mkdirSync(dir);
+  const env = { TOKEN_LEDGER_MARKERS: path.join(dir, 'markers.json') };
+  const head = commit('a.txt');
+  fs.chmodSync(dir, 0o555);
+  const r = shipRun([], { env });
+  fs.chmodSync(dir, 0o755); // before any assertion, so the sandbox can delete it
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.outcome, 'landed');
+  assert.match(r.stderr, /ship marker not written/);
+  assert.equal(remoteSha(), head);
+});
+
+test('a marker file that turns unwritable during the push still reports the landing', (t) => {
+  const { sb, shipRun, commit, remoteSha, gitShim } = setup(t);
+  const dir = path.join(sb.root, 'locked');
+  fs.mkdirSync(dir);
+  const head = commit('a.txt');
+  const env = { ...gitShim(`chmod 555 '${dir}'`), TOKEN_LEDGER_MARKERS: path.join(dir, 'markers.json') };
+  const r = shipRun([], { env });
+  fs.chmodSync(dir, 0o755);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /ship marker not written/);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [head]);
+  assert.equal(remoteSha(), head);
+});
+
 test('a published branch records no base, and its own commits', (t) => {
   const { repo, sb, shipRun, commit, marker } = setup(t);
   sb.git(repo, 'checkout', '-q', '-b', 'feature');

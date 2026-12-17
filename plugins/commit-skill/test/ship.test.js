@@ -116,3 +116,47 @@ test('a missing or unreadable marker file is no open ship', (t) => {
   assert.equal(ship.markerOf(repo), null);
   ship.close(repo); // nothing to close, and no throw
 });
+
+test('a marker file that holds no object is no open ship, and the next ship opens over it', (t) => {
+  const { repo, markers } = setup(t);
+  for (const text of ['null', '[]', '"x"']) {
+    fs.writeFileSync(markers, text);
+    assert.equal(ship.markerOf(repo), null, text);
+    ship.close(repo);
+    assert.equal(ship.recordLanding(repo, 'b1', ['c1']), null, text);
+    const m = ship.begin(repo, 's1', 'main', ship.findTarget('main', false, repo));
+    assert.deepEqual(ship.openShip(repo, 's1', 'main'), m, text);
+  }
+});
+
+test('a marker that cannot be written throws nothing, says so, and leaves the file as it was', (t) => {
+  const { sb, repo } = setup(t);
+  const dir = path.join(sb.root, 'locked');
+  fs.mkdirSync(dir);
+  process.env.TOKEN_LEDGER_MARKERS = path.join(dir, 'markers.json');
+  const m = ship.begin(repo, 's1', 'main', ship.findTarget('main', false, repo));
+  const target = ship.findTarget('main', false, repo);
+  const said = [];
+  t.mock.method(process.stderr, 'write', (line) => { said.push(line); return true; });
+  fs.chmodSync(dir, 0o555);
+  try {
+    assert.equal(ship.begin(repo, 's2', 'main', target), null);
+    assert.equal(ship.recordLanding(repo, 'b1', ['c1']), null);
+    ship.close(repo);
+  } finally {
+    fs.chmodSync(dir, 0o755); // so the sandbox can delete it
+    t.mock.restoreAll();
+  }
+  assert.equal(said.length, 3);
+  for (const line of said) assert.match(line, /^ship marker not written: EACCES/);
+  assert.deepEqual(ship.markerOf(repo), m);
+});
+
+test('a failed rename leaves no temporary file', (t) => {
+  const { repo, markers } = setup(t);
+  fs.mkdirSync(markers); // a directory cannot be renamed over
+  t.mock.method(process.stderr, 'write', () => true);
+  assert.equal(ship.begin(repo, 's1', 'main', ship.findTarget('main', false, repo)), null);
+  t.mock.restoreAll();
+  assert.deepEqual(fs.readdirSync(path.dirname(markers)).filter((f) => f.endsWith('.tmp')), []);
+});

@@ -5,7 +5,8 @@
 // marker file itself. GLOSSARY.md defines the terms.
 //
 // Every git call runs in `cwd`, the caller's working tree, and returns null on
-// failure: a ship's bookkeeping never throws over a missing ref.
+// failure, and a marker that cannot be written is said on stderr: a ship's
+// bookkeeping never throws, so it never stops a push or loses its report.
 
 const fs = require('fs');
 const os = require('os');
@@ -66,17 +67,30 @@ function unrecordedTargetRef(cwd) {
 
 // ---------- marker ----------
 
+/** Every marker, by repo; none when the file is missing, unreadable or not a JSON object. */
 function readMarkers() {
-  try { return JSON.parse(fs.readFileSync(markersFile(), 'utf8')); } catch { return {}; }
+  let m = null;
+  try { m = JSON.parse(fs.readFileSync(markersFile(), 'utf8')); } catch { /* none */ }
+  return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
 }
 
-/** Writes the whole file through a rename, so a reader never sees half of it. */
+/**
+ * Writes the whole file through a rename, so a reader never sees half of it. Answers whether it was written; a
+ * failure leaves the file as it was and is said on stderr.
+ */
 function writeMarkers(m) {
   const file = markersFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(m, null, 2));
-  fs.renameSync(tmp, file);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(m, null, 2));
+    fs.renameSync(tmp, file);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* never made */ }
+    process.stderr.write(`ship marker not written: ${e.message}\n`);
+    return false;
+  }
 }
 
 /** The marker of `repo`'s open ship, whoever opened it; null when none. */
@@ -92,7 +106,7 @@ function openShip(repo, session, branch) {
 
 /**
  * Opens `repo`'s ship to `target` (findTarget's), recorded: its base is the target's sha for now, and its pushed
- * range starts empty. Each landing then records itself (recordLanding).
+ * range starts empty. Each landing then records itself (recordLanding). Null when the marker could not be written.
  */
 function begin(repo, session, branch, target, cwd = repo) {
   const markers = readMarkers();
@@ -104,8 +118,7 @@ function begin(repo, session, branch, target, cwd = repo) {
     ts: new Date().toISOString(),
     pushed: [],
   };
-  writeMarkers(markers);
-  return markers[repo];
+  return writeMarkers(markers) ? markers[repo] : null;
 }
 
 /** Whether `marker` holds a pushed range; one without is an unrecorded ship. */
@@ -116,6 +129,7 @@ function isRecorded(marker) {
 /**
  * Records a landing on `repo`'s recorded open ship: the first landing's `before`, git's own pre-push sha (null for a
  * published branch), becomes the base, and `shas`, oldest first, join the pushed range. An unrecorded ship stays so.
+ * Null when nothing was recorded.
  */
 function recordLanding(repo, before, shas) {
   const markers = readMarkers();
@@ -123,8 +137,7 @@ function recordLanding(repo, before, shas) {
   if (!isRecorded(m)) return null;
   if (!m.pushed.length) m.base = before;
   for (const sha of shas) if (!m.pushed.includes(sha)) m.pushed.push(sha);
-  writeMarkers(markers);
-  return m;
+  return writeMarkers(markers) ? m : null;
 }
 
 /**
