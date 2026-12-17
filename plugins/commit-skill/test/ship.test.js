@@ -332,3 +332,15 @@ test('with nothing expired, opening a ship does not rewrite the markers file', (
   ship.shipOf(repo, 's1', 'main').begin(ship.findTarget('main', false, repo));
   assert.equal(fs.readFileSync(markers, 'utf8'), text);
 });
+
+test('openRepos lists the worktrees a session has ships open in, old markers file included', (t) => {
+  const { repo, markers } = setup(t);
+  assert.deepEqual(ship.openRepos('s1'), []);
+  fs.writeFileSync(markers, JSON.stringify({ '/old': { session: 's1', branch: 'b' }, '/theirs': { session: 's2', branch: 'b' } }));
+  const own = ship.shipOf(repo, 's1', 'main');
+  own.begin(ship.findTarget('main', false, repo));
+  ship.shipOf('/other', 's2', 'main', repo).begin(ship.findTarget('main', false, repo));
+  assert.deepEqual(ship.openRepos('s1').sort(), ['/old', repo].sort());
+  own.close();
+  assert.deepEqual(ship.openRepos('s1'), ['/old']);
+});

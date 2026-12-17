@@ -113,13 +113,22 @@ function dropExpired() {
   if (kept.length < Object.keys(old).length) writeObject(markersFile(), Object.fromEntries(kept));
 }
 
-/** The marker of every open ship in `repo`, whoever's: those with a file, and the one older code's file holds. */
-function markersIn(repo) {
+/** Every open ship, whoever's, as `[repo, marker]`: those with a file, and those older code's file holds. */
+function openShips() {
   let names = [];
   try { names = fs.readdirSync(shipsDir()).filter((f) => f.endsWith('.json')); } catch { /* none yet */ }
-  const own = names.map((f) => readObject(path.join(shipsDir(), f))).filter((m) => m && m.repo === repo);
-  const old = (readObject(markersFile()) || {})[repo];
-  return old ? [...own, old] : own;
+  const own = names.map((f) => readObject(path.join(shipsDir(), f))).filter(Boolean).map((m) => [m.repo, m]);
+  return [...own, ...Object.entries(readObject(markersFile()) || {})].filter(([repo, m]) => repo && m);
+}
+
+/** The marker of every open ship in `repo`, whoever's. */
+function markersIn(repo) {
+  return openShips().filter(([r]) => r === repo).map(([, m]) => m);
+}
+
+/** The worktrees `session` has a ship open in, on any branch. */
+function openRepos(session) {
+  return openShips().filter(([, m]) => m.session === session).map(([repo]) => repo);
 }
 
 /** Whether `marker` holds a pushed range; one without is an unrecorded ship. */
@@ -208,4 +217,4 @@ function shipOf(repo, session, branch, cwd = repo) {
   return { marker, begin, land, range, close };
 }
 
-module.exports = { upstreamRemote, findTarget, shipOf };
+module.exports = { upstreamRemote, findTarget, openRepos, shipOf };

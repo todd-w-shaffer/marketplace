@@ -29,10 +29,11 @@
 // - A message that matches neither is refused, and the token stays, so the
 //   session can fix the message and commit again under the same call.
 // - A `ship` token, written beside `ship-docs`, admits the session's pushes
-//   until the next prompt that is not a task notification. No push spends it,
-//   so a ship's code push and docs push both pass. The guard reads it; git
+//   until a prompt that is not a task notification arrives with none of the
+//   session's ships open. No push spends it, so a ship's code push and docs
+//   push both pass, and a message typed while the ship runs stops neither. The guard reads it; git
 //   does not. It is the push grant (GLOSSARY.md), a permission: whether a ship
-//   is open is lib/ship.js's marker, which outlives the grant.
+//   is open is lib/ship.js's marker, which the mint asks for at each prompt.
 //
 // **What it does not see.** `git revert`, `cherry-pick` and `rebase` run no
 // commit-msg hook, and `commit-tree` runs no hook at all. A non-fast-forward
@@ -48,6 +49,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { isShipDocs, subjectOf, hasRecipe } = require('../lib/commit-format');
 const { denial } = require('../lib/command');
+const ship = require('../lib/ship');
 
 // scripts/gated greps for this line too; change both together.
 const MARKER = '# commit-skill commit gate: written by `commit-gate install`';
@@ -77,8 +79,10 @@ const GRANTS = [
   { names: new Set(['ship', 'commit-skill:ship']), kinds: ['ship-docs', 'ship'] },
 ];
 
-// The token kinds a prompt deletes.
-const PROMPT_ENDS = ['commit', 'ship-docs', 'ship'];
+// The token kinds a prompt deletes: all of them, but /ship's only while the
+// session has no ship open here.
+const SHIP_KINDS = ['ship-docs', 'ship'];
+const PROMPT_ENDS = ['commit', ...SHIP_KINDS];
 
 function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -151,11 +155,25 @@ function check(msgfile) {
 
 // ---------- mint ----------
 
+/** Whether `sid` has a ship open in the repository whose token directory is `dir`, in any of its worktrees. */
+function midShip(sid, dir) {
+  return ship.openRepos(sid).some((repo) => tokenDir(repo) === dir);
+}
+
+/** Deletes the session's tokens that a typed prompt ends, less `keep`. */
+function endAtPrompt(sid, dir, keep = []) {
+  const ends = PROMPT_ENDS.filter((k) => !keep.includes(k) && fs.existsSync(path.join(dir, `${sid}.${k}`)));
+  const held = ends.some((k) => SHIP_KINDS.includes(k)) && midShip(sid, dir) ? SHIP_KINDS : [];
+  for (const k of ends.filter((k) => !held.includes(k))) claim(path.join(dir, `${sid}.${k}`));
+}
+
 // Writes the token on a /commit or /ship Skill call, and on a typed /commit or
 // /ship, which loads its skill with no Skill call; /ship writes ship-docs and
 // ship. Any other Skill call deletes the commit token and keeps the other two,
 // because /ship calls /commit before its docs step; any other prompt deletes
-// all three, except a task notification, which deletes nothing. A subagent's call does nothing: it
+// all three, or the commit token alone while the session has a ship open in
+// this repository, so a message typed mid-ship leaves the ship its docs commit
+// and its pushes. A task notification deletes nothing. A subagent's call does nothing: it
 // shares the session id, so it would act on the main thread's token.
 //
 // - The session id is CLAUDE_CODE_SESSION_ID from the environment, not the
@@ -191,20 +209,15 @@ function mint(p) {
     }
     for (const kind of grant.kinds) fs.writeFileSync(path.join(dir, `${sid}.${kind}`), '');
     // A typed command is a prompt too, so it ends the other kinds' window.
-    if (event === 'UserPromptSubmit') {
-      for (const k of PROMPT_ENDS.filter((k) => !grant.kinds.includes(k))) {
-        try { fs.unlinkSync(path.join(dir, `${sid}.${k}`)); } catch { /* none to delete */ }
-      }
-    }
+    if (event === 'UserPromptSubmit') endAtPrompt(sid, dir, grant.kinds);
     return;
   }
   // A background task's completion reaches the session as a prompt. It wakes
   // the call that minted the token, which has not committed yet, so it deletes
   // nothing.
   if (event === 'UserPromptSubmit' && (p.prompt || '').startsWith('<task-notification>')) return;
-  for (const k of event === 'UserPromptSubmit' ? PROMPT_ENDS : ['commit']) {
-    try { fs.unlinkSync(path.join(dir, `${sid}.${k}`)); } catch { /* none to delete */ }
-  }
+  if (event === 'UserPromptSubmit') endAtPrompt(sid, dir);
+  else claim(path.join(dir, `${sid}.commit`));
 }
 
 // ---------- guard ----------

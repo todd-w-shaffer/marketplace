@@ -16,7 +16,21 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const ship = require('../lib/ship');
 const { SESSION, OTHER, bash, hookCommands, prompt, sandbox, skillCall } = require('./gate-sandbox');
+
+/** Opens `session`'s ship in `repo`, where the sandbox's hooks look for it. */
+function openShip(t, sb, repo, session) {
+  const saved = process.env.TOKEN_LEDGER_MARKERS;
+  process.env.TOKEN_LEDGER_MARKERS = path.join(sb.home, '.claude', 'token-ledger-ship-markers.json');
+  t.after(() => {
+    if (saved === undefined) delete process.env.TOKEN_LEDGER_MARKERS;
+    else process.env.TOKEN_LEDGER_MARKERS = saved;
+  });
+  const own = ship.shipOf(repo, session, 'main');
+  assert.ok(own.begin({ ref: 'origin/main' }));
+  return own;
+}
 
 /** A gated repository, and the mint run against it as the project. */
 function minting(t) {
@@ -335,6 +349,54 @@ describe('the guard denies a push outside /ship and every deploy', () => {
 
     assert.equal(typed('/commit fix the typo').status, 0);
     assert.equal(verdict(run('git push')), 'deny');
+  });
+
+  test('a prompt typed while this session\'s ship is open ends neither its pushes nor its docs commit', (t) => {
+    const { sb, repo, run } = guarded(t);
+    const typed = (text) => sb.hook('UserPromptSubmit', '', prompt(repo, text), { CLAUDE_PROJECT_DIR: repo });
+    const has = (kind) => fs.existsSync(sb.token(repo, kind));
+    const own = openShip(t, sb, repo, SESSION);
+    for (const kind of ['ship', 'ship-docs', 'commit']) sb.mint(repo, kind);
+
+    assert.equal(typed('qq, what is the average per day?').status, 0);
+    assert.equal(verdict(run('ship-run --finish')), 'allow');
+    assert.equal(has('ship-docs'), true);
+    assert.equal(has('commit'), false, 'a hand-made commit gets no room');
+
+    assert.equal(typed('/commit fix the typo').status, 0);
+    assert.equal(verdict(run('ship-run --finish')), 'allow');
+    assert.equal(has('ship-docs'), true);
+
+    own.close();
+    assert.equal(typed('thanks').status, 0);
+    assert.equal(verdict(run('ship-run --finish')), 'deny');
+    assert.equal(has('ship-docs'), false);
+  });
+
+  test('a ship open in a linked worktree keeps the window, as its tokens are shared', (t) => {
+    const { sb, repo, run } = guarded(t);
+    const wt = path.join(sb.root, 'wt');
+    sb.git(repo, 'worktree', 'add', '-q', '-b', 'side', wt);
+    openShip(t, sb, wt, SESSION);
+    sb.mint(repo, 'ship');
+    sb.hook('UserPromptSubmit', '', prompt(repo, 'a question'), { CLAUDE_PROJECT_DIR: repo });
+    assert.equal(verdict(run('ship-run --finish')), 'allow');
+  });
+
+  test('another session\'s open ship, or this one\'s in another repository, keeps no window open', (t) => {
+    const { sb, repo, run } = guarded(t);
+    openShip(t, sb, repo, OTHER);
+    openShip(t, sb, sb.repo('elsewhere'), SESSION);
+    sb.mint(repo, 'ship');
+    sb.hook('UserPromptSubmit', '', prompt(repo, 'a question'), { CLAUDE_PROJECT_DIR: repo });
+    assert.equal(verdict(run('ship-run --finish')), 'deny');
+  });
+
+  test('a ship open with no ship token opens no window', (t) => {
+    const { sb, repo, run } = guarded(t);
+    openShip(t, sb, repo, SESSION);
+    sb.hook('UserPromptSubmit', '', prompt(repo, 'a question'), { CLAUDE_PROJECT_DIR: repo });
+    assert.equal(verdict(run('ship-run --finish')), 'deny');
   });
 
   test('only this session\'s ship token admits a push', (t) => {

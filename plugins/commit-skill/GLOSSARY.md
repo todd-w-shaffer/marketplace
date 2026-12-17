@@ -41,7 +41,7 @@ An open ship whose marker holds no pushed range: one an older ship-run or token-
 ## Gate
 
 **Push grant**:
-The commit gate's `<session>.ship` token: permission for the session's pushes, from a /ship call until the next prompt. It is a permission, not a ship's state: a ship stays open after its grant ends at the next prompt, and a grant outlives a ship that closed.
+The commit gate's `<session>.ship` token: permission for the session's pushes, from a /ship call until a prompt arrives with none of the session's ships open in the repository, so a message typed mid-ship does not end it. The docs commit's ship-docs token lasts as long. It is a permission, not a ship's state: a grant outlives a ship that closed, until the next prompt.
 _Avoid_: open ship, ship token (as a name for the state)
 
 **Command classifier**:
