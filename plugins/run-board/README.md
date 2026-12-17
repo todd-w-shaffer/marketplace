@@ -134,7 +134,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   its own under the dispatcher's reason (`a free slot`). An unqueued brief draws a text `◇` on a grey joint, and
   its note ends in `not queued`, or `needs a decision pass` for a brief with no Mode line or whose `--print`
   failed: `└─◇ S396 board-yours  after S394 · not queued`. One that needs nothing in the tree is a root after the
-  free roots, by sitting. A ring of `After:` lines draws each node once. One held only because a running run touches the same
+  free roots, by sitting. Nodes in a ring of `After:` lines draw under the ring's first in queue
+  order, which stands where it would with no wait, in the queue and in a block alike. One held only because a running run touches the same
   paths hangs under that run on a dashed yellow joint (`└┄`): the hold lifts when that run lands, and orders
   nothing after. When the board does not show that run running, the entry is a root that reads `held · S518`
   in yellow. After the free and

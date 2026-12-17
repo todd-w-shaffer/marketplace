@@ -57,7 +57,6 @@ import {
   money,
   loopRunDirs,
   newestRunDir,
-  queueTree,
   noticeBoard,
   NO_SOURCES,
   RECORD_NEWER,
@@ -214,7 +213,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-22' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-23' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -1077,7 +1076,6 @@ export const register: Register = on => {
       { value: String(yours), label: 'yours', color: F.red, isZero: yours === 0 },
     ]
     const problems = healthLines(b.health, b.checkedAt)
-    const queueRows = queueTree(b.running, b.queued, b.blocked, b.onDeck)
     // A rule across the card, inside its border and padding.
     const rule = (color: string) => <Text color={color}>{'─'.repeat(Math.max(1, e.props.bodyColumns - 4))}</Text>
     const totals = recentTotals(b.recent, b.checkedAt)
@@ -1125,7 +1123,7 @@ export const register: Register = on => {
     // The box at the right edge of each queue row: a square per cycle in a
     // slot as wide as the most cycles, then the projected cost right-aligned
     // to the widest cost, so every cost ends in one column whatever a row's indent.
-    const boxed = queueRows.map(r => r.sitting)
+    const boxed = b.tree.map(r => r.sitting)
     const projected = (c: BriefCost): string => (c.usd === null ? '~$?' : `~${dollars(c.usd)}`)
     const slotCells = Math.max(1, ...boxed.map(s => b.costs[s]?.cycles ?? 0))
     const projectedCells = Math.max(0, ...boxed.map(s => (b.costs[s] === undefined ? 0 : projected(b.costs[s]).length)))
@@ -1518,11 +1516,11 @@ export const register: Register = on => {
           </Box>
         )}
 
-        {queueRows.length > 0 && (
+        {b.tree.length > 0 && (
           <Box {...CARD}>
             {cardHead('queued', 'queued', F.lavender)}
             {!folded('queued') &&
-              queueRows.map((r, i) => {
+              b.tree.map((r, i) => {
                 const isHeld = r.kind === 'held' || r.kind === 'block' || r.kind === 'hold'
                 // A Todd node draws a `◇`, which shares its colour with the id.
                 const mine = r.isTodds

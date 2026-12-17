@@ -47,7 +47,6 @@ import {
   phaseName,
   splitCells,
   recordRead,
-  queueTree,
   parseStatus,
   segmentWidth,
   runStartedMs,
@@ -77,7 +76,7 @@ import { buildLoopOf } from '../hooks/build-loop'
 import { afterSittings, holdsEntry, sittingsOf } from '../hooks/queue-model'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
-import type { Deck, Ended, Run, SittingState } from '../types'
+import type { Board, Deck, Ended, Run, SittingState, Waiting } from '../types'
 import type { BriefFacts, BriefHeader, Ending, RawStatus, RecordRead } from '../hooks/board'
 
 const STATUS = JSON.stringify({
@@ -1007,7 +1006,22 @@ const RUNNING = [
   { sitting: 'S396', slug: 'prune-test-overlaps', lane: 'fix' },
 ]
 const waits = (entry: number, sitting: string, lane: string, after: string[], reason = '') => ({ entry, sitting, slug: sitting.toLowerCase(), lane, reason, after, next: 'machine', mode: 'autopilot', stop: null })
-const drawn = (rows: ReturnType<typeof queueTree>) => rows.map(r => `${r.rails}${r.joint}${r.sitting} ${r.note}`.trimEnd())
+/**
+ * The queue card's rows for these runs, entries and unqueued briefs, as a poll
+ * builds them: each `after` is the brief's `After:` line on main.
+ */
+const treeOf = (running: Pick<Run, 'sitting' | 'slug' | 'lane'>[], queued: Waiting[], unqueued: Deck[] = []): Board['tree'] => {
+  const brief = (r: { sitting: string; slug: string }): string => `${BRIEFS}${r.sitting.toLowerCase()}-${r.slug}.md`
+  const raw: RawStatus = {
+    dispatcher: 1,
+    running: running.map((r, i) => ({ entry: i, brief: brief(r), lane: r.lane, pid: 1, started: '', cost: 0 })),
+    queued: queued.map(q => ({ ...q, brief: brief(q) })),
+    finished: [],
+  }
+  const afters = Object.fromEntries([...queued.map(q => [brief(q), q.after]), ...unqueued.map(d => [brief(d), afterSittings(d.after)])])
+  return buildBoard(raw, new Set([1]), NOW, { afters, onDeck: unqueued }).tree
+}
+const drawn = (rows: Board['tree']) => rows.map(r => `${r.rails}${r.joint}${r.sitting} ${r.note}`.trimEnd())
 
 test('the queue draws as a tree: each entry under what it needs, and one that needs nothing in the tree is a root', async () => {
   const queued = [
@@ -1020,7 +1034,7 @@ test('the queue draws as a tree: each entry under what it needs, and one that ne
   ]
   // S404 and S395 are neither running nor queued: they shipped, so they draw no edge.
   // S403 runs but nothing names it on an After line, so it draws no root, whatever the lanes say.
-  expect(drawn(queueTree(RUNNING, queued, []))).toEqual([
+  expect(drawn(treeOf(RUNNING, queued))).toEqual([
     'S396',
     '├─S397',
     '│ └─S398',
@@ -1029,23 +1043,23 @@ test('the queue draws as a tree: each entry under what it needs, and one that ne
     '└─S406',
     'S407 a free slot',
   ])
-  expect(queueTree(RUNNING, queued, []).map(r => r.kind)).toEqual(['run', 'after', 'after', 'after', 'free', 'after', 'free'])
+  expect(treeOf(RUNNING, queued).map(r => r.kind)).toEqual(['run', 'after', 'after', 'after', 'free', 'after', 'free'])
 })
 
 test('an entry with no After line hangs under no run, even one whose lane matches', async () => {
-  const rows = queueTree([{ sitting: 'S524', slug: 'challenge-read-once', lane: '' }], [waits(145, 'S522', '', [], 'a free slot')], [])
+  const rows = treeOf([{ sitting: 'S524', slug: 'challenge-read-once', lane: '' }], [waits(145, 'S522', '', [], 'a free slot')])
   expect(drawn(rows)).toEqual(['S522 a free slot'])
 })
 
 test('an entry that needs two hangs under the one deeper in the tree, and names only the other', async () => {
   const queued = [waits(7, 'S397', 'fix', ['S396']), waits(8, 'S398', 'fix', ['S397']), waits(12, 'S402', 'fix', ['S396', 'S398'])]
-  expect(drawn(queueTree(RUNNING, queued, []))).toEqual(['S396', '└─S397', '  └─S398', '    └─S402 after S396'])
+  expect(drawn(treeOf(RUNNING, queued))).toEqual(['S396', '└─S397', '  └─S398', '    └─S402 after S396'])
 })
 
 test('an entry with nothing in the tree to wait on is its own root, with the dispatcher\'s reason', async () => {
   const queued = [waits(9, 'S500', 'epic', ['S404'], 'S404, which is not queued')]
   // No epic run holds the lane, so S500 hangs under nothing; S396 has no waiters and stays out.
-  const rows = queueTree(RUNNING.slice(1), queued, [])
+  const rows = treeOf(RUNNING.slice(1), queued)
   expect(drawn(rows)).toEqual(['S500 S404, which is not queued'])
   expect(rows.map(r => r.kind)).toEqual(['free'])
 })
@@ -1058,7 +1072,7 @@ test('an entry held off a running run that shares its paths hangs under that run
     waits(12, 'S524', 'epic', ['S518']),
     waits(13, 'S525', 'epic', ['S522']),
   ]
-  const rows = queueTree(running, queued, [])
+  const rows = treeOf(running, queued)
   // Siblings go in queue order whatever the joint, and a held entry's own waiters hang under it.
   expect(drawn(rows)).toEqual(['S518', '├┄S522', '│ └─S525', '└─S524', 'S519', '└┄S523'])
   expect(rows.map(r => r.kind)).toEqual(['run', 'held', 'after', 'after', 'run', 'held'])
@@ -1066,7 +1080,7 @@ test('an entry held off a running run that shares its paths hangs under that run
 
 test('an entry held off a run the board does not show running is a root tagged held', async () => {
   const queued = [waits(10, 'S522', 'epic', [], 'kickoff-sitting-s518-device-lab-webkit in slot 1: both touch CLAUDE.md')]
-  const rows = queueTree([], queued, [])
+  const rows = treeOf([], queued)
   expect(drawn(rows)).toEqual(['S522 held · S518'])
   expect(rows.map(r => r.kind)).toEqual(['held'])
 })
@@ -1092,7 +1106,7 @@ test("an entry's paths cause hangs it under its peer run, and tags it held at a 
     { ...waits(10, 'S522', 'epic', [], 'held off a peer'), ...paths('kickoff-sitting-s518-device-lab-webkit') },
     { ...waits(11, 'S523', 'epic', [], 'held off a peer'), ...paths('kickoff-sitting-s519-device-lab-simulator') },
   ]
-  const rows = queueTree(running, queued, [])
+  const rows = treeOf(running, queued)
   expect(drawn(rows)).toEqual(['S518', '└┄S522', 'S523 held · S519'])
   expect(rows.map(r => r.kind)).toEqual(['run', 'held', 'held'])
 })
@@ -1101,7 +1115,7 @@ test("an entry queued with --after and no After line hangs under the sitting its
   const waitsOn = (run: string) => ({ cause: { kind: 'after' as const, waitsOn: run } })
   const running = [{ sitting: 'S1', slug: 's1', lane: '' }]
   const queued = [{ ...waits(2, 'S2', '', [], 'S1'), ...waitsOn('kickoff-sitting-s1-first') }, { ...waits(3, 'S3', '', [], 'S2'), ...waitsOn('kickoff-sitting-s2-second') }]
-  const rows = queueTree(running, queued, [])
+  const rows = treeOf(running, queued)
   expect(drawn(rows)).toEqual(['S1', '└─S2', '  └─S3'])
   expect(rows.map(r => r.kind)).toEqual(['run', 'after', 'after'])
 })
@@ -1109,12 +1123,12 @@ test("an entry queued with --after and no After line hangs under the sitting its
 test("an entry whose After line and --after name the same sitting draws that edge once, with no after note", async () => {
   const running = [{ sitting: 'S1', slug: 's1', lane: '' }]
   const queued = [{ ...waits(2, 'S2', '', ['S1'], 'S1'), cause: { kind: 'after' as const, waitsOn: 'kickoff-sitting-s1-first' } }]
-  expect(drawn(queueTree(running, queued, []))).toEqual(['S1', '└─S2'])
+  expect(drawn(treeOf(running, queued))).toEqual(['S1', '└─S2'])
 })
 
 test("a cause that holds nothing draws the reason as written, even a reason that reads like a paths hold", async () => {
   const queued = [{ ...waits(10, 'S522', 'epic', [], 'kickoff-sitting-s518-device-lab-webkit in slot 1: both touch CLAUDE.md'), cause: null }]
-  const rows = queueTree([{ sitting: 'S518', slug: 'device-lab-webkit', lane: 'epic' }], queued, [])
+  const rows = treeOf([{ sitting: 'S518', slug: 'device-lab-webkit', lane: 'epic' }], queued)
   expect(drawn(rows)).toEqual(['S522 kickoff-sitting-s518-device-lab-webkit in slot 1: both touch CLAUDE.md'])
   expect(rows.map(r => r.kind)).toEqual(['free'])
 })
@@ -1145,7 +1159,7 @@ test('an unqueued brief hangs under the deepest live sitting on its After line, 
     deckOf('S470', 'ready', 'S429, S475'),
     deckOf('S467', 'interactive'),
   ]
-  const rows = queueTree(running, queued, [], unqueued)
+  const rows = treeOf(running, queued, unqueued)
   expect(drawn(rows)).toEqual([
     'S434',
     '└─S475',
@@ -1167,14 +1181,35 @@ test('an unqueued brief hangs under the deepest live sitting on its After line, 
 
 test('a queued entry hangs under the unqueued brief it names, and unqueued roots follow the free roots and precede the blocks', async () => {
   const queued = [waits(1, 'S501', 'fix', ['S500']), waits(2, 'S502', 'fix', [], 'a free slot')]
-  const blocks = [{ sitting: 'S490', slug: 's490', holds: [], nodeNext: 'you' }]
-  const rows = queueTree([], queued, blocks, [deckOf('S500', 'ready'), deckOf('S499', 'ready')])
+  const stopped = { ...waits(3, 'S490', 'fix', []), cause: null, next: 'you', stop: 'decision' }
+  const rows = treeOf([], [...queued, stopped], [deckOf('S500', 'ready'), deckOf('S499', 'ready')])
   expect(drawn(rows)).toEqual(['S502 a free slot', 'S499 not queued', 'S500 not queued', '└─S501', 'S490 blocked ↑'])
 })
 
 test('an After ring among unqueued briefs draws each brief once', async () => {
-  const rows = queueTree([], [], [], [deckOf('S500', 'enrich', 'S501'), deckOf('S501', 'enrich', 'S500')])
+  const rows = treeOf([], [], [deckOf('S500', 'enrich', 'S501'), deckOf('S501', 'enrich', 'S500')])
   expect(drawn(rows)).toEqual(['S500 after S501 · needs a decision pass', '└─S501 needs a decision pass'])
+})
+
+test('a sitting that runs draws once, though a second brief of it waits', async () => {
+  const rows = treeOf([{ sitting: 'S1', slug: 'first', lane: '' }], [waits(2, 'S2', '', ['S1'])], [{ ...deckOf('S1', 'ready'), slug: 'second' }])
+  expect(drawn(rows)).toEqual(['S1', '└─S2'])
+})
+
+test('an entry whose cause names a sitting that runs again draws once, under the block', async () => {
+  const queued = [{ ...waits(2, 'S2', '', ['S1']), cause: { kind: 'decision', sitting: 'S1' } }]
+  expect(drawn(treeOf([{ sitting: 'S1', slug: 's1', lane: '' }], queued))).toEqual(['S1 blocked ↑ · holds 1', '└─S2'])
+})
+
+test('a brief that waits on the root of a block that does not hold it draws in the queue, and its note does not name the root', async () => {
+  // The dispatcher names S1 as the stop that holds S2; no ending the board read says S1 stopped.
+  const queued = [{ ...waits(1, 'S2', '', ['S1']), cause: { kind: 'decision', sitting: 'S1' } }]
+  expect(drawn(treeOf([], queued, [deckOf('S1', 'ready'), deckOf('S3', 'ready', 'S1')]))).toEqual(['S3 not queued', 'S1 blocked ↑ · holds 1', '└─S2'])
+})
+
+test('a ring of queued entries draws where its first entry stands in the queue, not after the other roots', async () => {
+  const queued = [waits(1, 'S502', 'fix', ['S501'], 'S501'), waits(2, 'S500', 'fix', [], 'a free slot'), waits(3, 'S501', 'fix', ['S502'], 'S502'), waits(4, 'S503', 'fix', ['S501'])]
+  expect(drawn(treeOf([], queued))).toEqual(['S502 S501', '└─S501', '  └─S503', 'S500 a free slot'])
 })
 
 // S625's real stop: its progress file as the launcher wrote it, and the status
@@ -1287,7 +1322,7 @@ test("S625's decision stop is one block that holds S626 and S627, which draw onl
   expect(b.onDeck.map(d => d.sitting)).toEqual(['S640'])
   // The refused S626 is stuck with no node, so it stays the machine's. S627 is a held brief that nothing
   // queues, Todd's to queue. Each draws once, under the block.
-  expect(drawn(queueTree(b.running, b.queued, b.blocked, b.onDeck))).toEqual(['S640 not queued', 'S625 blocked ↑ · holds 2', '└─S626', '  └─S627 not queued'])
+  expect(drawn(b.tree)).toEqual(['S640 not queued', 'S625 blocked ↑ · holds 2', '└─S626', '  └─S627 not queued'])
   expect(foldSummary('blocked', b)).toBe('1 cause · holds 2 · ? you S625')
   expect(b.recent).toEqual([])
 })
@@ -1412,7 +1447,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-22'
+const BOARD_SHAPE = 'board-23'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
@@ -1527,8 +1562,8 @@ const s684Board = (extra: Parameters<typeof buildBoard>[3] = {}, launches = 0) =
   })
 
 test("S684's held chain draws once, in the queue, under its block and after the free roots", async () => {
-  const b = s684Board()
-  const rows = queueTree(b.running, b.queued, b.blocked)
+  const b = s684Board({ onDeck: [] })
+  const rows = b.tree
   expect(drawn(rows)).toEqual([
     'S692',
     '└─S693',
@@ -1617,7 +1652,7 @@ test('a ring of After lines inside a block draws each hold once', async () => {
   const afters = { ...S625_AFTERS, [`${BRIEFS}s626-gallery-arrange-page.md`]: ['S627'], [`${BRIEFS}s627-gallery-arrange-options.md`]: ['S626'] }
   const b = buildBoard(raw, new Set(), NOW, { endings: S625_ENDINGS, afters })
   expect(b.blocked[0]?.holds.map(h => h.sitting).sort()).toEqual(['S626', 'S627'])
-  const rows = queueTree(b.running, b.queued, b.blocked).map(r => r.sitting)
+  const rows = b.tree.map(r => r.sitting)
   expect(rows.filter(s => s === 'S626').length).toBe(1)
   expect(rows.filter(s => s === 'S627').length).toBe(1)
 })
@@ -1626,7 +1661,7 @@ test('a red deploy that holds nothing draws no queue root and no chain line', as
   const endings = [ending('kickoff-sitting-s658-dispatch-holds-on-held-gate', 30, redEnd('shipped; deploy failed (run 77). ($8.00, 14 min)', 77))]
   const b = buildBoard({ dispatcher: null, running: [], queued: [], finished: [] }, new Set(), NOW, { endings, deployStages: { '77': 'staging' } })
   expect(b.blocked.map(k => k.sitting)).toEqual(['S658'])
-  expect(queueTree(b.running, b.queued, b.blocked)).toEqual([])
+  expect(b.tree).toEqual([])
   const { ui } = await mountBoard($, on, b)
   expect(await has(ui, 'blocked ↑')).toBe(false)
   expect(await has(ui, 'drawn in the queue')).toBe(false)
@@ -1668,7 +1703,7 @@ const coloursOf = async (ui: Ui, text: string): Promise<string[]> =>
 
 test('an unqueued brief draws ◇ in text, its joint and cost squares in surface grey, under the queued sitting it names', async ($, on) => {
   const b = s684Board({ cycles: { [`${BRIEFS}s692-design-tokens.md`]: 3, [`${BRIEFS}s695-admin-scale.md`]: 2 } })
-  expect(drawn(queueTree(b.running, b.queued, b.blocked, b.onDeck)).slice(0, 7)).toEqual([
+  expect(drawn(b.tree).slice(0, 7)).toEqual([
     'S692',
     '└─S693',
     '  ├─S694',
@@ -1699,7 +1734,7 @@ test('with nothing queued, the queue card draws the unqueued briefs, and its fol
   const { ui } = await mountBoard($, on, b)
   expect(await has(ui, '▾ queued')).toBe(true)
   // A wait that has shipped draws no wait.
-  expect(drawn(queueTree(b.running, b.queued, b.blocked, b.onDeck))).toEqual(['S800 not queued', 'S801 needs a decision pass'])
+  expect(drawn(b.tree)).toEqual(['S800 not queued', 'S801 needs a decision pass'])
   expect(await has(ui, 'needs a decision pass')).toBe(true)
   await ui.unmount()
 })
@@ -3699,7 +3734,7 @@ const jointsOf = async (ui: Ui, sitting: string): Promise<string[]> => (await ro
 
 test("a Todd node draws ◇, its id and its ◇ in the colour of its next, and the machine's draws ○", async ($, on) => {
   const b = buildBoard(nextStatus([NEXT_MACHINE, NEXT_WAITING, NEXT_SOON, NEXT_YOU]), new Set([1]), NOW, { afters: NEXT_AFTERS })
-  expect(drawn(queueTree(b.running, b.queued, b.blocked))).toEqual(['S901 a free slot', '├─S902', '└─S903', 'S904'])
+  expect(drawn(b.tree)).toEqual(['S901 a free slot', '├─S902', '└─S903', 'S904'])
   const { ui } = await mountBoard($, on, b)
   expect(await rowMarks(ui, 'S901')).toEqual([{ glyph: '○', glyphColor: BLUE, idColor: TEXT }])
   expect(await rowMarks(ui, 'S902')).toEqual([{ glyph: '◇', glyphColor: TEXT, idColor: TEXT }])
@@ -3714,7 +3749,7 @@ test('a stopped node is a BLOCKED card and one red ◇ root that reads blocked �
     endings: [ending(S769_RUN, NOW - 10 * MIN, endOf('autopilot: the run broke. ($4.00, 20 min)', 'run-broke'))],
   })
   expect(b.blocked.map(k => [k.sitting, k.kind, k.holds.length, k.nodeNext])).toEqual([['S769', 'run-broke', 0, 'you']])
-  const rows = queueTree(b.running, b.queued, b.blocked)
+  const rows = b.tree
   expect(rows.filter(r => r.sitting === 'S769').map(r => [r.kind, r.note])).toEqual([['block', 'blocked ↑']])
   const { ui } = await mountBoard($, on, b)
   expect(await has(ui, 'S769: the run broke')).toBe(true)
@@ -3811,7 +3846,7 @@ test('the timeline projects no bar for a stopped node, nor for an entry after it
 test('an entry whose after cause names a stopped node is a hold under its block', () => {
   const b = buildBoard(nextStatus([NODE, AFTER_NODE]), new Set([1]), NOW, { afters: NODE_AFTERS })
   expect(b.blocked.map(k => [k.sitting, k.holds.map(h => h.sitting)])).toEqual([['S769', ['S770']]])
-  expect(drawn(queueTree(b.running, b.queued, b.blocked, b.onDeck))).toEqual(['S769 blocked ↑ · holds 1', '└─S770'])
+  expect(drawn(b.tree)).toEqual(['S769 blocked ↑ · holds 1', '└─S770'])
   // An after cause holds nothing by itself: an entry behind a sitting that is not stuck still waits in the queue.
   const free = buildBoard(nextStatus([NEXT_MACHINE, NEXT_WAITING]), new Set([1]), NOW, { afters: NEXT_AFTERS })
   expect(free.blocked).toEqual([])
@@ -3840,7 +3875,7 @@ test('a held issue brief draws only under its block, and a held brief with no mo
     ],
   })
   expect(b.onDeck).toEqual([])
-  const rows = drawn(queueTree(b.running, b.queued, b.blocked, b.onDeck))
+  const rows = drawn(b.tree)
   expect(rows.filter(r => r.includes('527'))).toHaveLength(1)
   expect(rows).toContain('├─S771 needs a decision pass')
 })
@@ -3851,7 +3886,7 @@ test('a stopped node counts in no waiting figure, and is Todd\'s with no next', 
   expect(statusLine(b)).toBe(undefined)
   expect(statusLine(buildBoard(nextStatus([NODE]), new Set([1]), NOW, { afters: NEXT_AFTERS }))).toBe('◇ 1')
   expect(foldSummary('queued', b)).toBe('')
-  expect(queueTree(b.running, b.queued, b.blocked, b.onDeck).map(r => [r.sitting, r.kind, r.isTodds])).toEqual([['S769', 'block', true]])
+  expect(b.tree.map(r => [r.sitting, r.kind, r.isTodds])).toEqual([['S769', 'block', true]])
 })
 
 test('epicColumns caps a long epic label and cuts it to leave the cells and the state their room', () => {

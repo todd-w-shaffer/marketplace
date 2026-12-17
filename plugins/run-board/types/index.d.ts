@@ -179,6 +179,39 @@ export type Block = {
   nodeNext: string | null
 }
 
+/** One row of the queue drawn as a tree. */
+export type TreeRow = {
+  /** A rail for each level above whose branch goes on below this row, two cells per level. */
+  rails: string
+  /** `├─` or `└─` under the entry it needs, `├┄` or `└┄` under the run that holds it, empty at a root. */
+  joint: string
+  /**
+   * `run`: a running root. `after`: an entry that needs its parent shipped.
+   * `free`: a root that waits on neither.
+   * `held`: an entry that waits for a run to leave paths both briefs touch.
+   * It hangs under that run on a dashed joint, or is a root tagged with the
+   * run when the board does not show that run running.
+   * `block`: a stuck sitting that holds a chain. `hold`: a brief in that chain.
+   * `unqueued`: a brief on `origin/main` that nothing runs or queues, under
+   * its deepest `After:` sitting or a root.
+   */
+  kind: 'run' | 'after' | 'free' | 'held' | 'block' | 'hold' | 'unqueued'
+  sitting: string
+  slug: string
+  lane: string
+  /**
+   * At an `after` or `hold` row, `after S396`: the waits the tree does not draw. At a free root, the
+   * dispatcher's reason; at a held root, the held tag; at a held entry under its run, as at `after`; at a block, `blocked ↑`, then ` · holds N` when it holds something; at a running root, empty.
+   * At an unqueued row, and a hold that nothing queues, the waits as at `after`, then `unqueuedNote`: `after S396 · not queued`.
+   * A `next` the board does not know leads the note as written: `review · after S396`.
+   */
+  note: string
+  /** Who moves the row next, as the dispatcher writes it: the entry's `next`, a block's node's, or `machine` for a run, a block with no node and a brief nothing queues. */
+  next: string
+  /** Whether the row is Todd's: its `next` is not `machine`, or nothing queues its brief. */
+  isTodds: boolean
+}
+
 /** Each foldable card, by the hotkey its header answers. */
 export type FoldCard = 'recent' | 'queued' | 'blocked' | 'timeline' | 'epics'
 
@@ -361,6 +394,8 @@ export type Board = {
   onDeck: Deck[]
   /** Root causes of stuck runs, most held first; empty when nothing is stuck. */
   blocked: Block[]
+  /** The queue card's rows, in order, as `queueTree` draws them from the queue model. */
+  tree: TreeRow[]
   /** How many briefs were split from each sitting, by sitting; a sitting split from none is absent. */
   splits: Record<string, number>
   timeline: Timeline

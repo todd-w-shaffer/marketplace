@@ -1,5 +1,5 @@
-import type { BarTone, Block, BlockKind, Board, BriefCost, BuildLoop, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, Waiting } from '../types'
-import { afterSittings, pathsPeer, queueModel, sittingNumber, waitsOf } from './queue-model'
+import type { BarTone, Block, BlockKind, Board, BriefCost, BuildLoop, Cause, Deck, DeckMode, Done, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Health, Held, Loop, Phase, PhaseSplit, PhaseState, PlanCost, Run, SittingState, Stage, StripCell, Timeline, TimelineBar, TreeRow, Waiting } from '../types'
+import { afterSittings, pathsPeer, queueModel, sittingNumber } from './queue-model'
 import { baseName, briefKey, sittingOf } from './run-name'
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
@@ -1052,6 +1052,7 @@ export function buildBoard(
     recent,
     onDeck,
     blocked: blocks,
+    tree: queueTree({ running, queued, blocked: blocks, onDeck }, sittings),
     splits: { ...extra.splits },
     epics: epicRows(live, extra.recordedEpics ?? {}, extra.planTitles ?? {}),
     costs,
@@ -1874,95 +1875,50 @@ const NOT_QUEUED = 'not queued'
 /** An unqueued brief's note after its waits: `needs a decision pass` for a brief with no mode yet, else `not queued`. */
 export const unqueuedNote = (mode: DeckMode): string => (mode === 'enrich' ? 'needs a decision pass' : NOT_QUEUED)
 
-/** One row of the queue drawn as a tree. */
-export type TreeRow = {
-  /** A rail for each level above whose branch goes on below this row, two cells per level. */
-  rails: string
-  /** `├─` or `└─` under the entry it needs, `├┄` or `└┄` under the run that holds it, empty at a root. */
-  joint: string
-  /**
-   * `run`: a running root. `after`: an entry that needs its parent shipped.
-   * `free`: a root that waits on neither.
-   * `held`: an entry that waits for a run to leave paths both briefs touch.
-   * It hangs under that run on a dashed joint, or is a root tagged with the
-   * run when the board does not show that run running.
-   * `block`: a stuck sitting that holds a chain. `hold`: a brief in that chain.
-   * `unqueued`: a brief on `origin/main` that nothing runs or queues, under
-   * its deepest `After:` sitting or a root.
-   */
-  kind: 'run' | 'after' | 'free' | 'held' | 'block' | 'hold' | 'unqueued'
-  sitting: string
-  slug: string
-  lane: string
-  /**
-   * At an `after` or `hold` row, `after S396`: the waits the tree does not draw. At a free root, the
-   * dispatcher's reason; at a held root, the held tag; at a held entry under its run, as at `after`; at a block, `blocked ↑`, then ` · holds N` when it holds something; at a running root, empty.
-   * At an unqueued row, and a hold that nothing queues, the waits as at `after`, then `unqueuedNote`: `after S396 · not queued`.
-   * A `next` the board does not know leads the note as written: `review · after S396`.
-   */
-  note: string
-  /** Who moves the row next, as the dispatcher writes it: the entry's `next`, a block's node's, or `machine` for a run, a block with no node and a brief nothing queues. */
-  next: string
-  /** Whether the row is Todd's: its `next` is not `machine`, or nothing queues its brief. */
-  isTodds: boolean
-}
-
 /**
  * The queue as a tree of who waits on whom. Each running run is a root, drawn
- * only when something waits on it. A node is a queued entry, or a brief on
- * `origin/main` that nothing runs or queues. A node hangs under the running
- * sitting or node it waits on that sits deepest in the tree, which is
- * the one to ship last. An entry waits on the sittings on its `After:` line
- * and, for an `after` cause, the `--after` run its `waits_on` names, as
- * `waitsOf` reads them. A sitting that is neither draws no edge: a held one
- * sits under its block, and one that is neither has shipped. A node that needs
- * nothing in the tree is a root of its own, an entry under the dispatcher's
+ * only when something hangs under it. A node is a queued entry, or a brief on
+ * `origin/main` that nothing runs or queues. `sittings`, the queue model's
+ * answer, says what each node hangs under and waits on; this draws it. A node
+ * with no parent is a root of its own, an entry under the dispatcher's
  * reason; a running run it does not name is not its parent, since slots order
  * nothing. Siblings go in queue order, and the unqueued briefs follow the
  * entries, by sitting.
  *
  * An entry the dispatcher holds off a running run that touches the same paths
- * hangs under that run on a dashed joint. The dispatcher checks `After:` waits
- * before paths, so a held entry has no other wait to draw an edge for. The
- * hold orders nothing: it lifts when that run lands, and the run that holds an
- * entry can change from one pass to the next.
+ * hangs under that run on a dashed joint. The hold orders nothing: it lifts
+ * when that run lands, and the run that holds an entry can change from one
+ * pass to the next.
  *
  * Each block that holds something follows, its root first and its chain under
  * it in the order `Block.holds` gives, so a held node is never a root of its
  * own as well. Roots go running first, then free and path-held, then the
- * unqueued briefs, then the blocks, so what can launch next leads the card. A
- * ring of nodes that each name the next on their `After:` lines draws after
- * the other roots, each node once.
+ * unqueued briefs, then the blocks, so what can launch next leads the card.
  *
  * A row's note names only its waits that the tree does not draw: each
  * running, queued, unqueued or held sitting it waits on other than its
  * parent. An unqueued row's note ends in `unqueuedNote`.
  */
-export function queueTree(
-  running: readonly Pick<Run, 'sitting' | 'slug' | 'lane'>[],
-  queued: readonly Waiting[],
-  blocks: readonly Pick<Block, 'sitting' | 'slug' | 'holds' | 'nodeNext'>[],
-  unqueued: readonly Pick<Deck, 'sitting' | 'slug' | 'lane' | 'after' | 'mode'>[] = [],
-): TreeRow[] {
-  const runs = new Set(running.map(r => r.sitting))
-  const held = new Set(blocks.flatMap(k => k.holds.map(h => h.sitting)))
-  // A stopped node is queued and a block root, and draws once, as its block.
-  const roots = new Set(blocks.map(k => k.sitting))
-  type TreeNode = { sitting: string; slug: string; lane: string; reason: string; cause?: Cause | null; after: readonly string[]; next: string; isUnqueued: boolean; mode?: DeckMode }
+export function queueTree(cards: Pick<Board, 'running' | 'queued' | 'blocked' | 'onDeck'>, sittings: Readonly<Record<string, SittingState>>): TreeRow[] {
+  const { running, queued, blocked, onDeck } = cards
+  const stateOf = (s: string) => sittings[s]?.state
+  const parentOf = (s: string): string | null => sittings[s]?.parent ?? null
+  const peerOf = (s: string): string | null => sittings[s]?.pathsPeer ?? null
+  const roots = new Set(blocked.map(k => k.sitting))
+  type TreeNode = { sitting: string; slug: string; lane: string; reason: string; next: string; isUnqueued: boolean; tail: string }
   const entries: TreeNode[] = [...queued]
     .sort((a, b) => a.entry - b.entry)
-    // A board stored by an older version of the mod has no `after`.
-    .map(q => ({ sitting: q.sitting, slug: q.slug, lane: q.lane, reason: q.reason, ...(q.cause === undefined ? {} : { cause: q.cause }), after: waitsOf(q.after ?? [], q.cause), next: q.next, isUnqueued: false }))
-  const briefs: TreeNode[] = [...unqueued]
+    .map(q => ({ sitting: q.sitting, slug: q.slug, lane: q.lane, reason: q.reason, next: q.next, isUnqueued: false, tail: '' }))
+  const briefs: TreeNode[] = [...onDeck]
     .sort((a, b) => sittingNumber(a.sitting) - sittingNumber(b.sitting))
-    .map(d => ({ sitting: d.sitting, slug: d.slug, lane: d.lane, reason: '', after: afterSittings(d.after), next: MACHINE_NEXT, isUnqueued: true, mode: d.mode }))
-  const nodes = [...entries, ...briefs].filter(n => !held.has(n.sitting) && !roots.has(n.sitting) && !runs.has(n.sitting))
-  const waiting = new Map<string, TreeNode>()
-  for (const n of nodes) if (!waiting.has(n.sitting)) waiting.set(n.sitting, n)
-  const order = [...waiting.values()]
-  const needs = (n: TreeNode): string[] => n.after.filter(s => s !== n.sitting && (runs.has(s) || waiting.has(s)))
-  const others = (after: readonly string[], self: string, parent: string | null, tail: string): string => {
-    const w = after.filter(s => s !== self && s !== parent && (runs.has(s) || waiting.has(s) || held.has(s)))
+    .map(d => ({ sitting: d.sitting, slug: d.slug, lane: d.lane, reason: '', next: MACHINE_NEXT, isUnqueued: true, tail: unqueuedNote(d.mode) }))
+  // Each sitting draws once: a stopped node as its block, a held one in its block, one that runs as its run.
+  const nodes = new Map<string, TreeNode>()
+  for (const n of [...entries, ...briefs]) if (!nodes.has(n.sitting) && !roots.has(n.sitting) && stateOf(n.sitting) !== 'held' && stateOf(n.sitting) !== 'running') nodes.set(n.sitting, n)
+  const order = [...nodes.values()]
+  // A row's live waits but its parent, then `tail`. A block's root is no wait to name: its block says what it holds.
+  const others = (s: string, tail: string): string => {
+    const w = (sittings[s]?.waits ?? []).filter(x => x !== s && x !== parentOf(s) && (stateOf(x) === 'running' || (stateOf(x) !== undefined && !roots.has(x))))
     return [w.length === 0 ? '' : `after ${w.join(', ')}`, tail].filter(p => p !== '').join(' · ')
   }
   // A row's fields that follow from who moves it next.
@@ -1971,77 +1927,40 @@ export function queueTree(
     isTodds: isUnqueued || next !== MACHINE_NEXT,
     note: KNOWN_NEXT.has(next) ? note : [next, note].filter(p => p !== '').join(' · '),
   })
-  const tailOf = (n: TreeNode): string => (n.isUnqueued ? unqueuedNote(n.mode ?? 'ready') : '')
-
-  const parent = new Map<string, string | null>()
-  const depth = new Map<string, number>()
-  const depthOf = (s: string, seen: Set<string>): number => {
-    if (runs.has(s)) return 0
-    const known = depth.get(s)
-    if (known !== undefined) return known
-    const n = waiting.get(s)
-    if (n === undefined || seen.has(s)) return 0
-    seen.add(s)
-    const peer = pathsPeer(n)
-    if (peer !== null && runs.has(peer)) {
-      parent.set(s, peer)
-      depth.set(s, 1)
-      return 1
-    }
-    let best: string | null = null
-    let d = 0
-    for (const w of needs(n)) {
-      const nd = depthOf(w, seen) + 1
-      if (best === null || nd > d) [best, d] = [w, nd]
-    }
-    parent.set(s, best)
-    depth.set(s, d)
-    return d
-  }
-  for (const n of order) depthOf(n.sitting, new Set())
 
   const rows: TreeRow[] = []
-  const drawn = new Set<string>()
-  const kids = (s: string) => order.filter(n => parent.get(n.sitting) === s && !drawn.has(n.sitting))
   const branch = (s: string, rails: string) => {
-    const ks = kids(s)
-    ks.forEach((k, i) => walk(k, rails, i === ks.length - 1))
-  }
-  const walk = (n: TreeNode, rails: string, isLast: boolean) => {
-    if (drawn.has(n.sitting)) return
-    drawn.add(n.sitting)
-    const isHeld = pathsPeer(n) === parent.get(n.sitting)
-    rows.push({
-      rails,
-      joint: `${isLast ? '└' : '├'}${isHeld ? '┄' : '─'}`,
-      kind: n.isUnqueued ? 'unqueued' : isHeld ? 'held' : 'after',
-      sitting: n.sitting,
-      slug: n.slug,
-      lane: n.lane,
-      ...whose(n.next, n.isUnqueued, others(n.after, n.sitting, parent.get(n.sitting) ?? null, tailOf(n))),
+    const kids = order.filter(n => parentOf(n.sitting) === s)
+    kids.forEach((n, i) => {
+      const isLast = i === kids.length - 1
+      const isHeld = peerOf(n.sitting) === s
+      rows.push({
+        rails,
+        joint: `${isLast ? '└' : '├'}${isHeld ? '┄' : '─'}`,
+        kind: n.isUnqueued ? 'unqueued' : isHeld ? 'held' : 'after',
+        sitting: n.sitting,
+        slug: n.slug,
+        lane: n.lane,
+        ...whose(n.next, n.isUnqueued, others(n.sitting, n.tail)),
+      })
+      branch(n.sitting, rails + (isLast ? '  ' : '│ '))
     })
-    branch(n.sitting, rails + (isLast ? '  ' : '│ '))
-  }
-  const root = (n: TreeNode) => {
-    if (drawn.has(n.sitting)) return
-    drawn.add(n.sitting)
-    const tag = heldNote(n)
-    const kind = n.isUnqueued ? 'unqueued' : tag === null ? 'free' : 'held'
-    const note = n.isUnqueued ? others(n.after, n.sitting, null, tailOf(n)) : (tag ?? n.reason)
-    rows.push({ rails: '', joint: '', kind, sitting: n.sitting, slug: n.slug, lane: n.lane, ...whose(n.next, n.isUnqueued, note) })
-    branch(n.sitting, '')
   }
 
   for (const r of running) {
-    if (kids(r.sitting).length === 0) continue
+    if (!order.some(n => parentOf(n.sitting) === r.sitting)) continue
     rows.push({ rails: '', joint: '', kind: 'run', sitting: r.sitting, slug: r.slug, lane: r.lane, note: '', next: MACHINE_NEXT, isTodds: false })
     branch(r.sitting, '')
   }
-  // What hangs under no run: a node that names nothing in the tree, then a
-  // ring of nodes that each name the next on their After lines.
-  for (const n of order) if ((parent.get(n.sitting) ?? null) === null) root(n)
-  for (const n of order) root(n)
-  for (const k of blocks) {
+  for (const n of order) {
+    if (parentOf(n.sitting) !== null) continue
+    const peer = peerOf(n.sitting)
+    const kind = n.isUnqueued ? 'unqueued' : peer === null ? 'free' : 'held'
+    const note = n.isUnqueued ? others(n.sitting, n.tail) : peer === null ? n.reason : `held · ${peer}`
+    rows.push({ rails: '', joint: '', kind, sitting: n.sitting, slug: n.slug, lane: n.lane, ...whose(n.next, n.isUnqueued, note) })
+    branch(n.sitting, '')
+  }
+  for (const k of blocked) {
     // A stopped node is Todd's, so it draws with no holds too.
     if (k.holds.length === 0 && k.nodeNext === null) continue
     const note = k.holds.length === 0 ? 'blocked ↑' : `blocked ↑ · holds ${k.holds.length}`
@@ -2051,7 +1970,7 @@ export function queueTree(
       const ks = k.holds.filter(h => h.parent === p)
       ks.forEach((h, i) => {
         const isLast = i === ks.length - 1
-        const note = others(h.after, h.sitting, h.parent, h.isUnqueued ? unqueuedNote(h.mode ?? 'ready') : '')
+        const note = others(h.sitting, h.isUnqueued ? unqueuedNote(h.mode ?? 'ready') : '')
         rows.push({ rails, joint: `${isLast ? '└' : '├'}─`, kind: 'hold', sitting: h.sitting, slug: h.slug, lane: '', ...whose(h.next, h.isUnqueued, note) })
         holdBranch(h.sitting, rails + (isLast ? '  ' : '│ '))
       })
