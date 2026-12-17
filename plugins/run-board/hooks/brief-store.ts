@@ -25,6 +25,9 @@ export function lsTreeBlobs(lsTree: string): TreeBlob[] {
 // README, `rules/` and `sittings.json` are not briefs.
 const FILE_BRIEF = /^docs\/briefs\/(kickoff-[^/]+)\.md$/
 const DIR_BRIEF = /^docs\/briefs\/([^/]+)\/README\.md$/
+// The claims registry, and a plan.
+const REGISTRY = 'docs/briefs/sittings.json'
+const PLAN_FILE = /^docs\/plans\/(.+)\.md$/
 
 /** The briefs among a listing's blobs: top-level `kickoff-*.md` files and directory briefs' READMEs. */
 export function briefFiles(blobs: readonly TreeBlob[]): TreeBlob[] {
@@ -125,7 +128,7 @@ export function splitCounts(briefs: readonly HeadedBrief[], claims: Readonly<Rec
  * listing's blobs, or null when it lists none. Each archived claim's record
  * holds its `split_from` list and its `epic`.
  */
-export const sittingsBlob = (blobs: readonly TreeBlob[]): string | null => blobs.find(b => b.path === 'docs/briefs/sittings.json')?.sha ?? null
+export const sittingsBlob = (blobs: readonly TreeBlob[]): string | null => blobs.find(b => b.path === REGISTRY)?.sha ?? null
 
 /**
  * The unqueued briefs, lowest sitting first: every brief on `origin/main` that
@@ -177,7 +180,7 @@ export function archivedClaims(claims: Readonly<Record<string, unknown>>): Archi
 /** The plan files among a listing's blobs: `docs/plans/dashboard.md` is the plan `dashboard`. */
 export function planBlobs(blobs: readonly TreeBlob[]): { plan: string; sha: string }[] {
   return blobs.flatMap(({ path, sha }) => {
-    const plan = /^docs\/plans\/(.+)\.md$/.exec(path)?.[1]
+    const plan = PLAN_FILE.exec(path)?.[1]
     return plan === undefined ? [] : [{ plan, sha }]
   })
 }
@@ -213,22 +216,21 @@ export const cycleKeys = (briefs: readonly TreeBlob[], running: readonly string[
   new Set([...briefs.map(f => briefKey(f.path)), ...running.map(briefKey)])
 
 /**
- * The blob ids `briefsRead` reads the text of: every plan, and the claims
- * registry, each once. A brief's facts come through `--print`, not its text.
+ * The files `briefsRead` reads the text of: every plan, and the claims
+ * registry. A brief's facts come through `--print`, not its text.
  */
-export function briefsBlobs(blobs: readonly TreeBlob[]): string[] {
-  const registry = sittingsBlob(blobs)
-  return [...new Set([...planBlobs(blobs).map(p => p.sha), ...(registry === null ? [] : [registry])])]
+export function textFiles(blobs: readonly TreeBlob[]): TreeBlob[] {
+  return blobs.filter(b => b.path === REGISTRY || PLAN_FILE.test(b.path))
 }
 
 /**
  * What a listing's blobs give the board. `facts` answers a brief key's
  * header and cycle count, or undefined when they have never been read; `text`
- * answers a plan's or the registry's blob text, or null when it could not be
+ * answers a plan's or the registry's text, or null when it has never been
  * read; `running` and `queued` are the briefs the dispatcher holds. A running
  * brief off main has its count and its epic alone. An unread brief reads as
- * `UNREAD_HEADER` and has no count, a plan whose blob could not be read has no titles, and a registry that could
- * not be read holds no claims.
+ * `UNREAD_HEADER` and has no count, an unread plan has no titles, and an unread
+ * registry holds no claims.
  */
 export function briefsRead(
   blobs: readonly TreeBlob[],
@@ -300,9 +302,11 @@ export type BriefsQuery = {
  * often, and what a failed read draws.
  */
 export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<BriefsRead> } {
-  // Plan and registry texts by blob id; a blob's text never changes. Pruned each poll to
-  // the blobs the listing still names.
-  let blobCache = new Map<string, string>()
+  // Each plan's and the registry's last text by path, under its blob id. It
+  // outlasts a read that fails, until the file leaves main.
+  const textCache = new Map<string, { key: string; value: string }>()
+  // The text reads in flight, by path and blob id, so an overlapping poll awaits them.
+  const textInFlight = new Map<string, Promise<string | null>>()
 
   // The last listing's cycles, epics, recorded epics, archived sittings and plan titles, which a
   // poll whose listing fails draws again.
@@ -322,13 +326,9 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
   // The fact reads in flight, by key, so an overlapping poll awaits them.
   const factsInFlight = new Map<string, Promise<BriefFacts | null>>()
 
-  /** The text of `sha`, read once per blob; null when it could not be read, and the next poll asks again. */
-  async function blobText(port: BriefPort, sha: string, next: Map<string, string>): Promise<string | null> {
-    const text = blobCache.get(sha) ?? next.get(sha) ?? (await port.blob(sha))
-    if (text === undefined) return null
-    next.set(sha, text)
-    return text
-  }
+  /** Reads a file's text into `textCache`, once per blob. A read that fails leaves the text it last read, and the next poll asks again. */
+  const readText = (port: BriefPort, { path, sha }: TreeBlob): Promise<string | null> =>
+    cachedRead(textCache, textInFlight, path, `${sha} ${path}`, async () => (await port.blob(sha)) ?? null)
 
   /**
    * A brief's facts from its blobs, its `README.md`'s first, once per blob
@@ -350,9 +350,10 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
       const ls = await port.list()
       if (ls === undefined) return { onDeck: [], afters: {}, splits: {}, ...lastRead }
       const blobs = lsTreeBlobs(ls)
-      const next = new Map<string, string>()
-      const texts = new Map(await Promise.all(briefsBlobs(blobs).map(async sha => [sha, await blobText(port, sha, next)] as const)))
-      blobCache = next
+      const files = textFiles(blobs)
+      await Promise.all(files.map(f => readText(port, f)))
+      prune(textCache, new Set(files.map(f => f.path)))
+      const texts = new Map(files.map(f => [f.sha, textCache.get(f.path)?.value]))
       const listed = cycleBlobMap(blobs)
       const briefKeys = cycleKeys(briefFiles(blobs), q.running)
       for (const k of briefKeys) {

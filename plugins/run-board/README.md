@@ -250,8 +250,8 @@ the main checkout and reads `sittings.json` and each plan with `git cat-file`, o
 `Epic:`, `After:`, `Split from:` and cycle count are what the main checkout's `scripts/run-status.mjs` prints for
 it: its blobs, `README.md`'s first, piped into `node scripts/run-status.mjs --print /dev/null /dev/stdin` under
 `set -o pipefail`, once per blob shas and owner mtime. A brief whose print fails draws the facts it last printed, and one never
-read draws as a brief with no mode yet, noted `needs a decision pass`, with no count. A blob that fails to read gives
-no title. Each is read again on the next poll.
+read draws as a brief with no mode yet, noted `needs a decision pass`, with no count. A plan or
+registry that fails to read keeps its last text. Each is read again on the next poll.
 Each sitting's plan and build cost is what `node scripts/plan-costs.mjs ~/.claude/token-ledger.jsonl` prints, a
 `plan` and a `build` object of `S<n>` keys, run in the main checkout once per ledger size and `origin/main` sha;
 when it fails or prints another shape, RECENT draws no plan cell, no plan total and no hand-run cost, and the spend

@@ -240,6 +240,26 @@ test('a running brief archived after a print that failed still has its cycles', 
   expect((await store.read(port, query(RUNNING))).cycles[RUN]).toBe(2)
 })
 
+test('a registry or plan whose new text fails to read keeps its last text, and reads empty once it leaves main', async () => {
+  const main = full()
+  const { port, broken } = memoryPort(main)
+  const store = briefStore()
+  const before = await store.read(port, query())
+  main[REGISTRY] = '{}'
+  main[PLAN] = '### E1: rooms\n'
+  broken.add(REGISTRY).add(PLAN)
+  for (const _ of [1, 2]) expect(await store.read(port, query())).toEqual(before)
+  broken.clear()
+  const read = await store.read(port, query())
+  expect([read.archivedClaims, read.recordedEpics, read.planTitles]).toEqual([[], {}, { gallery: { E1: 'rooms' } }])
+  main[REGISTRY] = registry
+  expect((await store.read(port, query())).recordedEpics).toEqual({ S850: 'gallery/E1' })
+  delete main[REGISTRY]
+  delete main[PLAN]
+  const gone = await store.read(port, query())
+  expect([gone.splits, gone.archivedClaims, gone.recordedEpics, gone.planTitles]).toEqual([{ S800: 1 }, [], {}, {}])
+})
+
 test('a directory brief prints its README and then its other files, under its directory', async () => {
   const { port, reads } = memoryPort({ 'docs/briefs/s903-dir/AAA.md': 'x', 'docs/briefs/s903-dir/README.md': printed({ cycles: 5 }) })
   const read = await briefStore().read(port, query())
