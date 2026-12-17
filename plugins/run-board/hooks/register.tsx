@@ -701,7 +701,9 @@ function briefPort($: EngineInterface, main: string): BriefPort {
     list: () =>
       $.process
         .run(['git', 'ls-tree', '-r', 'origin/main', 'docs/briefs/', 'docs/plans/'], { cwd: main, timeoutMs: 5000 })
-        .then(r => (r.exitCode === 0 ? r.stdout : undefined)),
+        .then(r => (r.exitCode === 0 ? r.stdout : undefined))
+        // A listing that runs past its time rejects.
+        .catch(() => undefined),
     blob: sha =>
       $.process
         .run(['git', 'cat-file', 'blob', sha], { cwd: main, timeoutMs: 5000 })

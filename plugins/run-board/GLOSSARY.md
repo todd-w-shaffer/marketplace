@@ -96,6 +96,9 @@ _Avoid_: header (the facts without the cycle count)
 **Claims registry**:
 docs/briefs/sittings.json. An archived claim's record gives the epic its sitting shipped on, what it was split from and when it was archived.
 
+**Last good read**:
+What a read of main last gave, which the board draws while that read fails: the listing, a brief's facts, or the text of a plan or the registry. It lasts until a read succeeds or the listing drops the file; a running brief's facts last until it stops running.
+
 **Unread**:
 A brief whose facts have never been read. It draws as one with no mode, epic, waits or cycle count.
 

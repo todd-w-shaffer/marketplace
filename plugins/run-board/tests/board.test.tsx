@@ -2964,6 +2964,21 @@ test('a failed listing keeps the last good read: plan titles, recorded epics, ep
   await second.unmount()
 })
 
+test('a listing that times out draws the last one again, its unqueued briefs included', async ($, on) => {
+  const ls = `100644 blob f714\t${BRIEFS}s714-time-out.md\n100644 blob f903\tdocs/plans/dashboard.md\n`
+  const read = fromBlobs(ls, { f714: briefText('S714', 'dashboard/E2', '', 3), f903: DASHBOARD_PLAN })
+  // The second poll's listing is killed at its time limit, which rejects the call.
+  const { clock, mount } = await pollFixture($, on, {}, (poll, args) => (poll === 1 && args[0] === 'ls-tree' ? 'deny' : read(args)))
+  for (const _ of [1, 2]) {
+    const ui = await mount()
+    expect(await has(ui, 'S714 time-out')).toBe(true)
+    expect((await costBox(ui, 'S714 time-out')).squares.length).toBe(1)
+    expect(await epicCells(ui, 'design system')).toEqual([`□ ${SURFACE2}`])
+    await ui.unmount()
+    await clock.advance(5000)
+  }
+})
+
 test('a running brief whose Epic line leaves origin/main leaves the epics card', async ($, on) => {
   const path = `${BRIEFS}s712-drop-epic.md`
   const before = fromBlobs(`100644 blob f712\t${path}\n`, { f712: briefText('S712', 'dashboard/E2', '', 2) })

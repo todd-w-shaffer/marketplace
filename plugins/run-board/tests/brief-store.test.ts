@@ -258,6 +258,37 @@ test('a registry or plan whose new text fails to read keeps its last text, and r
   delete main[PLAN]
   const gone = await store.read(port, query())
   expect([gone.splits, gone.archivedClaims, gone.recordedEpics, gone.planTitles]).toEqual([{ S800: 1 }, [], {}, {}])
+  // Its last text went with it, so one that comes back and fails to read is unread.
+  main[PLAN] = '### E1: halls\n'
+  broken.add(PLAN)
+  expect((await store.read(port, query())).planTitles).toEqual({})
+})
+
+test('a listing that fails draws the last one again in full, however many polls it fails', async () => {
+  const { port, broken } = memoryPort(full())
+  const store = briefStore()
+  const before = await store.read(port, query(RUNNING))
+  broken.add('list')
+  for (const _ of [1, 2]) expect(await store.read(port, query(RUNNING))).toEqual(before)
+})
+
+test('a listing that fails is drawn against what runs and queues now', async () => {
+  const { port, broken } = memoryPort(full())
+  const store = briefStore()
+  expect((await store.read(port, query(RUNNING))).onDeck.map(d => d.sitting)).toEqual(['S902'])
+  broken.add('list')
+  expect((await store.read(port, query({ ...RUNNING, queued: [DECK] }))).onDeck).toEqual([])
+  expect((await store.read(port, query())).onDeck.map(d => d.sitting)).toEqual(['S901', 'S902'])
+})
+
+test('a file that failed to read is asked for again while the listing fails', async () => {
+  const { port, broken } = memoryPort(full())
+  const store = briefStore()
+  broken.add(PLAN)
+  await store.read(port, query())
+  broken.clear()
+  broken.add('list')
+  expect((await store.read(port, query())).planTitles).toEqual({ gallery: { E1: 'walls' } })
 })
 
 test('a directory brief prints its README and then its other files, under its directory', async () => {

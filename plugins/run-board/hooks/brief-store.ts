@@ -274,7 +274,7 @@ export function briefsRead(
  * one held in memory.
  */
 export type BriefPort = {
-  /** What `git ls-tree -r origin/main docs/briefs/ docs/plans/` prints, or undefined when it exits non-zero. */
+  /** What `git ls-tree -r origin/main docs/briefs/ docs/plans/` prints, or undefined when it exits non-zero or fails to run. */
   list(): Promise<string | undefined>
   /** A blob's text, or undefined when it cannot be read. */
   blob(sha: string): Promise<string | undefined>
@@ -299,7 +299,9 @@ export type BriefsQuery = {
 /**
  * The brief store: what `origin/main` holds of briefs, plans and the claims
  * registry, read through a `BriefPort`. It owns which blobs are read, how
- * often, and what a failed read draws.
+ * often, and what a failed read draws: whatever that read last gave, be it the
+ * listing, a brief's facts or a file's text, until one succeeds. What has
+ * never been read draws as if main did not say.
  */
 export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<BriefsRead> } {
   // Each plan's and the registry's last text by path, under its blob id. It
@@ -308,15 +310,8 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
   // The text reads in flight, by path and blob id, so an overlapping poll awaits them.
   const textInFlight = new Map<string, Promise<string | null>>()
 
-  // The last listing's cycles, epics, recorded epics, archived sittings and plan titles, which a
-  // poll whose listing fails draws again.
-  let lastRead: Pick<BriefsRead, 'cycles' | 'epics' | 'recordedEpics' | 'archivedClaims' | 'planTitles'> = {
-    cycles: {},
-    epics: {},
-    recordedEpics: {},
-    archivedClaims: [],
-    planTitles: {},
-  }
+  // What the last listing that read names. A listing that fails draws it again.
+  let listing: TreeBlob[] = []
 
   // Each brief key's last facts, under the blob shas and the owner's mtime they
   // were printed for. They outlast a print that fails, and a running brief's
@@ -348,8 +343,8 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
   return {
     async read(port, q) {
       const ls = await port.list()
-      if (ls === undefined) return { onDeck: [], afters: {}, splits: {}, ...lastRead }
-      const blobs = lsTreeBlobs(ls)
+      if (ls !== undefined) listing = lsTreeBlobs(ls)
+      const blobs = listing
       const files = textFiles(blobs)
       await Promise.all(files.map(f => readText(port, f)))
       prune(textCache, new Set(files.map(f => f.path)))
@@ -361,10 +356,7 @@ export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<B
         if (shas.length > 0) await printFacts(port, k, shas, q.ownerMs)
       }
       prune(factsCache, briefKeys)
-      const read = briefsRead(blobs, k => factsCache.get(k)?.value, sha => texts.get(sha) ?? null, q.running, q.queued)
-      const { cycles, epics, recordedEpics, archivedClaims, planTitles } = read
-      lastRead = { cycles, epics, recordedEpics, archivedClaims, planTitles }
-      return read
+      return briefsRead(blobs, k => factsCache.get(k)?.value, sha => texts.get(sha) ?? null, q.running, q.queued)
     },
   }
 }

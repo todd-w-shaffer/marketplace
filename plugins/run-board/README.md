@@ -249,9 +249,10 @@ For the unqueued briefs, the cycle squares and EPICS it runs `git ls-tree -r ori
 the main checkout and reads `sittings.json` and each plan with `git cat-file`, once per blob. A brief's mode,
 `Epic:`, `After:`, `Split from:` and cycle count are what the main checkout's `scripts/run-status.mjs` prints for
 it: its blobs, `README.md`'s first, piped into `node scripts/run-status.mjs --print /dev/null /dev/stdin` under
-`set -o pipefail`, once per blob shas and owner mtime. A brief whose print fails draws the facts it last printed, and one never
-read draws as a brief with no mode yet, noted `needs a decision pass`, with no count. A plan or
-registry that fails to read keeps its last text. Each is read again on the next poll.
+`set -o pipefail`, once per blob shas and owner mtime. A read that fails draws what it last gave, and is asked
+again on the next poll: a brief its last facts, a plan or the registry its last text, and a listing that fails or
+takes over five seconds the last listing, against what runs and queues now. A brief never read draws as one with no
+mode yet, noted `needs a decision pass`, with no count.
 Each sitting's plan and build cost is what `node scripts/plan-costs.mjs ~/.claude/token-ledger.jsonl` prints, a
 `plan` and a `build` object of `S<n>` keys, run in the main checkout once per ledger size and `origin/main` sha;
 when it fails or prints another shape, RECENT draws no plan cell, no plan total and no hand-run cost, and the spend
