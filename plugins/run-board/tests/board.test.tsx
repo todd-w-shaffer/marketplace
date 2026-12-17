@@ -3,8 +3,6 @@ import { expect, mock, test } from 'claude-code/testing'
 import {
   archivedClaims,
   laneRows,
-  afterSittings,
-  holdsEntry,
   clipLabel,
   epicCellsShown,
   epicColumns,
@@ -74,9 +72,9 @@ import {
   recordedEpics,
   shortDollars,
   sparkGlyphs,
-  sittingsOf,
 } from '../hooks/board'
 import { buildLoopOf } from '../hooks/build-loop'
+import { afterSittings, holdsEntry, sittingsOf } from '../hooks/queue-model'
 import { recentCandidates, recentOf, recentRows } from '../hooks/recent'
 import { briefKey } from '../hooks/run-name'
 import type { Deck, Ended, Run, SittingState } from '../types'
