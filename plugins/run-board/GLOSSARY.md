@@ -4,6 +4,8 @@ The board that shows what the sitting dispatcher is running, what waits, and wha
 
 ## Sitting state
 
+hooks/queue-model.ts decides these once a poll, and every card reads its answer.
+
 **Sitting state**:
 The one state a live sitting is in at a poll: running, held, stuck, waiting or unqueued. A sitting with none of these has shipped or is not on the board.
 _Avoid_: status (status.json's word for the dispatcher's record)
@@ -30,6 +32,12 @@ The stuck sitting, or the red deploy run, that a held sitting traces back to. A 
 
 **Waits**:
 Every sitting a sitting launches after: those on its brief's `After:` line, the `--after` run the dispatcher names, and the run holding it off shared paths.
+
+**Parent**:
+The one sitting a sitting hangs under: of those it waits on in its own tree, the one that sits deepest, which is the one to ship last. Each block is a tree of its own, under its root; everything else is in the queue's tree. A sitting at the top of a tree has none.
+
+**Ring**:
+Sittings that wait on each other in a circle, so none can launch. The first of them in queue order draws on top and the rest hang under it.
 
 ## Names
 

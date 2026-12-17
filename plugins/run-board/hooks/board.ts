@@ -2166,7 +2166,8 @@ const EPIC_STATE: Record<SittingState['state'], EpicState['kind']> = { running: 
  *
  * Which sittings are stuck and what holds each is `sittingsOf`'s answer. A
  * stuck sitting that is held is a hold under its root, never a root of its
- * own. The holds are `heldChain`'s tree, which the queue card draws.
+ * own, unless a cause names it as another's root. The holds are the model's
+ * tree under the root, in preorder, siblings by sitting; the queue card draws them.
  */
 export function blockedOf(input: {
   raw: RawStatus
@@ -2186,23 +2187,30 @@ export function blockedOf(input: {
   const { sittings, stuck, queued, slugOf, afterOf } = queueModel(input)
   const roots = new Map<string, string[]>()
   for (const s of stuck.keys()) if (sittings[s]?.state === 'stuck') roots.set(s, [])
-  for (const [s, { state, root }] of Object.entries(sittings)) {
-    if (state === 'running' || root === null || roots.has(s)) continue
-    roots.set(root, [...(roots.get(root) ?? []), s])
-  }
+  for (const [s, { state, root }] of Object.entries(sittings)) if (state === 'held' && root !== null) roots.set(root, [...(roots.get(root) ?? []), s])
 
   const blocks: Block[] = []
   for (const [root, members] of roots) {
     const info = stuck.get(root)
     const kind: BlockKind = info?.kind ?? 'deploy-red'
-    const holds: Held[] = heldChain(root, members, afterOf).map(h => ({
-      ...h,
-      slug: slugOf.get(h.sitting) ?? stuck.get(h.sitting)?.slug ?? '',
-      after: afterOf(h.sitting),
-      next: queued.get(h.sitting)?.next ?? MACHINE_NEXT,
-      // A brief nothing queues is Todd's to queue; a stuck sitting with no node stays the machine's.
-      isUnqueued: !queued.has(h.sitting) && !stuck.has(h.sitting),
-    }))
+    // A held sitting that is itself a root has no parent, so it draws as its own block alone.
+    const holdsUnder = (parent: string): Held[] =>
+      members
+        .filter(s => sittings[s]?.parent === parent)
+        .sort((a, b) => sittingNumber(a) - sittingNumber(b))
+        .flatMap(sitting => [
+          {
+            sitting,
+            parent,
+            slug: slugOf.get(sitting) ?? stuck.get(sitting)?.slug ?? '',
+            after: afterOf(sitting),
+            next: queued.get(sitting)?.next ?? MACHINE_NEXT,
+            // A brief nothing queues is Todd's to queue; a stuck sitting with no node stays the machine's.
+            isUnqueued: !queued.has(sitting) && !stuck.has(sitting),
+          },
+          ...holdsUnder(sitting),
+        ])
+    const holds = holdsUnder(root)
     const history = { plan: planOf(plans, root), launches: info === undefined || info.launches <= 0 ? null : info.launches }
     blocks.push({ ...blockFace(root, info, kind, holds, handoffs, deployStages), ...history, nodeNext: info?.nodeNext ?? null })
   }
@@ -2210,46 +2218,6 @@ export function blockedOf(input: {
   const drawn = new Set<string>()
   for (const b of blocks) for (const s of [b.sitting, ...b.holds.map(h => h.sitting)]) drawn.add(s)
   return { blocks, drawn, sittings }
-}
-
-/**
- * The chain a block holds as a tree under its root, in preorder, siblings by
- * sitting. A hold hangs under the sitting on its `After:` line that sits
- * deepest in the block, the root at depth 0, which is the one to ship last;
- * a hold that names none of the block hangs under the root. A hold its own
- * ring reaches again is not a candidate, so every hold lands once.
- */
-export function heldChain(root: string, members: readonly string[], afterOf: (s: string) => readonly string[]): { sitting: string; parent: string }[] {
-  const group = new Set(members)
-  const parent = new Map<string, string>()
-  const depth = new Map<string, number>([[root, 0]])
-  const depthOf = (s: string, seen: Set<string>): number | null => {
-    const known = depth.get(s)
-    if (known !== undefined) return known
-    if (seen.has(s)) return null
-    seen.add(s)
-    let best = root
-    let d = 0
-    for (const a of afterOf(s)) {
-      if (a === s || !(a === root || group.has(a))) continue
-      const ad = depthOf(a, seen)
-      if (ad !== null && ad > d) [best, d] = [a, ad]
-    }
-    seen.delete(s)
-    parent.set(s, best)
-    depth.set(s, d + 1)
-    return d + 1
-  }
-  for (const s of members) depthOf(s, new Set())
-  const out: { sitting: string; parent: string }[] = []
-  const walk = (p: string) => {
-    for (const s of members.filter(m => parent.get(m) === p).sort((a, b) => sittingNumber(a) - sittingNumber(b))) {
-      out.push({ sitting: s, parent: p })
-      walk(s)
-    }
-  }
-  walk(root)
-  return out
 }
 
 // What each stop of `docs/briefs/rules/autopilot.md` § "Stop only for these"

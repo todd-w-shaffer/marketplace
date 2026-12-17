@@ -124,12 +124,16 @@ export type Stage = 'savor' | 'cycles' | 'push' | 'staging' | 'prod'
  * A live sitting's one state at a poll, as GLOSSARY.md names them. `root` is
  * the stuck sitting, or `run N` for a red deploy no stuck sitting names, that
  * a held sitting traces back to; a stuck sitting nothing holds is its own
- * root; any other state has none. `waits` is every sitting it launches after.
+ * root; any other state has none. `waits` is every sitting it launches after,
+ * `pathsPeer` among them: the run that holds it off shared paths, or null.
+ * `parent` is the one sitting it hangs under, or null at the top of a tree.
  */
 export type SittingState = {
   state: 'running' | 'held' | 'stuck' | 'waiting' | 'unqueued'
   root: string | null
   waits: string[]
+  pathsPeer: string | null
+  parent: string | null
 }
 
 /** A stage on a block's pipeline strip: done, where the run broke, still to come, or skipped (no step 0). */

@@ -73,7 +73,7 @@ type QueueInput = {
  * outranks held, held outranks stuck, stuck outranks waiting, and waiting
  * outranks unqueued. A sitting holds through a dispatcher cause that names a
  * root, else through a stuck or held sitting it waits on; a paths hold is a
- * wait on the run that holds it, never a hold.
+ * wait on the run that holds it, never a hold. `parentsOf` gives each parent.
  */
 export const sittingsOf = (input: QueueInput): Record<string, SittingState> => queueModel(input).sittings
 
@@ -171,19 +171,72 @@ export function queueModel(input: QueueInput): {
   const candidates = [...new Set([...queued.keys(), ...onMain.keys(), ...stuck.keys()])].filter(s => !running.has(s))
   for (const s of candidates) heldBy(s, new Set())
   const sittings: Record<string, SittingState> = {}
-  const waitsOfSitting = (s: string): string[] => {
+  const waitsOfSitting = (s: string): Pick<SittingState, 'waits' | 'pathsPeer' | 'parent'> => {
     const q = queued.get(s)
     const peer = q === undefined ? null : pathsPeer(q)
     const waits = afterOf(s)
-    return peer === null || waits.includes(peer) ? waits : [...waits, peer]
+    return { waits: peer === null || waits.includes(peer) ? waits : [...waits, peer], pathsPeer: peer, parent: null }
   }
-  for (const s of running) sittings[s] = { state: 'running', root: null, waits: waitsOfSitting(s) }
+  for (const s of running) sittings[s] = { state: 'running', root: null, ...waitsOfSitting(s) }
   for (const s of candidates) {
     const root = held.get(s) ?? null
-    const q = queued.get(s)
-    const waits = waitsOfSitting(s)
-    const state: SittingState['state'] = root !== null ? 'held' : stuck.has(s) ? 'stuck' : q !== undefined ? 'waiting' : 'unqueued'
-    sittings[s] = { state, root: state === 'stuck' ? s : root, waits }
+    const state: SittingState['state'] = root !== null ? 'held' : stuck.has(s) ? 'stuck' : queued.has(s) ? 'waiting' : 'unqueued'
+    sittings[s] = { state, root: state === 'stuck' ? s : root, ...waitsOfSitting(s) }
   }
+  const entryOf = (s: string): number => queued.get(s)?.entry ?? Number.MAX_SAFE_INTEGER
+  const order = [...candidates].sort((a, b) => entryOf(a) - entryOf(b) || sittingNumber(a) - sittingNumber(b) || a.localeCompare(b))
+  for (const [s, parent] of parentsOf(sittings, order, afterOf)) if (sittings[s] !== undefined) sittings[s].parent = parent
   return { sittings, stuck, queued, slugOf, afterOf }
+}
+
+/**
+ * The sitting each one hangs under; a sitting at the top of a tree is absent.
+ * Each block is a tree under its root, and every other live sitting is in the
+ * queue's tree, whose tops are the running sittings and those that wait on
+ * nothing in it. A sitting hangs under the one it waits on that sits deepest
+ * in its own tree, which is the one to ship last; a held one that waits on
+ * none hangs under its root. One held off a running run's paths hangs under
+ * that run: the dispatcher checks `After:` waits before paths, so it has no
+ * other wait left.
+ *
+ * Sittings that wait on each other in a ring hang under the first of them in
+ * `order`, which hangs where a sitting with no wait does.
+ */
+function parentsOf(sittings: Readonly<Record<string, SittingState>>, order: readonly string[], afterOf: (s: string) => readonly string[]): Map<string, string> {
+  const roots = new Set(Object.values(sittings).map(k => k.root))
+  const isRunning = (s: string): boolean => sittings[s]?.state === 'running'
+  // A tree by its block's root, null for the queue's, undefined for a sitting off the board.
+  const treeOf = (s: string): string | null | undefined => (isRunning(s) ? null : roots.has(s) ? s : sittings[s]?.root)
+  const parent = new Map<string, string>()
+  const depth = new Map<string, number>()
+  const hang = (s: string, p: string | null): void => void (p === null ? parent.delete(s) : parent.set(s, p))
+  const depthOf = (s: string, seen: Set<string>): number => {
+    const known = depth.get(s)
+    if (known !== undefined) return known
+    if (isRunning(s) || roots.has(s)) return 0
+    const tree = treeOf(s) ?? null
+    const peer = sittings[s]?.pathsPeer ?? null
+    let best = tree
+    let d = tree === null ? 0 : 1
+    // A ring came back to `s`, which counts as if it waited on nothing.
+    if (seen.has(s)) return d
+    seen.add(s)
+    if (tree === null && peer !== null && isRunning(peer)) [best, d] = [peer, 1]
+    else
+      for (const w of afterOf(s)) {
+        if (w === s || treeOf(w) !== tree) continue
+        const wd = depthOf(w, seen) + 1
+        if (wd > d) [best, d] = [w, wd]
+      }
+    hang(s, best)
+    depth.set(s, d)
+    return d
+  }
+  for (const s of order) depthOf(s, new Set())
+  for (const s of order) {
+    const above = new Set<string>()
+    for (let p = parent.get(s); p !== undefined && !above.has(p); p = parent.get(p)) above.add(p)
+    if (above.has(s)) hang(s, treeOf(s) ?? null)
+  }
+  return parent
 }
