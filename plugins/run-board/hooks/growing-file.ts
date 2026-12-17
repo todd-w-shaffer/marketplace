@@ -8,7 +8,7 @@ export type FilePort = {
 }
 
 // How much one read takes: `$.fs.read` answers at most 4 MiB.
-export const CHUNK_BYTES = 3 * 1024 * 1024
+const CHUNK_BYTES = 3 * 1024 * 1024
 
 const NEWLINE = 10
 
@@ -22,7 +22,7 @@ function joined(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out
 }
 
-export type GrowingFile<S> = {
+type GrowingFile<S> = {
   /**
    * What the file's complete lines fold to, reading only the bytes it gained
    * since the last read under `key`. Null when a read fails or the file ends

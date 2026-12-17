@@ -28,7 +28,9 @@ import {
   outcomeDetail,
   phaseGlyphs,
   phaseFill,
-  LOG_MARKS,
+  emptyLogMarks,
+  logMarksAfter,
+  logMarksText,
   logEventsOf,
   phaseLine,
   phaseName,
@@ -596,13 +598,13 @@ test('logEventsOf reads tool calls, their inputs, nesting, task events and resul
   ])
 })
 
-test("LOG_MARKS reads a Skill call's name and args from a real log line", async () => {
+test("the log's marks hold a Skill call's name and args, from a real log line", async () => {
   // `grep -o` resumes after each match, as a global JS match does: an earlier mark must not take the skill's name.
   const line = '{"type":"tool_use","id":"R1","name":"Skill","input":{"skill":"code-review","args":"low abc..def"}}'
-  const found = [...line.matchAll(new RegExp(LOG_MARKS, 'g'))].map(m => m[0])
-  expect(found).toEqual(['"type":"tool_use","id":"R1","name":"Skill"', '"skill":"code-review","args":"low abc..def'])
+  const found = logMarksAfter(emptyLogMarks(), line).marks
+  expect(found).toEqual(['1:"type":"tool_use","id":"R1","name":"Skill"', '1:"skill":"code-review","args":"low abc..def'])
   const bare = '{"type":"tool_use","id":"S1","name":"Skill","input":{"skill":"simplify"}}'
-  const events = logEventsOf([...bare.matchAll(new RegExp(LOG_MARKS, 'g'))].map(m => `1:${m[0]}`).join('\n'))
+  const events = logEventsOf(logMarksText(logMarksAfter(emptyLogMarks(), bare)))
   expect(events).toEqual([{ kind: 'use', id: 'S1', name: 'Skill', detail: '', skill: 'simplify', args: '', nested: false }])
 })
 
@@ -2748,8 +2750,7 @@ test('one poll counts every brief, reads epics from sittings.json and the plan, 
   on('command.register', () => ({ value: { command: 'board' } }))
   on('ui.status', () => ({ value: undefined }))
   const status = JSON.stringify({ ...DEFAULT_STATUS, dispatcher: 1, running: [], queued: [{ entry: 1, brief: `${BRIEFS}s694-system-catalogue.md`, lane: '', reason: 'a free slot', cause: null }], finished: [] })
-  // Shorter than PLAN_LEDGER, which an earlier poll read, so this poll reads the ledger again from its start.
-  // At -0500 its one commit falls at 22:00 the day before.
+  // At -0500 the ledger's one commit falls at 22:00 the day before.
   const ledger = `${JSON.stringify({ kind: 'commit', ts: '2026-10-31T03:00:00Z', cost: { usd: 5 } })}\n`
   const files = { [`${LOGS}/status.json`]: status, [LEDGER_PATH]: ledger }
   on('fs.read', (_: unknown, e: { path: string; as?: string; offset?: number; length?: number }) => readOf(files, e))

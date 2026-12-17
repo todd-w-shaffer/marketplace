@@ -498,7 +498,7 @@ export function phaseGlyphs(state: PhaseState, width: number, fill = 0): string 
 // end, with the tool call it belongs to; a task's type; a tool result; and
 // the agent a nested event belongs to. Each match stops at a quote, so a mark
 // never runs into the large fields that follow.
-export const LOG_MARKS = [
+const LOG_MARKS = [
   '"type":"tool_use","id":"[^"]+","name":"[^"]+"',
   '"input":\\{"(command|description|file_path)":"[^"]{0,80}',
   '"skill":"[^"]+"(,"args":"[^"]{0,24})?',
@@ -510,7 +510,7 @@ export const LOG_MARKS = [
 
 // How many of the newest marks the board reads. A phase's opener sits within
 // a few thousand marks of the end, and the output stays under the 4 MiB cap.
-export const LOG_MARK_LINES = 8000
+const LOG_MARK_LINES = 8000
 
 /**
  * A run log's marks as read so far: how many `lines` they were read from, and

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { emptyLogMarks, ledgerSpends, LOG_MARK_LINES, LOG_MARKS, logMarksAfter, logMarksText } from '../hooks/board'
-import { CHUNK_BYTES, growingFile } from '../hooks/growing-file'
+import { emptyLogMarks, ledgerSpends, logMarksAfter, logMarksText } from '../hooks/board'
+import { growingFile } from '../hooks/growing-file'
 import type { FilePort } from '../hooks/growing-file'
 import type { Spend } from '../hooks/board'
 
@@ -9,6 +9,10 @@ import type { Spend } from '../hooks/board'
 // grows, replaces or fails.
 
 const PATH = '/log'
+// The most one read takes.
+const CHUNK_BYTES = 3 * 1024 * 1024
+// How many marks a log keeps.
+const LOG_MARK_LINES = 8000
 
 /** A port over one file's `text`, counting the reads of its bytes; a test replaces an operation to fail it. */
 function memoryFile(text = '') {
@@ -134,8 +138,16 @@ test('a log read in parts yields the marks grep -noE prints over the whole log, 
     '{"type":"tool_use","id":"R1","name":"Skill","input":{"skill":"code-review","args":"low abc..def"}}',
   ]
   const text = lines.join('\n') + '\n'
-  // What `grep -noE LOG_MARKS` prints: each match on its own line, after its 1-based line number.
-  const grep = lines.flatMap((line, i) => [...line.matchAll(new RegExp(LOG_MARKS, 'g'))].map(m => `${i + 1}:${m[0]}`)).join('\n')
+  // What `grep -noE` prints: each match on its own line, after its 1-based line number.
+  const grep = [
+    '1:"type":"tool_use","id":"T1","name":"Bash"',
+    '1:"input":{"command":"npm run check',
+    '2:"tool_use_id":"T1","type":"tool_result"',
+    '3:"subtype":"task_started","task_id":"K1","tool_use_id":"A1"',
+    '3:"task_type":"local_agent"',
+    '5:"type":"tool_use","id":"R1","name":"Skill"',
+    '5:"skill":"code-review","args":"low abc..def',
+  ].join('\n')
   for (let cut = 0; cut <= text.length; cut++) {
     const { file, port, write } = memoryFile(text.slice(0, cut))
     const log = marksReader()
