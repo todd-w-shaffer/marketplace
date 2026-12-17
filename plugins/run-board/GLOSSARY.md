@@ -82,6 +82,26 @@ The file a run's stop writes for the person or split that answers it, `handoff/<
 **Run store**:
 The one reader of run records, for running and ended runs alike. It owns freshness, the print fallback, newer records, and what it keeps between polls, and reads through a port of three operations: list a directory, read a file, run `--print`.
 
+## What main holds
+
+hooks/brief-store.ts reads these from `origin/main` as the main checkout last fetched it.
+
+**Listing**:
+What `git ls-tree` names under docs/briefs/ and docs/plans/ on `origin/main`, each file with its blob. Everything else here is read from the blobs it names.
+
+**Brief facts**:
+What `--print` prints for a brief's text: its mode, epic, waits, what it was split from and its cycle count. The board never parses a brief itself.
+_Avoid_: header (the facts without the cycle count)
+
+**Claims registry**:
+docs/briefs/sittings.json. An archived claim's record gives the epic its sitting shipped on, what it was split from and when it was archived.
+
+**Unread**:
+A brief whose facts have never been read. It draws as one with no mode, epic, waits or cycle count.
+
+**Brief store**:
+The one reader of what main holds. It owns which blobs are read, how often, what a failed read draws, and what it keeps between polls, and reads through a port of three operations: list main, read a blob, print a brief's facts from its blobs.
+
 ## Build loop
 
 hooks/build-loop.ts holds these. The loop is scripts/pageloop.sh in the shootsfilm repo.

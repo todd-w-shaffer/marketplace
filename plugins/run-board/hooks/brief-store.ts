@@ -1,6 +1,7 @@
 import type { Deck, DeckMode } from '../types'
-import { obj } from './board'
+import { obj, recordRead } from './board'
 import type { RunRecord } from './board'
+import { cachedRead, prune } from './kept-reads'
 import { afterSittings, sittingNumber } from './queue-model'
 import { briefKey, sittingOf } from './run-name'
 
@@ -261,5 +262,125 @@ export function briefsRead(
     recordedEpics: recordedEpics(claims),
     archivedClaims: archivedClaims(claims),
     planTitles,
+  }
+}
+
+/**
+ * What the brief store reads through: `git` and `--print` in the main
+ * checkout. The engine adapter in register.tsx wraps `$.process`; tests use
+ * one held in memory.
+ */
+export type BriefPort = {
+  /** What `git ls-tree -r origin/main docs/briefs/ docs/plans/` prints, or undefined when it exits non-zero. */
+  list(): Promise<string | undefined>
+  /** A blob's text, or undefined when it cannot be read. */
+  blob(sha: string): Promise<string | undefined>
+  /**
+   * What `run-status.mjs --print` prints for a brief made of `shas`' texts,
+   * piped in with a newline between them and no progress file, or undefined
+   * when it, or the read of any blob, fails.
+   */
+  print(shas: readonly string[]): Promise<string | undefined>
+}
+
+/** What one poll asks the brief store for. */
+export type BriefsQuery = {
+  /** `run-status.mjs`'s mtime in the main checkout, or null when it has none, and then nothing prints. */
+  ownerMs: number | null
+  /** The briefs status.json runs, by path. */
+  running: readonly string[]
+  /** The briefs status.json queues, by path. */
+  queued: readonly string[]
+}
+
+/**
+ * The brief store: what `origin/main` holds of briefs, plans and the claims
+ * registry, read through a `BriefPort`. It owns which blobs are read, how
+ * often, and what a failed read draws.
+ */
+export function briefStore(): { read(port: BriefPort, q: BriefsQuery): Promise<BriefsRead> } {
+  // Plan and registry texts by blob id; a blob's text never changes. Pruned each poll to
+  // the blobs the listing still names.
+  let blobCache = new Map<string, string>()
+
+  // Each running brief's cycle count and `Epic:` value by its key, kept after
+  // the archive moves the brief off docs/briefs/, so the bar keeps its length
+  // and the epics card its sitting to the end.
+  const cyclesCache = new Map<string, { cycles?: number; epic?: string }>()
+
+  // The last listing's cycles, epics, recorded epics, archived sittings and plan titles, which a
+  // poll whose listing fails draws again.
+  let lastRead: Pick<BriefsRead, 'cycles' | 'epics' | 'recordedEpics' | 'archivedClaims' | 'planTitles'> = {
+    cycles: {},
+    epics: {},
+    recordedEpics: {},
+    archivedClaims: [],
+    planTitles: {},
+  }
+
+  // Each brief key's facts, under the blob shas and the owner's mtime they were printed for.
+  const factsCache = new Map<string, { key: string; value: BriefFacts }>()
+  // The fact reads in flight, by key, so an overlapping poll awaits them.
+  const factsInFlight = new Map<string, Promise<BriefFacts | null>>()
+
+  /** The text of `sha`, read once per blob; null when it could not be read, and the next poll asks again. */
+  async function blobText(port: BriefPort, sha: string, next: Map<string, string>): Promise<string | null> {
+    const text = blobCache.get(sha) ?? next.get(sha) ?? (await port.blob(sha))
+    if (text === undefined) return null
+    next.set(sha, text)
+    return text
+  }
+
+  /**
+   * A brief's facts from its blobs, its `README.md`'s first, once per blob
+   * shas and owner mtime. A print that fails, or prints a record with no
+   * mode, is not kept, and the next poll reads it again.
+   */
+  function printedFacts(port: BriefPort, key: string, shas: readonly string[], ownerMs: number | null): Promise<BriefFacts | null> {
+    if (ownerMs === null) return Promise.resolve(null)
+    return cachedRead(factsCache, factsInFlight, key, JSON.stringify([...shas, ownerMs]), async () => {
+      const out = await port.print(shas)
+      const printed = out === undefined ? null : recordRead(out)
+      return printed?.kind === 'record' ? briefFacts(printed.record) : null
+    })
+  }
+
+  return {
+    async read(port, q) {
+      const keys = q.running.map(briefKey)
+      const ls = await port.list()
+      if (ls === undefined) return { onDeck: [], afters: {}, splits: {}, ...lastRead }
+      const blobs = lsTreeBlobs(ls)
+      const next = new Map<string, string>()
+      const texts = new Map(await Promise.all(briefsBlobs(blobs).map(async sha => [sha, await blobText(port, sha, next)] as const)))
+      blobCache = next
+      const listed = cycleBlobMap(blobs)
+      const briefKeys = cycleKeys(briefFiles(blobs), q.running)
+      const facts = new Map<string, BriefFacts>()
+      for (const k of briefKeys) {
+        const shas = listed.get(k) ?? []
+        if (shas.length === 0) continue
+        const read = await printedFacts(port, k, shas, q.ownerMs)
+        if (read !== null) facts.set(k, read)
+      }
+      prune(factsCache, briefKeys)
+      const read = briefsRead(blobs, k => facts.get(k), sha => texts.get(sha) ?? null, q.running, q.queued)
+      for (const k of [...cyclesCache.keys()]) if (!keys.includes(k)) cyclesCache.delete(k)
+      for (const k of keys) {
+        const kept = { ...cyclesCache.get(k) }
+        if (Object.hasOwn(read.cycles, k)) kept.cycles = read.cycles[k]
+        // A listed brief whose facts could not be read keeps no count.
+        else if (listed.has(k)) delete kept.cycles
+        else if (kept.cycles !== undefined) read.cycles[k] = kept.cycles
+        if (Object.hasOwn(read.epics, k)) kept.epic = read.epics[k]
+        // A listed brief whose facts read with no `Epic:` line names no epic.
+        else if (facts.has(k)) delete kept.epic
+        else if (kept.epic !== undefined) read.epics[k] = kept.epic
+        cyclesCache.set(k, kept)
+      }
+      const { cycles, epics, recordedEpics, archivedClaims, planTitles } = read
+      lastRead = { cycles, epics, recordedEpics, archivedClaims, planTitles }
+      return read
+    },
   }
 }

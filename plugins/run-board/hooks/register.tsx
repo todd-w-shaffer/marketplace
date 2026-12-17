@@ -53,7 +53,6 @@ import {
   noticeBoard,
   NO_SOURCES,
   RECORD_NEWER,
-  recordRead,
   STATUS_NEWER,
   statusRead,
   lanesOf,
@@ -71,12 +70,13 @@ import {
 } from './board'
 import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
-import { briefFacts, briefFiles, briefsBlobs, briefsRead, cycleBlobMap, cycleKeys, lsTreeBlobs } from './brief-store'
-import type { BriefFacts, BriefsRead } from './brief-store'
+import { briefStore } from './brief-store'
+import type { BriefPort, BriefsRead } from './brief-store'
+import { cachedRead } from './kept-reads'
 import { recentRows } from './recent'
-import { cachedRead, prune, runStore } from './run-store'
+import { runStore } from './run-store'
 import type { RunPort } from './run-store'
-import { briefKey, runName } from './run-name'
+import { runName } from './run-name'
 import type { Action, CellTone, Ending, LoopFile, RawStatus, Sources, Spend, TimelineCell } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
@@ -692,133 +692,31 @@ async function readDeployStages(
   return { stages: out, live }
 }
 
-// Brief texts by blob id; a blob's text never changes. Pruned each poll to
-// the blobs the listing still names.
-let blobCache = new Map<string, string>()
+// What `origin/main` holds, and what is kept of it between polls.
+const briefs = briefStore()
 
-/** The text of `sha` in the checkout at `cwd`, read once per blob; null when it could not be read. */
-async function blobText($: EngineInterface, cwd: string, sha: string, next: Map<string, string>): Promise<string | null> {
-  const known = blobCache.get(sha) ?? next.get(sha)
-  if (known !== undefined) {
-    next.set(sha, known)
-    return known
+/** The brief store's engine adapter: `git` and a piped `--print`, run in the main checkout. */
+function briefPort($: EngineInterface, main: string): BriefPort {
+  return {
+    list: () =>
+      $.process
+        .run(['git', 'ls-tree', '-r', 'origin/main', 'docs/briefs/', 'docs/plans/'], { cwd: main, timeoutMs: 5000 })
+        .then(r => (r.exitCode === 0 ? r.stdout : undefined)),
+    blob: sha =>
+      $.process
+        .run(['git', 'cat-file', 'blob', sha], { cwd: main, timeoutMs: 5000 })
+        .then(r => (r.exitCode === 0 ? r.stdout : undefined))
+        .catch(() => undefined),
+    print: shas => {
+      // Under `pipefail`, each `git cat-file` joined by `&&`, so a blob that fails to read fails the print.
+      const cats = shas.map((_, i) => `git cat-file blob "\${${i + 2}}"`).join(' && echo && ')
+      const script = `set -o pipefail; { ${cats}; } | node "$1" --print /dev/null /dev/stdin`
+      return $.process
+        .run(['sh', '-c', script, 'sh', `${main}/scripts/run-status.mjs`, ...shas], { cwd: main, timeoutMs: 10000 })
+        .then(r => (r.exitCode === 0 ? r.stdout : undefined))
+        .catch(() => undefined)
+    },
   }
-  // A failed read is not kept, so the next poll asks for the blob again. A run
-  // that throws is a failed read, so one blob does not cost the poll the rest.
-  const blob = await $.process.run(['git', 'cat-file', 'blob', sha], { cwd, timeoutMs: 5000 }).catch(() => ({ exitCode: 1, stdout: '' }))
-  if (blob.exitCode !== 0) return null
-  next.set(sha, blob.stdout)
-  return blob.stdout
-}
-
-// Each running brief's cycle count and `Epic:` value by its key, kept after
-// the archive moves the brief off docs/briefs/, so the bar keeps its length
-// and the epics card its sitting to the end.
-const cyclesCache = new Map<string, { cycles?: number; epic?: string }>()
-
-// The last listing's cycles, epics, recorded epics, archived sittings and plan titles, which a
-// poll whose listing fails draws again.
-let lastRead: Pick<BriefsRead, 'cycles' | 'epics' | 'recordedEpics' | 'archivedClaims' | 'planTitles'> = {
-  cycles: {},
-  epics: {},
-  recordedEpics: {},
-  archivedClaims: [],
-  planTitles: {},
-}
-
-// Each brief key's facts, under the blob shas and the owner's mtime they were printed for.
-const factsCache = new Map<string, { key: string; value: BriefFacts }>()
-// The fact reads in flight, by key, so an overlapping poll awaits them.
-const factsInFlight = new Map<string, Promise<BriefFacts | null>>()
-
-/**
- * A brief's facts from its `origin/main` blobs, `README.md`'s first, piped
- * into `node <main>/scripts/run-status.mjs --print /dev/null /dev/stdin`
- * under `set -o pipefail`, each `git cat-file` joined by `&&`, so a blob that
- * fails to read fails the read. Once per blob shas and owner mtime. A read
- * that exits non-zero, whatever its stdout, rejects, or prints a record with
- * no mode is not kept, and the next poll reads it again.
- */
-function printedFacts($: EngineInterface, main: string, briefKey: string, shas: readonly string[], ownerMs: number | null): Promise<BriefFacts | null> {
-  const cats = shas.map((_, i) => `git cat-file blob "\${${i + 2}}"`).join(' && echo && ')
-  const script = `set -o pipefail; { ${cats}; } | node "$1" --print /dev/null /dev/stdin`
-  if (ownerMs === null) return Promise.resolve(null)
-  return cachedRead(factsCache, factsInFlight, briefKey, JSON.stringify([...shas, ownerMs]), async () => {
-    const r = await $.process.run(['sh', '-c', script, 'sh', `${main}/scripts/run-status.mjs`, ...shas], { cwd: main, timeoutMs: 10000 })
-    const printed = r.exitCode === 0 ? recordRead(r.stdout) : null
-    return printed?.kind === 'record' ? briefFacts(printed.record) : null
-  })
-}
-
-/**
- * The unqueued briefs, each brief's cycle count and epic, the epics
- * `sittings.json` records, and each plan's epic titles, from one
- * `git ls-tree -r origin/main docs/briefs/ docs/plans/` in the checkout.
- * Each brief's facts are what `printedFacts` prints, one brief after
- * another, and each plan and the registry is read at once. A running brief
- * that has left the listing, or whose facts could not be read, reads its
- * cycles and epic from `cyclesCache`. A failed listing reads no deck and
- * gives the last listing's cycles, epics, recorded epics, archived sittings
- * and plan titles.
- */
-async function readBriefs($: EngineInterface, cwd: string, ownerMs: number | null, raw: RawStatus): Promise<BriefsRead> {
-  const running = raw.running.map(r => r.brief)
-  const keys = running.map(briefKey)
-  const ls = await $.process.run(['git', 'ls-tree', '-r', 'origin/main', 'docs/briefs/', 'docs/plans/'], { cwd, timeoutMs: 5000 })
-  if (ls.exitCode !== 0) {
-    const read: BriefsRead = {
-      onDeck: [],
-      cycles: { ...lastRead.cycles },
-      afters: {},
-      splits: {},
-      epics: { ...lastRead.epics },
-      recordedEpics: lastRead.recordedEpics,
-      archivedClaims: lastRead.archivedClaims,
-      planTitles: lastRead.planTitles,
-    }
-    for (const k of keys) {
-      const kept = cyclesCache.get(k)
-      if (kept?.cycles !== undefined) read.cycles[k] = kept.cycles
-      if (kept?.epic !== undefined) read.epics[k] = kept.epic
-    }
-    return read
-  }
-  const blobs = lsTreeBlobs(ls.stdout)
-  const next = new Map<string, string>()
-  const texts = new Map(await Promise.all(briefsBlobs(blobs).map(async sha => [sha, await blobText($, cwd, sha, next)] as const)))
-  blobCache = next
-  const listed = cycleBlobMap(blobs)
-  const briefKeys = cycleKeys(briefFiles(blobs), running)
-  const facts = new Map<string, BriefFacts>()
-  for (const k of briefKeys) {
-    const shas = listed.get(k) ?? []
-    if (shas.length === 0) continue
-    const read = await printedFacts($, cwd, k, shas, ownerMs)
-    if (read !== null) facts.set(k, read)
-  }
-  prune(factsCache, briefKeys)
-  const read = briefsRead(blobs, k => facts.get(k), sha => texts.get(sha) ?? null, running, raw.queued.map(r => r.brief))
-  for (const k of [...cyclesCache.keys()]) if (!keys.includes(k)) cyclesCache.delete(k)
-  for (const k of keys) {
-    const kept = { ...cyclesCache.get(k) }
-    if (Object.hasOwn(read.cycles, k)) kept.cycles = read.cycles[k]
-    // A failed blob read keeps no entry, so the next poll reads the blob again.
-    else if (listed.has(k)) delete kept.cycles
-    else if (kept.cycles !== undefined) read.cycles[k] = kept.cycles
-    if (Object.hasOwn(read.epics, k)) kept.epic = read.epics[k]
-    // A listed brief whose facts read with no `Epic:` line names no epic.
-    else if (facts.has(k)) delete kept.epic
-    else if (kept.epic !== undefined) read.epics[k] = kept.epic
-    cyclesCache.set(k, kept)
-  }
-  lastRead = {
-    cycles: read.cycles,
-    epics: read.epics,
-    recordedEpics: read.recordedEpics,
-    archivedClaims: read.archivedClaims,
-    planTitles: read.planTitles,
-  }
-  return read
 }
 
 // Finished entries already seen; null until the first read, which only
@@ -854,7 +752,11 @@ async function poll($: EngineInterface): Promise<void> {
   const ownerMs = await mtimeOf(ls, `${sources.main}/scripts`, 'run-status.mjs')
   const loop = await readLoop($, sources.archloopLogDir).catch(() => null)
   const buildLoop = await readBuildLoop($, ls, sources).catch(() => null)
-  const { onDeck, cycles, afters, splits, epics, recordedEpics, archivedClaims, planTitles } = await readBriefs($, sources.main, ownerMs, raw).catch(
+  const { onDeck, cycles, afters, splits, epics, recordedEpics, archivedClaims, planTitles } = await briefs.read(briefPort($, sources.main), {
+    ownerMs,
+    running: raw.running.map(r => r.brief),
+    queued: raw.queued.map(r => r.brief),
+  }).catch(
     (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archivedClaims: [], planTitles: {} }),
   )
 
