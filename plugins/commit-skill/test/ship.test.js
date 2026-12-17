@@ -81,7 +81,7 @@ test('an open ship is this session\'s on this branch only, until it closes', (t)
 
 test('opening and closing one repo\'s ship keeps every other repo\'s marker', (t) => {
   const { repo, markers, file, files } = setup(t);
-  const old = { base: 'abc', branch: 'b', session: 'sX', ts: '2026-09-23T12:44:09.616Z' };
+  const old = { base: 'abc', branch: 'b', session: 'sX', ts: new Date().toISOString() };
   fs.writeFileSync(markers, JSON.stringify({ '/elsewhere': old }));
   ship.shipOf(repo, 's1', 'main').begin(ship.findTarget('main', false, repo));
   assert.equal(files().length, 1);
@@ -206,7 +206,7 @@ for (const [name, session, branch] of OTHERS) {
 
   test(`${name}'s ship from the markers file is never read, changed or closed`, (t) => {
     const { repo, markers, file } = setup(t);
-    const theirs = { ref: 'origin/main', base: 'b1', branch: 'main', session: 's1', ts: '2026-12-17T18:00:00.000Z', pushed: ['c1'] };
+    const theirs = { ref: 'origin/main', base: 'b1', branch: 'main', session: 's1', ts: new Date().toISOString(), pushed: ['c1'] };
     fs.writeFileSync(markers, JSON.stringify({ [repo]: theirs }));
     const b = ship.shipOf(repo, session, branch);
     assert.equal(b.marker(), null);
@@ -220,7 +220,7 @@ for (const [name, session, branch] of OTHERS) {
 test('a ship older code opened in the markers file takes a landing and closes', (t) => {
   const { repo, markers, file, files } = setup(t);
   const old = { base: 'abc', branch: 'b', session: 'sX', ts: '2026-09-23T12:44:09.616Z' };
-  const mine = { ref: 'origin/main', base: 'b0', branch: 'main', session: 's1', ts: '2026-12-17T18:00:00.000Z', pushed: [] };
+  const mine = { ref: 'origin/main', base: 'b0', branch: 'main', session: 's1', ts: new Date().toISOString(), pushed: [] };
   fs.writeFileSync(markers, JSON.stringify({ '/elsewhere': old, [repo]: mine }));
   const own = ship.shipOf(repo, 's1', 'main');
   assert.deepEqual(own.marker(), mine);
@@ -307,4 +307,36 @@ test('no ship, or one with no base and no landing, has no range', (t) => {
   own.begin(ship.findTarget('feature', false, repo)); // not published yet, so its target has no sha
   assert.equal(own.marker().base, null);
   assert.equal(own.range(), null, 'no base');
+});
+
+test('opening a ship drops those opened over 60 days ago, whoever\'s and wherever kept, and no others', (t) => {
+  const { sb, repo, markers, file, files } = setup(t);
+  const ago = (days) => new Date(Date.now() - days * 24 * 3600e3).toISOString();
+  const dir = path.join(sb.root, 'markers.d');
+  fs.mkdirSync(dir);
+  const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  put('old.json', JSON.stringify({ repo, session: 's8', branch: 'main', ts: ago(61), pushed: ['c1'] }));
+  put('young.json', JSON.stringify({ repo, session: 's9', branch: 'main', ts: ago(59), pushed: ['c1'] }));
+  put('undated.json', JSON.stringify({ repo, session: 's7', branch: 'main', pushed: [] }));
+  put('torn.json', '{ torn');
+  const young = { base: 'abc', branch: 'b', session: 'sX', ts: ago(59) };
+  const undated = { base: 'abc', branch: 'b', session: 'sY' };
+  fs.writeFileSync(markers, JSON.stringify({ '/old': { ...young, ts: ago(61) }, '/young': young, '/undated': undated }));
+
+  ship.shipOf(repo, undefined, 'main').begin(ship.findTarget('main', false, repo));
+  assert.equal(files().length, 4, 'no session opens no ship, and drops none');
+  const own = ship.shipOf(repo, 's1', 'main');
+  assert.ok(own.begin(ship.findTarget('main', false, repo)));
+  assert.equal(files().length, 4);
+  assert.ok(!files().includes('old.json'));
+  for (const name of ['young.json', 'undated.json', 'torn.json']) assert.ok(files().includes(name), name);
+  assert.deepEqual(file(), { '/young': young, '/undated': undated });
+});
+
+test('with nothing expired, opening a ship does not rewrite the markers file', (t) => {
+  const { repo, markers } = setup(t);
+  const text = '{"/elsewhere":{"session":"sX","branch":"b","ts":"' + new Date().toISOString() + '"}}';
+  fs.writeFileSync(markers, text);
+  ship.shipOf(repo, 's1', 'main').begin(ship.findTarget('main', false, repo));
+  assert.equal(fs.readFileSync(markers, 'utf8'), text);
 });

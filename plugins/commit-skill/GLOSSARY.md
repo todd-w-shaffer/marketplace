@@ -27,7 +27,7 @@ The one commit a ship makes itself: step 6's sync of the docs its push made stal
 _Avoid_: docs sync (the step, not the commit)
 
 **Open ship**:
-A ship of this session and branch whose first push has run and whose cost is not yet recorded. It stays open across a refused push and a rerun, and closes when the ledger records its cost. One checkout can hold several, each its owner's alone.
+A ship of this session and branch whose first push has run and whose cost is not yet recorded. It stays open across a refused push and a rerun, and closes when the ledger records its cost. One checkout can hold several, each its owner's alone. One whose session never finishes it is dropped 60 days after it opened, when any ship next opens.
 
 **Owner**:
 The session and branch, in one worktree, that a ship belongs to. Only its owner lands on it, prices it or closes it (`lib/ship.js`'s `shipOf`).

@@ -103,6 +103,26 @@ function writeObject(file, value) {
   }
 }
 
+/** How long a ship may stay open: one whose session never finishes it is dropped after this. */
+const OPEN_MS = 60 * 24 * 3600e3;
+
+/** Whether `marker`'s ship opened too long ago to keep. One with no readable time is kept. */
+function expired(marker) {
+  return Boolean(marker) && Date.now() - Date.parse(marker.ts) > OPEN_MS;
+}
+
+/** Drops every expired ship, whoever's, from the directory and from the markers file. */
+function dropExpired() {
+  let names = [];
+  try { names = fs.readdirSync(shipsDir()).filter((f) => f.endsWith('.json')); } catch { /* none yet */ }
+  for (const file of names.map((f) => path.join(shipsDir(), f))) {
+    if (expired(readObject(file))) try { fs.unlinkSync(file); } catch { /* the next ship tries again */ }
+  }
+  const old = readObject(markersFile()) || {};
+  const kept = Object.entries(old).filter(([, m]) => !expired(m));
+  if (kept.length < Object.keys(old).length) writeObject(markersFile(), Object.fromEntries(kept));
+}
+
 /** Every open ship in `repo`, whoever's: its file's marker, and the older one the markers file holds. */
 function markersIn(repo) {
   let names = [];
@@ -142,9 +162,11 @@ function shipOf(repo, session, branch, cwd = repo) {
   /**
    * Opens the ship to `target` (findTarget's), recorded: its base is the target's sha for now, and its pushed range
    * starts empty. Each landing then records itself (land). Answers the marker, or null when it was not written.
+   * Opening a ship also drops every one open too long.
    */
   function begin(target) {
     if (!session) return null;
+    dropExpired();
     const m = {
       repo,
       ref: target.ref,
