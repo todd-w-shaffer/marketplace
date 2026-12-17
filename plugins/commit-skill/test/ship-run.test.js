@@ -364,6 +364,62 @@ test('a rebased landing records git\'s pre-push sha as the base, and none of the
   assert.equal(sb.git(path.join(sb.root, 'teammate'), 'rev-parse', 'HEAD'), theirs);
 });
 
+/**
+ * A `git` first on PATH, as gitShim's, that commits `name` in the checkout, as another session would, at the first
+ * `when`: 'after-push', once the first push has finished and before the fetch that follows it, or 'in-push', once the
+ * push has landed and before it exits.
+ */
+function otherSession(sb, repo, gitShim, when, name = 'theirs.txt') {
+  const git = `'${REAL_GIT}' -C '${repo}'`;
+  const theirs = `echo x > '${repo}/${name}'; ${git} add ${name}; ${git} commit -q -m 'add ${name}'`;
+  const env = gitShim(when === 'in-push'
+    ? `if [ $n = 1 ]; then '${REAL_GIT}' "$@"; rc=$?; ${theirs}; exit $rc; fi`
+    : `if [ $n = 1 ]; then '${REAL_GIT}' "$@"; rc=$?; touch '${sb.root}/pushed'; exit $rc; fi`);
+  if (when === 'after-push') {
+    const shim = path.join(sb.root, 'shim', 'git');
+    const body = fs.readFileSync(shim, 'utf8');
+    fs.writeFileSync(shim, body.replace(/^exec /m,
+      () => `if [ "$sub" = fetch ] && [ -f '${sb.root}/pushed' ]; then rm '${sb.root}/pushed'; ${theirs}; fi\nexec `));
+  }
+  return env;
+}
+
+test('a commit another session makes after the push is not reported, recorded or diffed as landed', (t) => {
+  const { repo, sb, shipRun, commit, marker, remoteSha, gitShim } = setup(t);
+  const mine = commit('a.txt');
+  const r = shipRun([], { env: otherSession(sb, repo, gitShim, 'after-push') });
+  assert.notEqual(sb.git(repo, 'rev-parse', 'HEAD'), mine, 'the other session never committed');
+  assert.equal(remoteSha(), mine);
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [mine]);
+  assert.deepEqual(r.json.changed, [{ status: 'A', path: 'a.txt' }]);
+  assert.deepEqual(marker().pushed, [mine]);
+});
+
+test('a branch published while another session commits reports only what was published', (t) => {
+  const { repo, sb, shipRun, commit, marker, gitShim } = setup(t);
+  sb.git(repo, 'checkout', '-q', '-b', 'feature');
+  const mine = commit('a.txt');
+  const r = shipRun([], { env: otherSession(sb, repo, gitShim, 'after-push') });
+  assert.notEqual(sb.git(repo, 'rev-parse', 'HEAD'), mine, 'the other session never committed');
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [mine]);
+  assert.deepEqual(r.json.changed, [{ status: 'A', path: 'a.txt' }]);
+  assert.deepEqual(marker().pushed, [mine]);
+});
+
+test('a rerun diffs to the ship\'s last landed commit, not to one another session pushed since', (t) => {
+  const { repo, sb, shipRun, commit } = setup(t);
+  const mine = commit('a.txt');
+  assert.equal(shipRun().json.outcome, 'landed');
+  commit('theirs.txt');
+  sb.git(repo, 'push', '-q');
+  const r = shipRun();
+  assert.equal(r.json.outcome, 'landed', r.stdout);
+  assert.deepEqual(r.json.commits.map((c) => c.sha), [mine]);
+  assert.deepEqual(r.json.changed, [{ status: 'A', path: 'a.txt' }]);
+});
+
 test('a published branch records no base, and its own commits', (t) => {
   const { repo, sb, shipRun, commit, marker } = setup(t);
   sb.git(repo, 'checkout', '-q', '-b', 'feature');

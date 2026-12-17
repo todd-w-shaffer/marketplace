@@ -200,7 +200,9 @@ function pushOnce(t, s, env) {
 }
 
 /**
- * Pushes HEAD to the target until it lands or a rule stops it. Returns the report's push fields and `outcome`.
+ * Pushes HEAD to the target until it lands or a rule stops it. Returns the report's push fields and `outcome`, with
+ * `landed` the last commit that landed. Another session can commit in the same checkout at any moment, so the report
+ * ends at `landed`, never at HEAD.
  */
 function push(t, s, gitDir) {
   const retries = { rebase: 0, transport: 0 };
@@ -208,9 +210,9 @@ function push(t, s, gitDir) {
   const pushLines = [];
   let before = refSha(t.ref);
   const check = Boolean(s['push:checked'] || s['check:push']);
-  const stop = (outcome, extra) => {
+  const stop = (outcome, extra, landed = null) => {
     if (extra) output.push(extra);
-    return { outcome, retries, pushLines, output: output.join('\n'), before };
+    return { outcome, retries, pushLines, output: output.join('\n'), before, landed };
   };
 
   if (t.kind === 'default' && !s['push:checked'] && before && !isAncestor(t.ref, 'HEAD')) {
@@ -230,7 +232,7 @@ function push(t, s, gitDir) {
     if (isAncestor(head, t.ref)) {
       if (t.kind === 'new' && attempt.checked) git(['branch', `--set-upstream-to=${t.ref}`]);
       before = beforeOf(attempt.output, t, before);
-      return stop('landed');
+      return stop('landed', null, head);
     }
     if (attempt.checkFailed) return stop('refused');
     if (CONFLICT_LINE.test(attempt.output)) return stop('conflict');
@@ -266,10 +268,11 @@ function beforeOf(text, t, fallback) {
   return fallback;
 }
 
-function changedSince(before, t) {
+/** The files that changed from `before` to `landed`, a landing's last commit. */
+function changedSince(before, t, landed) {
   // A new branch diffs from where it left the remote's default branch.
-  let range = before ? `${before}..HEAD` : null;
-  if (!range && refSha(`${t.remote}/HEAD`)) range = `${t.remote}/HEAD...HEAD`;
+  let range = before ? `${before}..${landed}` : null;
+  if (!range && refSha(`${t.remote}/HEAD`)) range = `${t.remote}/HEAD...${landed}`;
   if (!range) return [];
   const out = gitOut(['diff', '--name-status', '--no-renames', range]);
   if (!out) return [];
@@ -346,12 +349,12 @@ function main() {
     // the newest-first list back to oldest first.
     if (!args.finish && ship.isRecorded(marker) && marker.pushed.length && isAncestor(head, t.ref)) {
       report = { ...base, before: marker.base, outcome: 'landed', commits: commitsOf(['--no-walk=unsorted', ...[...marker.pushed].reverse()]) };
-      report.changed = changedSince(marker.base, t);
+      report.changed = changedSince(marker.base, t, marker.pushed.at(-1));
     // An unrecorded ship, opened before ship-run recorded landings: its base to HEAD.
     } else if (!args.finish && marker && marker.base && base.before && marker.base !== base.before
         && isAncestor(marker.base, base.before) && isAncestor(head, t.ref)) {
       report = { ...base, before: marker.base, outcome: 'landed', commits: commitsOf([`${marker.base}..HEAD`]) };
-      report.changed = changedSince(marker.base, t);
+      report.changed = changedSince(marker.base, t, head);
     } else {
       report = { ...base, outcome: 'nothing-to-push' };
     }
@@ -363,9 +366,9 @@ function main() {
     report = { ...base, outcome: r.outcome, retries: r.retries, push_lines: r.pushLines };
     if (r.outcome === 'landed') {
       report.before = r.before;
-      report.commits = r.before ? commitsOf([`${r.before}..HEAD`])
-        : commitsOf(['HEAD', '--not', `--exclude=${t.ref}`, `--remotes=${t.remote}`]);
-      report.changed = changedSince(r.before, t);
+      report.commits = r.before ? commitsOf([`${r.before}..${r.landed}`])
+        : commitsOf([r.landed, '--not', `--exclude=${t.ref}`, `--remotes=${t.remote}`]);
+      report.changed = changedSince(r.before, t, r.landed);
       if (session && ship.openShip(root, session, branch)) ship.recordLanding(root, r.before, report.commits.map((c) => c.sha));
     } else {
       report.commits = pending;
