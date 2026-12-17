@@ -12,7 +12,7 @@ The remote-tracking ref a ship pushes to: the branch's upstream; with none, the 
 _Avoid_: ship ref, upstream (only one of the three cases)
 
 **Landing**:
-A push whose HEAD the fetch after it finds on the target. Only a landing counts; a push's exit code decides nothing.
+A push whose commit the fetch after it finds on the target: the commit the push sent, not the `HEAD` of a checkout another session may have committed in since. Only a landing counts; a push's exit code decides nothing.
 
 **Base**:
 The target's sha just before the ship's first landing, as git's own ref-update line for that push reports it. A ship that publishes its branch has none.

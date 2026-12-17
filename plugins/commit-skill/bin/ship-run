@@ -24,8 +24,10 @@
 //    defines it; otherwise `npm run check:push` when defined, then `git push`,
 //    with one `git pull --rebase` first when pushing straight to the default
 //    branch and the remote has moved.
-// 5. The outcome is the fetch: `landed` when the HEAD read as the push exits
-//    is an ancestor of the target. A failure is classified once, by git's and
+// 5. The outcome is the fetch: `landed` when the commit the push sent is an
+//    ancestor of the target: the one git's ref-update line names, else HEAD
+//    as read before the push, else as it exits. Another session's commit in
+//    the same checkout moves HEAD, not the outcome. A failure is classified once, by git's and
 //    the hook's own line shapes: push:checked's stopped rebase is `conflict`;
 //    a non-fast-forward rejection rebases once and pushes again only where a
 //    check reruns on the rebased commit, else `refused`; a transport line
@@ -223,16 +225,21 @@ function push(t, s, gitDir) {
   for (;;) {
     before = refSha(t.ref);
     const env = retries.transport ? bigBufferEnv() : process.env;
+    const sent = gitOut(['rev-parse', 'HEAD']);
     const attempt = pushOnce(t, s, env);
     const head = gitOut(['rev-parse', 'HEAD']);
     output.push(attempt.output);
     pushLines.push(...attempt.output.split('\n').filter((l) => REF_LINE.test(l)));
     const fetchFailed = fetch(t.remote);
     if (fetchFailed) return stop('transport', fetchFailed);
-    if (isAncestor(head, t.ref)) {
+    const update = refUpdate(attempt.output, t);
+    // HEAD is last: another session's commit can have moved it since the push read it. It decides alone only when
+    // push:checked rebased the branch and printed no ref-update line.
+    const landed = [update && update.after, sent, head].find((sha) => sha && isAncestor(sha, t.ref));
+    if (landed) {
       if (t.kind === 'new' && attempt.checked) git(['branch', `--set-upstream-to=${t.ref}`]);
-      before = beforeOf(attempt.output, t, before);
-      return stop('landed', null, head);
+      if (update) before = update.before;
+      return stop('landed', null, landed);
     }
     if (attempt.checkFailed) return stop('refused');
     if (CONFLICT_LINE.test(attempt.output)) return stop('conflict');
@@ -257,15 +264,20 @@ function push(t, s, gitDir) {
   }
 }
 
-/** The target's sha before the landing push, from git's ref-update line for the target, else as read before it. */
-function beforeOf(text, t, fallback) {
+/**
+ * The push's update of the target, from git's own ref-update line for it: `{before, after}`, the target's sha on each
+ * side. A published branch has no `before`, and its line names no `after`. Null when no line reports an update.
+ */
+function refUpdate(text, t) {
+  const commit = (sha) => gitOut(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
   for (const l of text.split('\n')) {
     if (!REF_LINE.test(l) || !l.trimEnd().endsWith(`-> ${t.branch}`)) continue;
-    if (/\[new branch\]/.test(l)) return null;
-    const m = /^ [ +] ([0-9a-f]+)\.\.\.?[0-9a-f]+ /.exec(l);
-    if (m) return gitOut(['rev-parse', '--verify', '--quiet', `${m[1]}^{commit}`]) || fallback;
+    if (/\[new branch\]/.test(l)) return { before: null, after: null };
+    const m = /^ [ +] ([0-9a-f]+)\.\.\.?([0-9a-f]+) /.exec(l);
+    const before = m && commit(m[1]);
+    if (before) return { before, after: commit(m[2]) };
   }
-  return fallback;
+  return null;
 }
 
 /** The files that changed from `before` to `landed`, a landing's last commit. */
