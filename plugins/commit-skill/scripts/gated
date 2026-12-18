@@ -1,10 +1,12 @@
 #!/bin/sh
 # Front for the commit gate's Claude Code hooks: `gated mint` and `gated guard`
-# (hooks/hooks.json). The guard runs before every Bash call in every project
-# the plugin is enabled in, so this decides in plain shell whether the command
-# could be denied and the project or the hook's cwd could be gated, and starts
-# Node only then. `commit-gate` itself makes the authoritative check; this
-# front may start it needlessly, but must never skip a command it would deny.
+# (hooks/hooks.json). The guard runs before every Bash call and the mint on
+# every prompt and Skill call, in every project the plugin is enabled in, so
+# this decides in plain shell whether the call could be denied or could change
+# a token, and whether the repository could be gated, and starts Node only
+# then. `commit-gate` itself makes the authoritative check; this front may
+# start it needlessly, but must never skip a command it would deny or a call
+# on which the mint would write or delete a token.
 #
 # A repository is gated when its commit-msg hook carries MARKER. In an ordinary
 # checkout that is a file test and one grep; git runs only for a linked
@@ -22,15 +24,22 @@ input=$(cat)
 rest=${input#*\"cwd\":\"}
 if [ "$rest" != "$input" ]; then cwd=${rest%%\"*}; else cwd=$PWD; fi
 
-# Whether $1, or a directory above it, is a checkout whose commit-msg is the stub.
+nl='
+'
+
+# Whether $1, or a directory above it, is a checkout whose commit-msg is the
+# stub. Sets common to its common git directory, where the tokens live.
 gated() {
   d=$1
   while [ -n "$d" ]; do
     if [ -d "$d/.git" ]; then
       hook="$d/.git/hooks/commit-msg"
+      common="$d/.git"
       break
     elif [ -f "$d/.git" ]; then
-      hook="$(git -C "$d" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)/commit-msg"
+      paths=$(git -C "$d" rev-parse --path-format=absolute --git-path hooks --git-common-dir 2>/dev/null)
+      hook="${paths%%"$nl"*}/commit-msg"
+      common=${paths#*"$nl"}
       break
     fi
     d=${d%/*}
@@ -65,6 +74,58 @@ if [ "${1:-}" = guard ]; then
     *commit*|*push*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*CLAUDE*|*env*|*npm*|*ship-run*) ;;
     *) exit 0 ;;
   esac
+fi
+
+# The mint writes or deletes a token only on (bin/commit-gate, mint()):
+# (a) a Skill call or typed `/<name>` prompt that names a grant;
+# (b) any other Skill call while the session holds a commit token;
+# (c) any other prompt, not a task notification, while it holds a commit,
+#     ship-docs or ship token.
+# It does so in the repository of CLAUDE_PROJECT_DIR, else of the payload's
+# cwd, under CLAUDE_CODE_SESSION_ID, else the payload's session_id. A grant
+# here is a name that starts with one of GRANTS' names, so a name this reads
+# too far starts Node needlessly; commit-gate-hooks.test.js holds the names
+# equal to GRANTS. A token is a file test in the common git directory, which
+# gated() found. An event or field this does not find starts Node.
+grant() {
+  case $1 in
+    commit*|commit-skill:commit*|ship*|commit-skill:ship*) return 0 ;;
+  esac
+  return 1
+}
+if [ "${1:-}" = mint ]; then
+  gated "${CLAUDE_PROJECT_DIR:-$cwd}" || exit 0
+  sid=${CLAUDE_CODE_SESSION_ID:-}
+  if [ -z "$sid" ]; then
+    rest=${input#*\"session_id\":\"}
+    if [ "$rest" != "$input" ]; then sid=${rest%%\"*}; fi
+  fi
+  held() {
+    for kind; do
+      if [ -e "$common/commit-gate/$sid.$kind" ] || [ -L "$common/commit-gate/$sid.$kind" ]; then return 0; fi
+    done
+    return 1
+  }
+  case $input in
+    *'"hook_event_name":"PreToolUse"'*)
+      text=${input#*\"tool_input\":}
+      rest=${text#*\"skill\":\"}
+      if [ "$rest" != "$text" ] && grant "${rest%%\"*}"; then :
+      elif held commit; then :
+      else exit 0
+      fi ;;
+    *'"hook_event_name":"UserPromptSubmit"'*)
+      # grant() matches a prefix, so where the name ends does not matter.
+      rest=${input#*\"prompt\":\"}
+      if [ "$rest" = "$input" ]; then :
+      elif case $rest in /*) grant "${rest#/}" ;; '\/'*) grant "${rest#??}" ;; *) false ;; esac; then :
+      elif case $rest in '<task-notification>'*) true ;; *) false ;; esac; then exit 0
+      elif held commit ship-docs ship; then :
+      else exit 0
+      fi ;;
+  esac
+  printf '%s' "$input" | node "${0%/*}/../bin/commit-gate" mint
+  exit 0
 fi
 
 if gated "${CLAUDE_PROJECT_DIR:-}" || { [ "$cwd" != "${CLAUDE_PROJECT_DIR:-}" ] && gated "$cwd"; }; then

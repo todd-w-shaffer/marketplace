@@ -73,7 +73,9 @@ const DAY_MS = 24 * 3600 * 1000;
 
 // Each entry: the skill names that mint, and the token kinds it writes. Exact
 // names only: a skill name carries no marketplace, so another plugin's
-// `foo:ship` must not mint. A typed `/commit` gives `commit`.
+// `foo:ship` must not mint. A typed `/commit` gives `commit`. scripts/gated
+// keeps the names, to start Node for the mint only when one could be named;
+// commit-gate-hooks.test.js holds the two equal.
 const GRANTS = [
   { names: new Set(['commit', 'commit-skill:commit']), kinds: ['commit'] },
   { names: new Set(['ship', 'commit-skill:ship']), kinds: ['ship-docs', 'ship'] },

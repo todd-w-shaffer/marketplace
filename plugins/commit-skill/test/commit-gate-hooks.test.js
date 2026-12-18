@@ -593,6 +593,101 @@ describe('the fast path starts Node only for a gated repository and a command it
   });
 });
 
+describe('the mint starts Node only when it could write or delete a token', () => {
+  // The mint runs on every prompt and Skill call. A fake node records that it
+  // ran; git and grep are real.
+  function fastMint(t) {
+    const sb = sandbox(t);
+    const bin = sb.bin('fast-bin', ['git', 'grep', 'cat']);
+    const sentinel = path.join(sb.root, 'node-ran');
+    fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\n: > '${sentinel}'\ncat >/dev/null\n`, { mode: 0o755 });
+    const repo = sb.repo();
+    const ran = (r) => {
+      assert.equal(r.status, 0, r.stderr);
+      const did = fs.existsSync(sentinel);
+      fs.rmSync(sentinel, { force: true });
+      return did;
+    };
+    const typed = (text, project = repo, extra = {}) => ran(sb.hook('UserPromptSubmit', '', prompt(project, text),
+      { CLAUDE_PROJECT_DIR: project, PATH: bin, ...extra }));
+    const skill = (name, project = repo, extra = {}) => ran(sb.hook('PreToolUse', 'Skill', skillCall(project, name),
+      { CLAUDE_PROJECT_DIR: project, PATH: bin, ...extra }));
+    return { sb, repo, typed, skill };
+  }
+
+  test('does not start Node for a plain prompt or another Skill call with no token held', (t) => {
+    const { typed, skill } = fastMint(t);
+
+    assert.equal(typed('what next?'), false);
+    assert.equal(typed('please /commit this'), false);
+    assert.equal(skill('simplify'), false);
+    assert.equal(skill('other:commit'), false);
+  });
+
+  test('starts Node for /commit and /ship, typed or called', (t) => {
+    const { typed, skill } = fastMint(t);
+
+    for (const text of ['/commit', '/ship', '/commit-skill:commit', '/commit-skill:ship now', '/commit\nthe docs']) {
+      assert.equal(typed(text), true, text);
+    }
+    for (const name of ['commit', 'commit-skill:commit', 'ship', 'commit-skill:ship']) assert.equal(skill(name), true, name);
+  });
+
+  test('starts Node for a plain prompt while a token is held, and not for a task notification', (t) => {
+    const { sb, repo, typed } = fastMint(t);
+
+    for (const kind of ['commit', 'ship-docs', 'ship']) {
+      sb.mint(repo, kind);
+      assert.equal(typed('what next?'), true, kind);
+      assert.equal(typed('<task-notification>done</task-notification>'), false, kind);
+      fs.rmSync(sb.token(repo, kind));
+    }
+    sb.mint(repo, 'ship', OTHER);
+    assert.equal(typed('what next?'), false, "another session's token");
+  });
+
+  test('starts Node for another Skill call only while a commit token is held', (t) => {
+    const { sb, repo, skill } = fastMint(t);
+
+    sb.mint(repo, 'ship');
+    assert.equal(skill('simplify'), false);
+    sb.mint(repo, 'commit');
+    assert.equal(skill('simplify'), true);
+  });
+
+  test("reads the payload's session id when the environment has none", (t) => {
+    const { sb, repo, typed } = fastMint(t);
+
+    sb.mint(repo, 'commit');
+    assert.equal(typed('what next?', repo, { CLAUDE_CODE_SESSION_ID: '' }), true);
+  });
+
+  test('finds the tokens of a linked worktree in the common git directory', (t) => {
+    const { sb, repo, typed, skill } = fastMint(t);
+    const tree = path.join(sb.root, 'tree');
+    sb.git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+
+    assert.equal(typed('what next?', tree), false);
+    assert.equal(typed('/commit', tree), true);
+    sb.mint(repo, 'commit');
+    assert.equal(typed('what next?', tree), true);
+    assert.equal(skill('simplify', tree), true);
+  });
+
+  // The front starts Node for a name that starts with one of GRANTS' names.
+  test("the front's grant names are GRANTS' names, in order", () => {
+    const front = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'gated'), 'utf8');
+    const gate = fs.readFileSync(path.join(__dirname, '..', 'bin', 'commit-gate'), 'utf8');
+    const patterns = /^grant\(\) \{\n {2}case \$1 in\n {4}(\S+)\) return 0 ;;$/m.exec(front)?.[1];
+    assert.ok(patterns, 'scripts/gated has no grant patterns');
+    const names = [...gate.matchAll(/names: new Set\(\[([^\]]*)\]\)/g)]
+      .flatMap((m) => m[1].split(',').map((n) => n.trim().replace(/^'|'$/g, '')));
+    assert.ok(names.length >= 4, 'bin/commit-gate has no GRANTS');
+    assert.deepEqual(patterns.split('|'), names.map((n) => `${n}*`));
+    for (const name of names) assert.match(name, /^[A-Za-z:-]+$/, name);
+  });
+});
+
 describe('hooks.json wires the three hooks', () => {
   const cfg = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'hooks', 'hooks.json'), 'utf8'));
 
