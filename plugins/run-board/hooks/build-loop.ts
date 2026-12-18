@@ -599,7 +599,7 @@ function stageSpans(loop: BuildLoop, s: BuildStage, now: number, hasTimes: boole
   ]
 }
 
-/** The stages under the round in flight, at the loosest spacing that fits. A narrower try drops the guesses, then the done steps' times, never the live step's clock. */
+/** The stages under the round in flight, at the loosest spacing that fits. A narrower try drops the guesses but the next one, then the done steps' times, then the last guess, never the live step's clock. */
 function stageRow(loop: BuildLoop, now: number, width: number, isWide: boolean): LoopRow {
   const joint = span(`${isWide ? '   ' : '  '}${loop.hung === null ? '└─' : '├─'}`, 'line')
   const nextTodo = loop.stages.findIndex(s => s.state === 'todo')

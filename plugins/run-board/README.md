@@ -99,7 +99,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   The joint row holds the round in flight: stages done with their time, the live one with its own clock,
   `build S9102 1h15m`, red past its guess, and those to come with a guess after a `~`: the median of earlier rounds,
   the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. Where the row
-  has no room it drops the guesses, then the done stages' times, never the live clock. A check, plan or review whose
+  has no room it drops the guesses but the next one, then the done stages' times, then the last guess, never the live clock. A check, plan or review whose
   log has been silent for 5 minutes reads `quiet 6m`. Only a check log whose last line says a wait `stays open` reads
   `check hung`, with that line. A question the loop parked that blocks shows whole in red and counts in the header's
   yours; one whose `item` is empty blocks nothing, and those draw nothing until there are more than three, then one
