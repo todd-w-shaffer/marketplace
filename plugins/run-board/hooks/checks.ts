@@ -6,8 +6,9 @@ import type { CheckKind, CheckReport, CheckRow, Checks, CheckWindow } from '../t
 import { isInt, isObject, jsonObject, num, str, wholeList } from './board'
 import { BLANK, gap, lengthOf, span } from './build-loop'
 import type { LoopRow, LoopSpan } from './build-loop'
+import { clipTo } from './run-log'
 import { sittingOf } from './run-name'
-import { clockFace, dayOf, hoursMinutes, monthDay, parseMs } from './times'
+import { clockFace, dayOf, hoursMinutes, monthDay, parseMs, twoDigits } from './times'
 
 // The version of the report this board reads.
 const CHECK_REPORT_VERSION = 1
@@ -83,6 +84,8 @@ export function checksOf(text: string): Checks['report'] {
 const WIDE_CELLS = 96
 // What the header's Button draws before its children, `f: `.
 const HOTKEY_CELLS = 3
+// The windows the failing rows draw, in column order.
+const FAILING_DAYS = [5, 30] as const
 // How many rows each window gives the card, and how many flaky files it names.
 const FIVE_DAY_ROWS = 5
 const THIRTY_DAY_ROWS = 3
@@ -107,9 +110,7 @@ const KIND_LABEL: Record<CheckKind, string> = {
 
 const line = (...left: LoopSpan[]): LoopRow => ({ left })
 const UNKNOWN = line(span('unknown', 'dim'))
-const twoDigits = (n: number): string => String(n).padStart(2, '0')
 const minutesText = (minutes: number): string => hoursMinutes(Math.round(minutes))
-const cutEnd = (text: string, room: number): string => (text.length <= room ? text : room <= 0 ? '' : `${text.slice(0, room - 1)}…`)
 const cutStart = (text: string, room: number): string => (text.length <= room ? text : room <= 0 ? '' : `…${text.slice(text.length - room + 1)}`)
 
 /** A path's bare name: no folder, and no `.test.ts` or other extension. */
@@ -133,7 +134,7 @@ function failingRows(offenders: NonNullable<CheckReport['offenders']>): Failing[
   const five = offenders[5].rows.slice(0, FIVE_DAY_ROWS).sort((a, b) => b.reds - a.reds || b.minutes - a.minutes)
   const thirty = offenders[30].rows.slice(0, THIRTY_DAY_ROWS).filter(r => !five.some(isSame(r)))
   return [...five, ...thirty].map(r => {
-    const windows = [offenders[5], offenders[30]].map(w => w.rows.find(isSame(r)))
+    const windows = FAILING_DAYS.map(days => offenders[days].rows.find(isSame(r)))
     const [branch, ...others] = new Set(windows.flatMap(w => w?.branches ?? []))
     const isFile = r.kind === 'file'
     return {
@@ -146,18 +147,18 @@ function failingRows(offenders: NonNullable<CheckReport['offenders']>): Failing[
 }
 
 /** A name cut to `room`: a file loses its start, a command its end. */
-const cutName = (row: Failing, room: number): string => (row.isFile ? cutStart(row.name, room) : cutEnd(row.name, room))
+const cutName = (row: Failing, room: number): string => (row.isFile ? cutStart(row.name, room) : clipTo(row.name, room))
 
 /** `left`, then each span with its last cell at its end column. */
-function endingAt(left: readonly LoopSpan[], ...cells: [LoopSpan, number][]): LoopRow {
+function endingAt(left: readonly LoopSpan[], spans: readonly LoopSpan[], ends: readonly number[]): LoopRow {
   const out = [...left]
-  for (const [s, end] of cells) out.push(gap(end - lengthOf(out) - s.text.length), s)
+  spans.forEach((s, i) => out.push(gap((ends[i] ?? 0) - lengthOf(out) - s.text.length), s))
   return { left: out }
 }
 
 /** Whether a report that was read holds no red run at all. */
-const isQuiet = ({ 5: five, 30: thirty }: NonNullable<CheckReport['offenders']>): boolean =>
-  [five, thirty].every(w => w.rows.length === 0 && w.unattributed === 0)
+const isQuiet = (offenders: NonNullable<CheckReport['offenders']>): boolean =>
+  FAILING_DAYS.every(days => offenders[days].rows.length === 0 && offenders[days].unattributed === 0)
 
 const QUIET = 'nothing failed in 30 days'
 
@@ -168,16 +169,16 @@ function failingLines(offenders: CheckReport['offenders'], room: number): LoopRo
   const isWide = room >= WIDE_CELLS
   const rows = failingRows(offenders)
   const figure = (r: CheckRow | undefined): string => (r === undefined ? DOT : `${minutesText(r.minutes)} x ${twoDigits(r.reds)}`)
-  const columns = [offenders[5], offenders[30]].map((w, i) => {
-    const heading = `${isWide ? 'last ' : ''}${i === 0 ? 5 : 30} days`
+  const columns = FAILING_DAYS.map((days, i) => {
+    const heading = `${isWide ? 'last ' : ''}${days} days`
     const figures = rows.map(r => figure(r.windows[i]))
-    const noFile = minutesText(w.unattributed)
+    const noFile = minutesText(offenders[days].unattributed)
     return { heading, figures, noFile, cells: isWide ? WIDE_FAILING_CELLS : 2 + Math.max(...[heading, noFile, ...figures].map(t => t.length)) }
   })
   const ends = [room - (columns[1]?.cells ?? 0), room]
   // A row: `left` fits the cells up to two before its first figure.
   const row = (texts: string[], tone: (text: string) => LoopSpan, left: (cells: number) => LoopSpan[]): LoopRow =>
-    endingAt(left((ends[0] ?? 0) - (texts[0]?.length ?? 0) - 2), ...texts.map((t, i): [LoopSpan, number] => [tone(t), ends[i] ?? 0]))
+    endingAt(left((ends[0] ?? 0) - (texts[0]?.length ?? 0) - 2), texts.map(tone), ends)
   const dim = (text: string): LoopSpan => span(text, 'dim')
   return [
     row(columns.map(c => c.heading), dim, () => []),
@@ -187,7 +188,7 @@ function failingLines(offenders: CheckReport['offenders'], room: number): LoopRo
         text => (text === DOT ? span(text, 'line') : span(text, 'live', true)),
         cells => {
           const name = cutName(r, cells)
-          const branch = r.branch === null ? '' : cutEnd(r.branch, cells - name.length - 2)
+          const branch = r.branch === null ? '' : clipTo(r.branch, cells - name.length - 2)
           return [span(name, 'text'), ...(branch === '' ? [] : [gap(2), dim(branch)])]
         },
       ),
@@ -201,16 +202,15 @@ function timeLines(times: CheckReport['times'], room: number): LoopRow[] {
   const isWide = room >= WIDE_CELLS
   const cells = isWide ? WIDE_TIME_CELLS : TIME_CELLS
   const ends = [room - 2 * cells, room - cells, room]
-  const across = (left: LoopSpan[], spans: LoopSpan[]): LoopRow => endingAt(left, ...spans.map((s, i): [LoopSpan, number] => [s, ends[i] ?? room]))
   const title = [span('how long', 'text', true), span(' · median', 'faint')]
   const headings = ['24 hours', '5 days', '30 days'].map(h => span(isWide ? `last ${h}` : h, 'dim'))
   return [
-    ...(isWide ? [across(title, headings)] : [line(...title), across([], headings)]),
+    ...(isWide ? [endingAt(title, headings, ends)] : [line(...title), endingAt([], headings, ends)]),
     ...(Object.keys(KIND_LABEL) as CheckKind[]).map(kind => {
       const label = span(KIND_LABEL[kind].padEnd(LABEL_CELLS), 'sub')
       const medians = times[kind]
       if (medians === null) return line(label, ...UNKNOWN.left)
-      return across([label], medians.map(m => (m === 'no runs' ? span('0 runs', 'dim') : span(clockFace(Math.round(m)), 'text'))))
+      return endingAt([label], medians.map(m => (m === 'no runs' ? span('0 runs', 'dim') : span(clockFace(Math.round(m)), 'text'))), ends)
     }),
   ]
 }
@@ -237,10 +237,10 @@ const unreadWords = (report: 'unknown' | 'newer'): string => (report === 'newer'
 
 /** The one line a folded card keeps, in `room` cells: the first row's name and first count, or what the card draws in place of rows. */
 function foldedWords(report: Checks['report'], room: number): string {
-  if (typeof report === 'string') return cutEnd(unreadWords(report), room)
-  if (report.offenders === null) return cutEnd('unknown', room)
+  if (typeof report === 'string') return clipTo(unreadWords(report), room)
+  if (report.offenders === null) return clipTo('unknown', room)
   const first = failingRows(report.offenders)[0]
-  if (first === undefined) return cutEnd(isQuiet(report.offenders) ? QUIET : NO_FILE, room)
+  if (first === undefined) return clipTo(isQuiet(report.offenders) ? QUIET : NO_FILE, room)
   const count = ` x ${twoDigits(first.windows.find(w => w !== undefined)?.reds ?? 0)}`
   return `${cutName(first, room - count.length)}${count}`
 }

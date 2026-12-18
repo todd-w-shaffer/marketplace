@@ -40,7 +40,8 @@ function lastSentence(text: string): string {
   return clipTo(line.split(/(?<=[.!?])\s+/).at(-1) ?? '', SENTENCE_MAX)
 }
 
-const clipTo = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+/** `text` in at most `max` cells, its end cut to an ellipsis; empty when there is no room. */
+export const clipTo = (text: string, max: number): string => (text.length <= max ? text : max <= 0 ? '' : `${text.slice(0, max - 1)}…`)
 
 /** An assistant event's message id, the agent it belongs to, and its blocks; null for any other line. */
 function assistantEvent(line: string): { id: unknown; parent: unknown; atMs: number | null; blocks: Record<string, unknown>[] } | null {

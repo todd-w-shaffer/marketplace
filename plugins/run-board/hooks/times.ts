@@ -3,7 +3,7 @@
 
 export const HOUR_MS = 3600000
 export const MINUTE_MS = 60000
-export const DAY_MS = 86400000
+const DAY_MS = 86400000
 
 /** A time string in milliseconds, or null when it is no string or `Date.parse` cannot read it. */
 export const parseMs = (v: unknown): number | null => {
@@ -44,9 +44,12 @@ export function finishedAt(progress: string): number | null {
 export const TOTALS =
   /\s*\(\$([0-9]+(?:\.[0-9]+)?), ([0-9]+) min(?:, peak ([0-9]+k) context)?(?:, effort ([a-z]+(?:-[a-z]+)?)(?:, agents ([a-z]+(?:-[a-z]+)?))?)?\)$/
 
+/** A whole number in at least two digits: 4 reads as `04`. */
+export const twoDigits = (n: number): string => String(n).padStart(2, '0')
+
 /** Minutes as hours and minutes: 158 reads as `2h38m`, 24 as `24m`. */
 export const hoursMinutes = (minutes: number): string =>
-  minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`
+  minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${twoDigits(minutes % 60)}m`
 
 /** The time between two instants: `2h38m`, or `24m` under an hour. */
 export const elapsed = (fromMs: number, toMs: number): string =>
@@ -54,9 +57,8 @@ export const elapsed = (fromMs: number, toMs: number): string =>
 
 /** Whole seconds as a clock: 12 reads as `0:12`, 4412 as `1:13:32`. */
 export function clockFace(seconds: number): string {
-  const two = (n: number): string => String(n).padStart(2, '0')
   const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-  return h === 0 ? `${m}:${two(s)}` : `${h}:${two(m)}:${two(s)}`
+  return h === 0 ? `${m}:${twoDigits(s)}` : `${h}:${twoDigits(m)}:${twoDigits(s)}`
 }
 
 /** An instant's local day, counted from the epoch's, `offset` minutes from UTC. */

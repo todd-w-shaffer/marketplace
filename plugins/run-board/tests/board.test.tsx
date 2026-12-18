@@ -4282,6 +4282,32 @@ const healthFiles = (more: Record<string, string> = {}): Record<string, string> 
   ...more,
 })
 
+/** Records each toast, and answers the hint line as the board last drew it. Call it before the first poll. */
+const hintRig = ($: any, on: any): { toasts: string[]; hint: () => Promise<string> } => {
+  const toasts: string[] = []
+  const tails: (string | undefined)[] = []
+  on('ui.toast', (_: unknown, e: { text: string }) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.render', { component: 'PromptHint' }, (engine: any, e: { props: { tail?: string } }) => {
+    tails.push(e.props.tail)
+    const { Text } = engine.ui.resolve(e)
+    return <Text>{e.props.tail ?? ''}</Text>
+  })
+  const hint = async (): Promise<string> => {
+    await $.ui.render({
+      component: 'PromptHint',
+      surface: 'terminal',
+      requestId: 'hint',
+      viewport: { columns: 180, rows: 48, isFullscreen: true },
+      props: { isDraft: false, isWorking: false, hint: '' },
+    })
+    return (tails[tails.length - 1] ?? '').trim()
+  }
+  return { toasts, hint }
+}
+
 /**
  * A board over `files`, its script answered by `answer(n)`, where `n` counts
  * the script's runs from 0. `look` mounts the pane and answers its health
@@ -4297,17 +4323,7 @@ async function healthBoard(
   answer: (n: number) => RunAnswer | Promise<RunAnswer>,
   other: (argv: Argv) => RunAnswer | Promise<RunAnswer> = () => undefined,
 ) {
-  const toasts: string[] = []
-  const tails: (string | undefined)[] = []
-  on('ui.toast', (_: unknown, e: { text: string }) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  on('ui.render', { component: 'PromptHint' }, (engine: any, e: { props: { tail?: string } }) => {
-    tails.push(e.props.tail)
-    const { Text } = engine.ui.resolve(e)
-    return <Text>{e.props.tail ?? ''}</Text>
-  })
+  const { toasts, hint } = hintRig($, on)
   let runs = 0
   const { clock, mount, ui, calls } = await pollPane($, on, files, argv => (isHealth(argv) ? answer(runs++) : other(argv)))
   await ui.unmount()
@@ -4321,16 +4337,6 @@ async function healthBoard(
     const isCard = (await pane.findAll({ type: 'Text' })).some((t: any) => t.text === 'health')
     await pane.unmount()
     return { lines: texts.map((t: any) => t.text), dims: texts.filter((t: any) => t.props?.dimColor === true).map((t: any) => t.text), isCard }
-  }
-  const hint = async (): Promise<string> => {
-    await $.ui.render({
-      component: 'PromptHint',
-      surface: 'terminal',
-      requestId: 'hint',
-      viewport: { columns: 180, rows: 48, isFullscreen: true },
-      props: { isDraft: false, isWorking: false, hint: '' },
-    })
-    return (tails[tails.length - 1] ?? '').trim()
   }
   return { tick, untilAsked, look, hint, toasts, asked: () => calls.filter(c => isHealth(c.argv)).length }
 }
@@ -4801,19 +4807,9 @@ async function checksBoard(
   const world: { offset: string | null; isGitBroken: boolean } = { offset: '-0500', isGitBroken: false, ...start }
   const sizes: Record<string, number> = {}
   const mtimes: Record<string, number> = {}
-  const toasts: string[] = []
-  const tails: (string | undefined)[] = []
-  on('ui.toast', (_: unknown, e: { text: string }) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  on('ui.render', { component: 'PromptHint' }, (engine: any, e: { props: { tail?: string } }) => {
-    tails.push(e.props.tail)
-    const { Text } = engine.ui.resolve(e)
-    return <Text>{e.props.tail ?? ''}</Text>
-  })
+  const { toasts, hint } = hintRig($, on)
   let runs = 0
-  const run = (argv: Argv): RunAnswer | Promise<RunAnswer> => {
+  const run =(argv: Argv): RunAnswer | Promise<RunAnswer> => {
     if (isChecks(argv)) return answer(runs++)
     if (isCommonDir(argv)) return world.isGitBroken ? { exitCode: 128, stdout: '' } : ok(argv.includes('--path-format=absolute') ? `${COMMON}\n` : '.git\n')
     if (argv[0] === 'date') return world.offset === null ? { exitCode: 1, stdout: '' } : ok(`${world.offset}\n`)
@@ -4826,16 +4822,6 @@ async function checksBoard(
     const seen = await see(pane)
     await pane.unmount()
     return seen
-  }
-  const hint = async (): Promise<string> => {
-    await $.ui.render({
-      component: 'PromptHint',
-      surface: 'terminal',
-      requestId: 'hint',
-      viewport: { columns: 180, rows: 48, isFullscreen: true },
-      props: { isDraft: false, isWorking: false, hint: '' },
-    })
-    return (tails[tails.length - 1] ?? '').trim()
   }
   return {
     files,
