@@ -52,22 +52,30 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   the ship at its `/ship`'s end; the archive at its commit and its push. Between checkpoints the fill creeps toward the next one
   with each tool call, agents' calls included, and never reaches it, so a long step still moves but claims nothing it has not
   passed. A live block never fills and never steps backwards. When the log cannot be read the block shows one step.
-- **Time in phase.** A live card's header reads `9m · 15m · $10.63`: the time in the phase in flight, then the run's
-  time and cost. The clock starts at the record's `phase_since`. It is peach, the lit label's colour, and red once it passes that phase's median
+- **Time in phase.** Each clock sits beside what it times. A live card's header carries its run's clock alone, then
+  its cost: `15m · $10.63`. The time in the phase in flight rides on the bar's lit label, `cycle 2 9m` or `savor 3m`,
+  drawn whole from its block's left edge over the labels of the phases after it, which drop while covered; a label that
+  would pass the bar's `⡇` cap ends at the cap and covers the labels before it instead. The label row never wraps. The
+  clock starts at the record's `phase_since`. It is peach, the lit label's colour, and red once it passes that phase's median
   over RECENT. Every cycle is one sample of the cycle median; a phase no recent run timed has no median and stays peach.
 - **The architecture loop.** While `scripts/archloop.sh` holds its lock, a card and the hint line show the loop's stage,
   `◐ loop review p1 14m`, and a fix run that is one of the loop's landings is tagged
   `(loop)`. The loop's spend counts toward the cost in flight.
 - **The build loop.** One card for the newest run of `scripts/pageloop.sh`, which builds a page slice by slice, a
-  sitting per round. It stays after the loop ends, and puts nothing on the hint line. A live loop is in one of two
-  phases, told apart by colour from across a room:
-  - **Building**, peach: one band, `BUILDING  S9102  brass hooks`. The sitting's own card shows its work.
-  - **Between sittings**, blue: a tall band, `TESTING`, `REVIEWING`, `PLANNING`, `WAITING`, `STARTING` or `BETWEEN STEPS`, over big
-    numerals. A check shows its tests done, how many fail, the minutes left at its own pace, a tall bar and the last
-    test to end; a plan or review shows its minutes and its newest tool call.
+  sitting per round. It stays after the loop ends, and puts nothing on the hint line. Its header reads the loop's
+  clock and its cost, `1h32m · $34.64`. A live loop is in one of two phases:
+  - **Building**: the sitting's bar and its newest action draw at the top of the loop's card, under the header, through
+    the one function that draws a run's rows; its own card keeps its header line alone, tagged `(build loop)`. A
+    sitting whose record is newer than the board, or whose launcher is gone, draws that line there instead. A sitting
+    with no record has no phases, so the loop's card draws nothing for it and its own card stays whole.
+  - **Between sittings**: big numerals. A check shows its tests done, how many fail, the minutes left at its own pace, a
+    tall bar and the last test to end; a plan or review shows its minutes and its newest tool call.
     Each of these lines has a timer once it has stood 30 seconds. The loop counts as one in the header's running.
 
-  Under the band stand the whole page, then the slice's rounds:
+  Loud colour marks only what needs you: a hung check draws a yellow band, `CHECK HUNG`, and a yellow border, and a
+  loop that stopped or is gone a red border. Building and between sittings draw no band and the quiet grey border.
+
+  Then stand the whole page and the slice's rounds:
 
   ```
   slice 1 of 5                                     30 of 200 checks · 15%
@@ -80,7 +88,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
     1 ⣿ oak planks                                    1    39  1h20m   $25
     2   brass hooks ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇               29    10  1h54m   $36
   ▸ 3                        planning ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀      ·    10     6m    $1
-     └─● plan   ○ build ~1h10m   ○ check ~4m   ○ review ~15m
+     └─● plan 6m   ○ build ~1h10m   ○ check ~4m   ○ review ~15m
   ```
 
   Each block of the page's bar is a slice, as wide as its checks. A slice that only runs the others' checks again has no
@@ -88,18 +96,24 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 
   Each round is a step from where the last one stopped, under its brief's name. The total is the first failing count the
   slice ever had, so a relaunch opens on an `earlier launches` step. The count and the steps move only when a round ends.
-  The joint row holds the round in flight: stages done with their time, the live one, and those to come with a guess
-  after a `~`: the median of earlier rounds, the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. The header's times are the live stage's, red past
-  its guess, then the loop's. A check, plan or review whose log has been silent for 5 minutes reads `quiet 6m`. Only a
-  check log whose last line says a wait `stays open` reads `check hung`, with that line. A question the loop parked shows
-  whole in red and counts in the header's yours. The sitting a round builds keeps its own card, tagged `(build loop)`, and its spend joins
-  the loop's total once its run ends. A loop that ended shows `finished` or `stopped` with its reason, and one whose
+  The joint row holds the round in flight: stages done with their time, the live one with its own clock,
+  `build S9102 1h15m`, red past its guess, and those to come with a guess after a `~`: the median of earlier rounds,
+  the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. Where the row
+  has no room it drops the guesses, then the done stages' times, never the live clock. A check, plan or review whose
+  log has been silent for 5 minutes reads `quiet 6m`. Only a check log whose last line says a wait `stays open` reads
+  `check hung`, with that line. A question the loop parked that blocks shows whole in red and counts in the header's
+  yours; one whose `item` is empty blocks nothing, and those draw nothing until there are more than three, then one
+  yellow line, `◇ 4 more block nothing  dispatch.sh mine lists them`. While the round's build step is open, the
+  loop's cost and the round's add the running sitting's spend, the figure its own card shows; once the loop logs the
+  build's end (`autopilot: … exited`, or `waited:` for a build it waited on), its own line counts the build and the
+  run's spend is no longer added. The exit line's figure counts this launch's sessions, so the total can move a little
+  when the build exits. A loop that ended shows `finished` or `stopped` with its reason, and one whose
   process died shows `gone` with the last line it logged. Past five rounds the oldest fold into one row, and under 60
   cells one bar takes the place of the steps.
 - **Header.** The pane opens on a card in the design language of coolant's thermo dashboard: `autopilot`,
   the dispatcher's state and the local time (`date +%z` gives the offset, since the engine gives a mod no
   time zone), then three figures drawn as 3-by-7 dot numerals in braille, running, queued (less the stopped nodes) and yours (the queued
-  records whose `next` is `you`, and the build loop's parked questions, in red), each in its section's colour and grey at zero. Each figure sits right-aligned over a thin dim rule as wide
+  records whose `next` is `you`, and the build loop's parked questions that block, in red), each in its section's colour and grey at zero. Each figure sits right-aligned over a thin dim rule as wide
   as the tile, with its label under the rule in plain lowercase grey (other surfaces than the terminal draw the label at
   caption size). The cost in flight stays on the hint line. One line under the figures is a spend sparkline: a bar
   per local day for the last 14 days, `▁` to `█`, today's peach, a day with spend grey and an empty day faint, then
@@ -226,9 +240,11 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `After:` lines instead. A brief held upstream is a line under its cause, never a block of its own, and never
   appears in the tree as unqueued. A red deploy's strip reads its latest attempt with `gh run view`: once for a run older than the
   newest live run, and again each minute for one that still blocks, so a re-run that passes clears its block.
-- **Folding.** The headers of blocked, epics, queued, timeline and recent are Buttons on `b`, `e`, `q`, `t`
-  and `r` (with the pane focused). The epics and the timeline start open and never fold themselves; folded, epics
-  keeps `design system 1/3 · nav 0/7`, and the queue `3 waiting · 2 not queued · holds 8`. A folded card keeps a one-line summary. A fold set by hand is kept in `$.store` across sessions;
+- **Folding.** The headers of blocked, epics, queued, timeline, recent and the build loop are Buttons on `b`, `e`, `q`, `t`,
+  `r` and `l` (with the pane focused). The epics, the timeline and the build loop start open and never fold themselves; folded, epics
+  keeps `design system 1/3 · nav 0/7`, and the queue `3 waiting · 2 not queued · holds 8`. The folded build loop keeps
+  its header, its summary after the slice (`0 of 40 checks · round 1 · build S9102`, cut from its tail before the clock
+  and the cost), the sitting's rows, and what waits on you: its questions and a hung check's band. A folded card keeps a one-line summary. A fold set by hand is kept in `$.store` across sessions;
   otherwise recent folds itself while BLOCKED shows.
 - **Colours.** The pane paints in Catppuccin Macchiato, from the `F` table in `hooks/register.tsx`: the pane
   on base, each section in a card on mantle (the timeline, the lanes, the epics, the queue, recent), green done, peach in flight, surface grey to come and unqueued, lavender headings,

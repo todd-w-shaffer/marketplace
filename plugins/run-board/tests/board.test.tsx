@@ -1277,7 +1277,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-23'
+const BOARD_SHAPE = 'board-24'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
@@ -1669,10 +1669,10 @@ const phaseClockBoard = (recent: Ended[]) =>
     records: { [`${BRIEFS}s692-design-tokens.md`]: runRead({ phases: phasesAt(3, 0), phase_since: '2026-10-31T16:40:00Z', note: null }) },
   })
 
-test("the running card's header reads phase time · total · cost, the phase time peach under its median", async ($, on) => {
+test("the running card's header reads total · cost, and the lit label the phase time, peach under its median", async ($, on) => {
   const { ui } = await mountBoard($, on, phaseClockBoard(recentWithCycles([12, 20, 30])))
   expect(await coloursOf(ui, '9m')).toEqual(['#f5a97f'])
-  expect(await has(ui, '9m · 15m · $10.63')).toBe(true)
+  expect(await headerFigures(ui)).toEqual(['15m · $10.63'])
   // The total and the cost draw alike; only the phase time carries a tint.
   expect(await coloursOf(ui, '15m')).toEqual(['#cad3f5'])
   expect(await coloursOf(ui, '$10.63')).toEqual(['#cad3f5'])
@@ -2945,7 +2945,8 @@ test("a running run draws its record's stage, phases and clock, whatever its pro
     argv => (isPrint(argv) ? { exitCode: 0, stdout: JSON.stringify({ ...PRINT_BASE, stage: 'committing' }) } : undefined),
   )
   expect(await litLabels(ui)).toEqual(['xhigh'])
-  expect(await has(ui, '9m · 30m · $3.00')).toBe(true)
+  expect(await has(ui, 'xhigh 9m')).toBe(true)
+  expect(await headerFigures(ui)).toEqual(['30m · $3.00'])
   expect(calls.filter(c => isPrint(c.argv))).toEqual([])
   await ui.unmount()
 })
@@ -3103,7 +3104,8 @@ test('between sittings the board counts the loop as running and shows what it do
   const { ui } = await pollPane($, on, files, argv =>
     argv[0] === 'grep' ? { exitCode: 0, stdout: 'Running 9 tests using 1 worker\n  ✓    1 [chromium] › a/b.spec.ts:1:2 › The shelf › Press · phone (9.5s)\n' } : undefined,
   )
-  expect(await has(ui, 'TESTING')).toBe(true)
+  expect(await has(ui, 'TESTING')).toBe(false)
+  expect(await has(ui, '● check')).toBe(true)
   expect(await has(ui, 'of 9 tests')).toBe(true)
   expect(await has(ui, 'The shelf › Press · phone')).toBe(true)
   const one = tileFace('1', 'running')
@@ -3128,7 +3130,7 @@ const PLANNING_PROGRESS = `${PAGELOOP_PROGRESS}${stampedAt([[NOW - 10 * MIN, `au
 test("a planning loop draws its plan's newest call however much of its log came after it", async ($, on) => {
   const files = pageloopFiles({ [`${PAGELOOP_RUN}/progress`]: PLANNING_PROGRESS, [`${PAGELOOP_RUN}/plan-3.log`]: `${logOf(RUN_CALL, longResults())}\n` })
   const { ui } = await pollPane($, on, files, tailOf(files))
-  expect(await has(ui, 'PLANNING')).toBe(true)
+  expect(await has(ui, '● plan 9m')).toBe(true)
   expect(await has(ui, 'Bash: Run the tests')).toBe(true)
   await ui.unmount()
 })
@@ -3164,10 +3166,338 @@ test("a running run's log and the plan's log are each read once, and a poll over
 
 test('the build loop puts nothing on the hint line', () => {
   const raw = statusOf({})
-  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: 1, questions: ['Which lamp?'], logs: {}, hung: null })
+  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: 1, questions: ['Which lamp?'], idle: 0, logs: {}, hung: null })
   expect(buildLoop?.questions).toEqual(['Which lamp?'])
   expect(statusLine(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(statusLine(buildBoard(raw, new Set(), NOW)))
   expect(inFlight(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(0)
+})
+
+// ---------- the loop card's reads ----------
+
+const SAPPHIRE = '#7dc4e4'
+// The loop's run folder starts at 15:00, so the loop has run 1h49m at NOW.
+const LOOP_TIME = '1h49m'
+/** The build loop's progress: a check and a plan that cost $6.40, then `after`. */
+const loopProgress = (...after: [number, string][]): string =>
+  `${stampedAt([
+    [NOW - 100 * MIN, 'check: shelf started'],
+    [NOW - 98 * MIN, 'check: shelf exited 1: shelf: 0 differences, 40 not built'],
+    [NOW - 98 * MIN, 'stage: plan-1 started'],
+    [NOW - 90 * MIN, 'stage: plan-1 exited 0 ($6.40)'],
+    ...after,
+  ])}\n`
+const BUILD_STARTED: [number, string] = [NOW - 30 * MIN, `autopilot: ${S758_BRIEF} started`]
+const BUILD_HELD: [number, string] = [NOW - 30 * MIN, `waiting: ${S758_BRIEF} is queued or running`]
+const S758_AT_20 = runningStatus({}, { session_cost: 20 })
+const NO_RUN = JSON.stringify({ ...JSON.parse(runningStatus()), running: [] })
+
+/** Each card header's right-hand figures, `1h49m · $26.40`, in drawing order. */
+const headerFigures = async (ui: Ui): Promise<string[]> =>
+  (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').filter(t => /^(?:[\w ]+ · )+\$[\d,.]+$/.test(t))
+const costOf = (figures: string): string => figures.split(' · ').at(-1) ?? ''
+const clocksOf = (figures: string): string => figures.replace(/ · \$[\d,.]+$/, '')
+/** The round in flight's row, which opens on `▸`. */
+const liveRound = async (ui: Ui): Promise<string | undefined> => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').find(t => t.startsWith('▸'))
+
+test("a building loop's cost adds its sitting's spend, the figure the sitting's own card keeps", async ($, on) => {
+  const { ui } = await pollPane($, on, pageloopFiles({ [`${LOGS}/status.json`]: S758_AT_20, [`${PAGELOOP_RUN}/progress`]: loopProgress(BUILD_STARTED) }))
+  expect((await headerFigures(ui)).map(costOf)).toEqual(['$26.40', '$20.00'])
+  expect(await liveRound(ui)).toMatch(/ \$26$/)
+  await ui.unmount()
+})
+
+test("a building loop whose sitting has no run on the board counts its own spend alone", async ($, on) => {
+  const { ui } = await pollPane($, on, pageloopFiles({ [`${LOGS}/status.json`]: NO_RUN, [`${PAGELOOP_RUN}/progress`]: loopProgress(BUILD_STARTED) }))
+  expect((await headerFigures(ui)).map(costOf)).toEqual(['$6.40'])
+  expect(await liveRound(ui)).toMatch(/ \$6$/)
+  await ui.unmount()
+})
+
+for (const [how, start, end] of [
+  ['exits', BUILD_STARTED, `autopilot: ${S758_BRIEF} exited 0 ($20.00)`],
+  ['was waited on', BUILD_HELD, `waited: ${S758_BRIEF} ($20.00)`],
+] as const) {
+  for (const [listed, status] of [['still lists the run', S758_AT_20], ['lists no run', NO_RUN]] as const) {
+    test(`once the build ${how}, the loop counts it once while status.json ${listed}`, async ($, on) => {
+      const progress = loopProgress(start, [NOW - 2 * MIN, end])
+      const { ui } = await pollPane($, on, pageloopFiles({ [`${LOGS}/status.json`]: status, [`${PAGELOOP_RUN}/progress`]: progress }))
+      expect(costOf((await headerFigures(ui))[0] ?? '')).toBe('$26.40')
+      expect(await has(ui, '● build S758')).toBe(false)
+      await ui.unmount()
+    })
+  }
+}
+
+/**
+ * The board while the build loop builds S758: S758 at its xhigh review for
+ * 9 minutes, $20 in, its newest call `Bash: Run the checks`. `record` null
+ * leaves S758 with no record, and `alive` false its launcher gone.
+ */
+function heldBoard(more: { progress?: string; page?: { name: string; count: number | null }[] | null; record?: RecordRead | null; alive?: boolean; questions?: string[]; idle?: number; hung?: string | null } = {}): Board {
+  const raw = parseStatus(S758_AT_20)
+  if (raw === null) throw new Error('status did not parse')
+  const buildLoop = buildLoopOf({
+    name: '2026-10-31-1500',
+    progress: more.progress ?? loopProgress(BUILD_STARTED),
+    earlier: [],
+    isLive: true,
+    now: NOW,
+    page: more.page ?? null,
+    launch: null,
+    checkLog: null,
+    tool: null,
+    findings: 1,
+    questions: more.questions ?? ['Should the lamp stay lit?'],
+    idle: more.idle ?? 0,
+    logs: {},
+    hung: more.hung ?? null,
+  })
+  const record = more.record === undefined ? runRead() : more.record
+  return buildBoard(raw, new Set(more.alive === false ? [1] : [1, 11]), NOW, {
+    buildLoop,
+    records: record === null ? {} : { [S758_BRIEF]: record },
+    runLogs: { [S758_BRIEF]: { action: { text: 'Bash: Run the checks', sinceMs: null }, events: [] } },
+  })
+}
+const ACTION = 'Bash: Run the checks'
+const countOf = async (ui: Ui, text: string): Promise<number> => (await ui.findAll({ type: 'Text' })).filter(t => t.text === text).length
+const LOOP_PAGE = [{ name: 'shelf', count: 40 }, { name: 'labels', count: 12 }]
+
+for (const columns of [76, 60]) {
+  test(`each card's header draws its run's clock alone, ${columns - 4} cells inside the card`, async ($, on) => {
+    const { ui } = await mountBoard($, on, heldBoard(), {}, columns)
+    expect((await headerFigures(ui)).map(clocksOf)).toEqual([LOOP_TIME, '30m'])
+    await ui.unmount()
+  })
+}
+
+/** The bar's label row: the Text after the bar, which opens on braille, has a gap between blocks and ends on its `⡇` cap. */
+const labelRowOf = async (ui: Ui): Promise<{ bar: string; labels: string }> => {
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '')
+  const at = texts.findIndex(t => t.endsWith('⡇') && t.includes(' ') && /^[⠀-⣿][⠀-⣿⋮ ]*$/.test(t))
+  const rest = texts.slice(at + 1)
+  return { bar: texts[at] ?? '', labels: rest.find(t => t.length > 1 && !/^[⠀-⣿⋮ ]+$/.test(t) && t.trim().split(/ +/).length > 1) ?? '' }
+}
+/** S692's board with its record at `phases`, the live one opened `minutes` ago. */
+const litBoard = (phases: object[], minutes: number, recent: Ended[] = []) =>
+  buildBoard(S684_STATUS, new Set([1, 11]), NOW, {
+    recent,
+    records: { [`${BRIEFS}s692-design-tokens.md`]: runRead({ phases, phase_since: iso(NOW - minutes * MIN), note: null }) },
+  })
+
+for (const columns of [100, 60]) {
+  test(`the lit label carries its phase's clock, whole, at ${columns} columns`, async ($, on) => {
+    const { ui } = await mountBoard($, on, phaseClockBoard(recentWithCycles([12, 20, 30])), {}, columns)
+    const { bar, labels } = await labelRowOf(ui)
+    expect(labels).toContain('cycle 1 9m')
+    expect(labels.length <= bar.length).toBe(true)
+    expect(await coloursOf(ui, '9m')).toEqual([PEACH])
+    await ui.unmount()
+  })
+
+  test(`a lit label's clock turns red past the phase's median, at ${columns} columns`, async ($, on) => {
+    const { ui } = await mountBoard($, on, phaseClockBoard(recentWithCycles([4, 6, 8])), {}, columns)
+    expect((await labelRowOf(ui)).labels).toContain('cycle 1 9m')
+    expect(await coloursOf(ui, '9m')).toEqual([RED])
+    await ui.unmount()
+  })
+
+  test(`a sitting at its savor reads its clock on the savor label, at ${columns} columns`, async ($, on) => {
+    const { ui } = await mountBoard($, on, litBoard([{ label: 'savor', short: 'savor', state: 'live' }, ...phasesAt(2, -1)], 3), {}, columns)
+    const { bar, labels } = await labelRowOf(ui)
+    expect(labels.startsWith('savor 3m')).toBe(true)
+    expect(labels.length <= bar.length).toBe(true)
+    await ui.unmount()
+  })
+
+  test(`a lit label that would pass the cap ends at it, at ${columns} columns`, async ($, on) => {
+    const { ui } = await mountBoard($, on, litBoard(phasesAt(1, 4), 9), {}, columns)
+    const { bar, labels } = await labelRowOf(ui)
+    expect(labels.endsWith('archive 9m')).toBe(true)
+    expect(labels.length).toBe(bar.length)
+    await ui.unmount()
+  })
+
+  test(`the round's build step carries its own clock, red past its guess, at ${columns} columns`, async ($, on) => {
+    const { ui } = await mountBoard($, on, heldBoard(), {}, columns)
+    expect(await has(ui, '● build S758 30m')).toBe(true)
+    expect(await coloursOf(ui, ' 30m')).toEqual([PEACH])
+    await ui.unmount()
+  })
+}
+
+test("the round's build step reads red once it passes the guess an earlier round's build gives", async ($, on) => {
+  const progress = loopProgress(
+    [NOW - 90 * MIN, `autopilot: ${BRIEFS}s9101-oak-planks.md started`],
+    [NOW - 80 * MIN, `autopilot: ${BRIEFS}s9101-oak-planks.md exited 0 ($5.00)`],
+    [NOW - 40 * MIN, 'round: shelf 1: 1 row closed, 39 rows and 0 findings left ($11.40), origin/main a..b'],
+    [NOW - 40 * MIN, 'stage: plan-2 started'],
+    [NOW - 35 * MIN, 'stage: plan-2 exited 0 ($1.00)'],
+    BUILD_STARTED,
+  )
+  const { ui } = await mountBoard($, on, heldBoard({ progress }))
+  expect(await has(ui, '● build S758 30m')).toBe(true)
+  expect(await coloursOf(ui, ' 30m')).toEqual([RED])
+  await ui.unmount()
+})
+
+for (const folded of [false, true]) {
+  test(`the loop card holds its sitting's bar and action under its header${folded ? ', folded' : ''}, and the lane card keeps its header alone`, async ($, on) => {
+    expect(FOLD_KEY.loop).toBe('l')
+    const { ui } = await mountBoard($, on, heldBoard(), folded ? { loop: true } : {})
+    expect((await liveGlyphs(ui)).length).toBe(1)
+    expect(await countOf(ui, ACTION)).toBe(1)
+    const action = await firstAt(ui, ACTION)
+    expect(action > (await firstAt(ui, '◐ build loop'))).toBe(true)
+    expect(action < (await firstAt(ui, 'S758 run-board-reads-record'))).toBe(true)
+    expect(await has(ui, '(build loop)')).toBe(true)
+    // What waits on Todd stays when folded; the rounds fold away.
+    expect(await has(ui, '◇ Should the lamp stay lit?')).toBe(true)
+    expect(await has(ui, 'closed  left')).toBe(!folded)
+    const buttons: Drawn[] = await ui.findAll({ type: 'Button' })
+    expect(buttons.some(x => x.props?.hotkey === 'l')).toBe(true)
+    await ui.unmount()
+  })
+}
+
+test("the sitting's rows sit above the slice strip", async ($, on) => {
+  const { ui } = await mountBoard($, on, heldBoard({ page: LOOP_PAGE }))
+  const action = await firstAt(ui, ACTION)
+  expect(action > (await firstAt(ui, 'build loop'))).toBe(true)
+  expect(action < (await firstAt(ui, 'slice 1 of 2'))).toBe(true)
+  await ui.unmount()
+})
+
+for (const columns of [100, 63]) {
+  test(`a folded loop card's header carries its summary, cut before its clock and cost, at ${columns} columns`, async ($, on) => {
+    const b = heldBoard()
+    const summary = foldSummary('loop', b)
+    expect(summary).toBe('0 of 40 checks · round 1 · build S758')
+    const { ui } = await mountBoard($, on, b, { loop: true }, columns)
+    const head = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').find(t => t.startsWith('◐ build loop'))
+    // The slice once, then the summary, whose tail gives way first.
+    expect(head?.startsWith('◐ build loop shelf · 0 of 40')).toBe(true)
+    expect(head?.split('shelf').length).toBe(2)
+    expect((await headerFigures(ui))[0]).toBe(`${LOOP_TIME} · $26.40`)
+    await ui.unmount()
+  })
+}
+
+for (const [how, start, end] of [
+  ['exits', BUILD_STARTED, `autopilot: ${S758_BRIEF} exited 0 ($20.00)`],
+  ['was waited on', BUILD_HELD, `waited: ${S758_BRIEF} ($20.00)`],
+] as const) {
+  test(`once the build ${how} while status.json still lists the run, the run's own card draws its bar and action again`, async ($, on) => {
+    const { ui } = await mountBoard($, on, heldBoard({ progress: loopProgress(start, [NOW - 2 * MIN, end]) }))
+    expect((await liveGlyphs(ui)).length).toBe(1)
+    expect(await countOf(ui, ACTION)).toBe(1)
+    expect((await firstAt(ui, ACTION)) > (await firstAt(ui, 'S758 run-board-reads-record'))).toBe(true)
+    await ui.unmount()
+  })
+}
+
+test('a run the loop did not start draws its bar and action on its own card, as today', async ($, on) => {
+  const progress = loopProgress([NOW - 30 * MIN, `autopilot: ${BRIEFS}s9102-brass-hooks.md started`])
+  const { ui } = await mountBoard($, on, heldBoard({ progress }))
+  expect((await liveGlyphs(ui)).length).toBe(1)
+  expect(await countOf(ui, ACTION)).toBe(1)
+  expect((await firstAt(ui, ACTION)) > (await firstAt(ui, 'S758 run-board-reads-record'))).toBe(true)
+  expect(await has(ui, '(build loop)')).toBe(false)
+  await ui.unmount()
+})
+
+test('a run with no record has no phases, so the loop card draws no rows for it and its lane card stays whole', async ($, on) => {
+  const b = heldBoard({ record: null })
+  // Its line is its stage from status.json alone.
+  const line = phaseLine(b.running[0] as Run).text
+  const { ui } = await mountBoard($, on, b)
+  expect(await countOf(ui, line)).toBe(1)
+  expect((await firstAt(ui, line)) > (await firstAt(ui, 'S758 run-board-reads-record'))).toBe(true)
+  await ui.unmount()
+})
+
+for (const [name, more, line] of [
+  ['whose record is newer', { record: { kind: 'newer' } as RecordRead }, 'the record is newer than the board'],
+  ['whose launcher is gone', { alive: false }, 'launcher gone, no finished line'],
+] as const) {
+  test(`a held run ${name} draws its line at the loop card's top, once`, async ($, on) => {
+    const { ui } = await mountBoard($, on, heldBoard(more))
+    expect(await countOf(ui, line)).toBe(1)
+    const at = await firstAt(ui, line)
+    expect(at > (await firstAt(ui, 'build loop'))).toBe(true)
+    expect(at < (await firstAt(ui, 'S758 run-board-reads-record'))).toBe(true)
+    await ui.unmount()
+  })
+}
+
+/** The build loop card's border colour, and the grounds of every band the pane draws. */
+const loopLook = async (ui: Ui): Promise<{ border: string | undefined; grounds: string[] }> => {
+  const boxes: { text?: string; props?: { borderColor?: string } }[] = await (ui as unknown as { findAll: (q: { type: string }) => Promise<{ text?: string; props?: { borderColor?: string } }[]> }).findAll({ type: 'Box' })
+  const card = boxes.filter(x => x.props?.borderColor !== undefined && /[◐⚠✗●] build loop/.test(x.text ?? '')).at(-1)
+  // A band's text is its words in capitals or a blank row across the card, on a peach, blue or yellow ground.
+  const isBand = (text: string): boolean => /^\s*[A-Z]{3,}/.test(text) || (text.trim() === '' && text.length >= 20)
+  const grounds = (await ui.findAll({ type: 'Text' })).flatMap(t => {
+    const ground = t.props?.backgroundColor
+    return ground !== undefined && [PEACH, SAPPHIRE, YELLOW].includes(ground) && isBand(t.text ?? '') ? [ground] : []
+  })
+  return { border: card?.props?.borderColor, grounds }
+}
+
+test('a building loop draws no band and a quiet border', async ($, on) => {
+  const { ui } = await mountBoard($, on, heldBoard())
+  expect(await loopLook(ui)).toEqual({ border: SURFACE2, grounds: [] })
+  expect(await has(ui, 'BUILDING')).toBe(false)
+  await ui.unmount()
+})
+
+test('a loop between sittings draws no band and a quiet border, and keeps its numerals', async ($, on) => {
+  const progress = loopProgress(BUILD_STARTED, [NOW - 10 * MIN, `autopilot: ${S758_BRIEF} exited 0 ($20.00)`], [NOW - 9 * MIN, 'stage: plan-2 started'])
+  const { ui } = await mountBoard($, on, heldBoard({ progress }))
+  expect(await loopLook(ui)).toEqual({ border: SURFACE2, grounds: [] })
+  expect(await has(ui, 'PLANNING')).toBe(false)
+  expect(await has(ui, 'minutes')).toBe(true)
+  await ui.unmount()
+})
+
+test('a hung check keeps its band and its yellow border', async ($, on) => {
+  const progress = loopProgress(BUILD_STARTED, [NOW - 10 * MIN, `autopilot: ${S758_BRIEF} exited 0 ($20.00)`], [NOW - 9 * MIN, 'check: shelf started'])
+  const { ui } = await mountBoard($, on, heldBoard({ progress, hung: 'the lamp stays open' }))
+  const look = await loopLook(ui)
+  expect(look.border).toBe(YELLOW)
+  expect(look.grounds.length > 0 && look.grounds.every(g => g === YELLOW)).toBe(true)
+  expect(await has(ui, 'CHECK HUNG')).toBe(true)
+  await ui.unmount()
+})
+
+for (const [name, parked, red, line] of [
+  ['one blocking and three that block nothing', [{ item: 'lamp', question: 'Which lamp?' }, ...['a', 'b', 'c'].map(q => ({ item: '', question: q }))], 1, null],
+  ['one blocking and four that block nothing', [{ item: 'lamp', question: 'Which lamp?' }, ...['a', 'b', 'c', 'd'].map(q => ({ item: '', question: q }))], 1, '◇ 4 more block nothing  dispatch.sh mine lists them'],
+  ['a question with no item', [{ question: 'Which lamp?' }, ...['a', 'b', 'c', 'd'].map(q => ({ item: '', question: q }))], 1, '◇ 4 more block nothing  dispatch.sh mine lists them'],
+  ['two blocking and four that block nothing', [{ item: 'lamp', question: 'Which lamp?' }, { question: 'Which hook?' }, ...['a', 'b', 'c', 'd'].map(q => ({ item: '', question: q }))], 2, '◇ 4 more block nothing  dispatch.sh mine lists them'],
+] as const) {
+  test(`parked: ${name} draws ${red} red and ${line === null ? 'no' : 'one'} yellow line, and counts only what blocks`, async ($, on) => {
+    const { ui } = await pollPane($, on, pageloopFiles({ [`${PAGELOOP_RUN}/parked-1.json`]: JSON.stringify(parked) }))
+    const texts = (await ui.findAll({ type: 'Text' })).filter(t => (t.text ?? '').startsWith('◇ '))
+    expect(texts.filter(t => t.props?.color === RED && !(t.text ?? '').includes('block nothing')).length).toBe(red)
+    const idle = texts.map(t => t.text ?? '').filter(t => t.includes('block nothing') && t.includes('lists them'))
+    expect(idle).toEqual(line === null ? [] : [line])
+    expect(await coloursOf(ui, '◇ 4 more block nothing  ')).toEqual(line === null ? [] : [YELLOW])
+    expect(await has(ui, `${red} ${red === 1 ? 'waits' : 'wait'} on you`)).toBe(true)
+    // The yours tile counts what blocks, in red.
+    expect(await coloursOf(ui, tileFace(String(red), 'yours').top)).toContain(RED)
+    expect(await coloursOf(ui, tileFace(String(red + 4), 'yours').top)).not.toContain(RED)
+    await ui.unmount()
+  })
+}
+
+test('the hint line and the toasts read the same with the loop holding its sitting', () => {
+  const b = heldBoard()
+  const raw = parseStatus(S758_AT_20)
+  if (raw === null) throw new Error('status did not parse')
+  const bare = buildBoard(raw, new Set([1, 11]), NOW, { records: { [S758_BRIEF]: runRead() }, runLogs: { [S758_BRIEF]: { action: { text: ACTION, sinceMs: null }, events: [] } } })
+  expect(statusLine(b)).toBe(statusLine(bare))
+  expect(inFlight(b)).toBe(inFlight(bare))
+  expect(b.running.map(r => r.cost)).toEqual([20])
 })
 
 // ---------- finished runs from their records ----------

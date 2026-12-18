@@ -33,8 +33,9 @@ import {
   isLoopLanding,
   ledgerSpends,
   phaseGlyphs,
+  barLabels,
+  loopHeld,
   phaseLine,
-  phaseName,
   segmentWidth,
   shortDollars,
   sparkGlyphs,
@@ -56,7 +57,7 @@ import {
   yoursOf,
   waitingOf,
 } from './board'
-import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
+import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { briefStore } from './brief-store'
 import type { BriefPort, BriefsRead } from './brief-store'
@@ -126,12 +127,10 @@ const LOOP_COLOR: Record<LoopTone, string> = {
   stop: F.red,
   yours: F.red,
   between: F.sapphire,
-  bandBuilding: F.mantle,
-  bandBetween: F.mantle,
   bandHung: F.mantle,
 }
-// The grounds behind the words that sit on one: a step's green, and each phase's band.
-const LOOP_GROUND: Partial<Record<LoopTone, string>> = { inside: F.green, bandBuilding: F.peach, bandBetween: F.sapphire, bandHung: F.yellow }
+// The grounds behind the words that sit on one: a step's green, and a hung check's band.
+const LOOP_GROUND: Partial<Record<LoopTone, string>> = { inside: F.green, bandHung: F.yellow }
 
 // Each lane's colour, on its card's pill.
 const LANE_COLOR: Record<string, string> = { epic: F.pink, fix: F.teal }
@@ -203,7 +202,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-23' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-24' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -307,7 +306,7 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
   for (const [i, name] of names.entries()) {
     const progress = texts[i] ?? ''
     const isLive = isLocked && i === 0
-    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, questions: null, logs: {}, hung: null }
+    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, questions: null, idle: null, logs: {}, hung: null }
     if (buildLoopOf(input) === null) continue
     const run = `${dir}/${name}`
     const files = await ls(run)
@@ -317,16 +316,16 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
     const isCheck = step?.kind === 'check' && checkLog?.startsWith(`check-${step.name}-`) === true
     const stepLog = step?.kind === 'plan' || step?.kind === 'review' ? `${run}/${step.name}.log` : null
     stepLogs.keep(new Set(stepLog === null ? [] : [stepLog]))
-    const [findings, questions, tail, tests, tool] = await Promise.all([
+    const [findings, asked, tail, tests, tool] = await Promise.all([
       $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(openFindings).catch(() => null),
       // A run with no parked file yet has parked nothing.
-      parked === null ? [] : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
+      parked === null ? { questions: [], idle: 0 } : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
       isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
       isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,
       // A log that could not be read draws no action.
       stepLog === null ? null : stepLogs.read(filePort($), stepLog, stepLog).then(read => read?.action ?? null),
     ])
-    return buildLoopOf({ ...input, findings, questions, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
+    return buildLoopOf({ ...input, findings, questions: asked?.questions ?? null, idle: asked?.idle ?? null, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
   }
   stepLogs.keep(new Set())
   return null
@@ -838,12 +837,17 @@ export const register: Register = on => {
 
     // The bar and its labels: one braille block per phase, green when done,
     // peach and filled to the run's fill in flight, a grey baseline to come; `⋮` where
-    // session 2 takes over and a `⡇` cap at the end.
-    const phaseRows = (r: Run, width: number) => {
+    // session 2 takes over and a `⡇` cap at the end. The lit label carries the
+    // time in its phase, red past the phase's median over RECENT.
+    const phaseRows = (r: Run, width: number, checkedAt: number) => {
       const cut = r.phases.findIndex(p => p.label === 'simplify')
       const last = r.phases.length - 1
       const color = (p: Phase): string => (p.state === 'done' ? F.green : p.state === 'live' ? F.peach : F.surface2)
       const labelColor = (p: Phase): string => (p.state === 'done' ? F.overlay2 : p.state === 'live' ? F.peach : F.surface2)
+      const since = r.phaseSinceMs
+      const isLate = since !== null && r.phaseMedianMs !== null && checkedAt - since > r.phaseMedianMs
+      const { labels, cells } = barLabels(r.phases, width, since === null ? '' : elapsed(since, checkedAt))
+      const ends = labels.map(l => l.at + l.text.length)
       return [
         <Text>
           {r.phases.map((p, i) => (
@@ -854,15 +858,16 @@ export const register: Register = on => {
             </Text>
           ))}
         </Text>,
-        <Text>
-          {r.phases.map((p, i) => (
+        <Text wrap="truncate-end">
+          {labels.map((l, i) => (
             <Text>
-              {i === cut && '  '}
-              <Text color={labelColor(p)} bold={p.state === 'live'}>
-                {phaseName(p, width - 1).padEnd(width)}
+              {' '.repeat(Math.max(0, l.at - (i === 0 ? 0 : (ends[i - 1] ?? 0))))}
+              <Text color={l.isClock && isLate ? F.red : labelColor(l.phase)} bold={l.phase.state === 'live' && !l.isClock}>
+                {l.text}
               </Text>
             </Text>
           ))}
+          {' '.repeat(Math.max(0, cells - (ends.at(-1) ?? 0)))}
         </Text>,
       ]
     }
@@ -873,7 +878,7 @@ export const register: Register = on => {
       const timer = countUp(line.sinceMs, checkedAt)
       return (
         <Box flexDirection="column" marginTop={1}>
-          {phaseRows(r, width)}
+          {phaseRows(r, width, checkedAt)}
           <Box columnGap={2}>
             <Box flexShrink={1} minWidth={0}>
               <Text wrap="truncate-end" color={r.isLimited ? F.yellow : F.overlay2}>
@@ -889,6 +894,16 @@ export const register: Register = on => {
         </Box>
       )
     }
+
+    // A run's rows under its header: the bar and action while it lives, else the line that says why it draws none.
+    const runBody = (r: Run, width: number, checkedAt: number) =>
+      r.isAlive && r.source === 'newer' ? (
+        <Text color={F.yellow}>{RECORD_NEWER}</Text>
+      ) : r.isAlive ? (
+        liveRows(r, width, checkedAt)
+      ) : (
+        <Text color={F.red}>launcher gone, no finished line</Text>
+      )
 
     if (b === null) {
       return (
@@ -1046,22 +1061,27 @@ export const register: Register = on => {
     // fold and keeps the choice, with the one-line summary while folded.
     const hasBlocked = b.blocked.length > 0
     const folded = (card: FoldCard): boolean => isFolded(card, setByHand, hasBlocked)
-    const cardHead = (card: FoldCard, label: string, color: string) => {
-      const isClosed = folded(card)
+    const foldButton = (card: FoldCard, children: JSX.Element | JSX.Element[]) => {
       const flip = async () => {
-        const next = { ...setByHand, [card]: !isClosed }
+        const next = { ...setByHand, [card]: !folded(card) }
         await update($, folds, () => next)
         await $.store.set(FOLDS_KEY, next)
       }
       return (
         <Button key={`fold-${card}`} hotkey={FOLD_KEY[card]} plain onPress={flip}>
-          <Text bold color={color}>
-            {isClosed ? '▸ ' : '▾ '}
-            {label}
-          </Text>
-          {isClosed && <Text color={F.overlay2}>{`  ${foldSummary(card, b)}`}</Text>}
+          {children}
         </Button>
       )
+    }
+    const cardHead = (card: FoldCard, label: string, color: string) => {
+      const isClosed = folded(card)
+      return foldButton(card, [
+        <Text bold color={color}>
+          {isClosed ? '▸ ' : '▾ '}
+          {label}
+        </Text>,
+        ...(isClosed ? [<Text color={F.overlay2}>{`  ${foldSummary(card, b)}`}</Text>] : []),
+      ])
     }
 
     // The timeline's track, and one lane drawn as runs of cells that share a
@@ -1132,13 +1152,8 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
-    // The build loop's card, its border the phase's colour: yellow for a hung check, red for a loop that stopped or is gone.
-    const loopBorder = (l: BuildLoop): string => {
-      if (l.hung !== null) return F.yellow
-      if (l.state === 'stopped' || l.state === 'gone') return F.red
-      const phase = loopPhase(l)
-      return phase === 'building' ? F.peach : phase === 'between' ? F.sapphire : F.surface2
-    }
+    // The build loop's card's border: yellow for a hung check, red for a loop that stopped or is gone, else the quiet grey.
+    const loopBorder = (l: BuildLoop): string => (l.hung !== null ? F.yellow : l.state === 'stopped' || l.state === 'gone' ? F.red : F.surface2)
     const loopSpan = (s: LoopSpan) => (
       <Text color={LOOP_COLOR[s.tone]} backgroundColor={LOOP_GROUND[s.tone]} bold={s.bold === true}>
         {s.text}
@@ -1157,11 +1172,19 @@ export const register: Register = on => {
           </Box>
         </Box>
       )
-    const buildLoopCard = (l: BuildLoop) => (
-      <Box {...CARD} borderColor={loopBorder(l)}>
-        {buildLoopRows(l, b.checkedAt, e.props.bodyColumns - 4).map(loopRow)}
-      </Box>
-    )
+    // The build loop's card: its header, a Button on `l` that folds it, then
+    // the rows of the sitting it holds, opened or folded, then its own rows.
+    const held = loopHeld(b)
+    const buildLoopCard = (l: BuildLoop) => {
+      const [head, ...rest] = buildLoopRows(l, b.checkedAt, e.props.bodyColumns - 4, folded('loop') ? foldSummary('loop', b) : null)
+      return (
+        <Box {...CARD} borderColor={loopBorder(l)}>
+          {head !== undefined && foldButton('loop', loopRow(head))}
+          {held !== null && runBody(held, segmentWidth(e.props.bodyColumns - 4, held.phases.length), b.checkedAt)}
+          {rest.map(loopRow)}
+        </Box>
+      )
+    }
     const tileRow = (row: typeof tiles) => (
       <Box marginTop={1} justifyContent="space-between" columnGap={2}>
         {row.map(t => {
@@ -1307,26 +1330,13 @@ export const register: Register = on => {
                     {b.buildLoop?.state === 'running' && b.buildLoop.live?.sitting === r.sitting && <Text color={F.overlay2}> (build loop)</Text>}
                   </Text>
                   <Text color={F.overlay2}>
-                    {r.isAlive && r.phaseSinceMs !== null && (
-                      <Text>
-                        <Text color={r.phaseMedianMs !== null && b.checkedAt - r.phaseSinceMs > r.phaseMedianMs ? F.red : F.peach}>
-                          {elapsed(r.phaseSinceMs, b.checkedAt)}
-                        </Text>
-                        <Text color={F.overlay0}> · </Text>
-                      </Text>
-                    )}
                     <Text color={F.text}>{elapsed(r.startedMs, b.checkedAt)}</Text>
                     <Text color={F.overlay0}> · </Text>
                     <Text color={F.text}>{money(r.cost)}</Text>
                   </Text>
                 </Box>
-                {r.isAlive && r.source === 'newer' ? (
-                  <Text color={F.yellow}>{RECORD_NEWER}</Text>
-                ) : r.isAlive ? (
-                  liveRows(r, segmentWidth(e.props.bodyColumns, r.phases.length), b.checkedAt)
-                ) : (
-                  <Text color={F.red}>launcher gone, no finished line</Text>
-                )}
+                {/* The run the build loop holds draws its rows on the loop's card. */}
+                {r !== held && runBody(r, segmentWidth(e.props.bodyColumns, r.phases.length), b.checkedAt)}
               </Box>
             ))}
           </Box>

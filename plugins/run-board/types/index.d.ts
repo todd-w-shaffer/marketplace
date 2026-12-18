@@ -213,7 +213,7 @@ export type TreeRow = {
 }
 
 /** Each foldable card, by the hotkey its header answers. */
-export type FoldCard = 'recent' | 'queued' | 'blocked' | 'timeline' | 'epics'
+export type FoldCard = 'recent' | 'queued' | 'blocked' | 'timeline' | 'epics' | 'loop'
 
 /** The folds set by hand: true folded, false unfolded. A card absent follows its default. */
 export type Folds = Partial<Record<FoldCard, boolean>>
@@ -262,7 +262,7 @@ export type BuildLoop = {
   /** The round's stages, done, live and to come. */
   stages: BuildStage[]
   stageSinceMs: number | null
-  /** The loop's spend, a sitting's only once its run ends. */
+  /** The loop's spend, its open build's running sitting's included: `buildBoard` adds that until the loop logs the build's end. */
   cost: number
   /** What it does this second; null while a sitting builds, whose card shows it, and once the loop ended. */
   now: BuildNow | null
@@ -272,8 +272,10 @@ export type BuildLoop = {
   launch: string[] | null
   /** The open findings, or null when they could not be read. */
   findings: number | null
-  /** The questions parked for Todd, or null when they could not be read. */
+  /** The questions parked for Todd that block, or null when they could not be read. */
   questions: string[] | null
+  /** How many parked questions block nothing, or null when they could not be read. */
+  idle: number | null
   /** When the live stage's log was last written, once that is QUIET_MS back, else null. */
   quietSinceMs: number | null
   /** Why the live check is hung, as its log says, else null. */

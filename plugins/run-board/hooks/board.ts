@@ -395,6 +395,32 @@ export function phaseName(p: Phase, room: number): string {
   return names.find(n => n.length <= room) ?? (names[names.length - 1] ?? '').slice(0, room)
 }
 
+/** A label under the bar: its text, the column it starts at, its phase, and whether it is the lit phase's clock. */
+export type BarLabel = { text: string; at: number; phase: Phase; isClock: boolean }
+
+/**
+ * The labels under a bar of `width`-column blocks, each at its block's left
+ * edge; the `⋮` before `simplify` moves that block and those after it two
+ * columns right. The lit phase's label is its longest name, then `clock`,
+ * drawn whole over the labels after it, which drop while covered. A lit label
+ * that would pass the bar's cap ends at the cap and covers the labels before
+ * it. `cells` is the bar's width, its cap included.
+ */
+export function barLabels(phases: readonly Phase[], width: number, clock: string): { labels: BarLabel[]; cells: number } {
+  const cut = phases.findIndex(p => p.label === 'simplify')
+  const cells = phases.length * width + (cut === -1 ? 0 : 2)
+  const plain = phases.map((p, i): BarLabel => ({ text: phaseName(p, width - 1), at: i * width + (cut !== -1 && i >= cut ? 2 : 0), phase: p, isClock: false }))
+  const lit = plain.find(l => l.phase.state === 'live')
+  if (lit === undefined) return { labels: plain, cells }
+  const name = phaseName(lit.phase, Number.POSITIVE_INFINITY)
+  const whole = clock === '' ? name : `${name} ${clock}`
+  const at = Math.max(0, Math.min(lit.at, cells - whole.length))
+  // A label keeps one blank column on each side of the lit one, or drops.
+  const isClear = (l: BarLabel): boolean => l.at + l.text.length < at || l.at > at + whole.length
+  const own: BarLabel[] = [{ text: name, at, phase: lit.phase, isClock: false }, ...(clock === '' ? [] : [{ text: clock, at: at + name.length + 1, phase: lit.phase, isClock: true }])]
+  return { labels: [...plain.filter(l => l !== lit && isClear(l)), ...own].sort((x, y) => x.at - y.at), cells }
+}
+
 /** `n` dollars in whole dollars with thousands separators: `$4,629`. */
 export const dollars = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`
 
@@ -473,15 +499,16 @@ export function loopStageOf(files: readonly LoopFile[], progress: string): strin
 }
 
 /**
- * The loop's spend so far: each finished stage's and landing's `($N)`, plus
- * the newest `$N so far` of the session in flight. A landing's spend in
- * flight is its fix run's, which the board counts already.
+ * The loop's spend so far: each finished stage's and landing's `($N)`, and
+ * each `waited:` build's, plus the newest `$N so far` of the session in
+ * flight. A landing's spend in flight is its fix run's, which the board
+ * counts already.
  */
 export function loopCostOf(progress: string): number {
   let done = 0
   let live = 0
   for (const line of progress.split('\n')) {
-    const end = /^(?:stage|autopilot): .*\(\$(\d+(?:\.\d+)?)\)$/.exec(line)
+    const end = /^(?:stage|autopilot|waited): .*\(\$(\d+(?:\.\d+)?)\)$/.exec(line)
     if (end) {
       done += Number(end[1])
       live = 0
@@ -501,6 +528,33 @@ export function buildLoop(name: string, files: readonly LoopFile[], progress: st
     startedMs: runStartedMs(name) ?? now,
     cost: loopCostOf(progress),
   }
+}
+
+/**
+ * The build loop with its open build's spend: while the round's build step is
+ * live, the loop's cost and the round's add the running sitting's `cost`, the
+ * figure its own card shows. The loop's line for the build's end closes the
+ * step and counts the build itself, so the run's spend is never added twice.
+ */
+/** The sitting the loop's open build step builds, or null when no build step is open. */
+const buildingSitting = (l: BuildLoop | null): string | null =>
+  l?.live?.sitting != null && l.stages.find(s => s.state === 'live')?.kind === 'build' ? l.live.sitting : null
+
+function withBuildSpend(l: BuildLoop | null, running: readonly Run[]): BuildLoop | null {
+  const sitting = buildingSitting(l)
+  const run = sitting === null ? undefined : running.find(r => r.sitting === sitting)
+  return l === null || l.live === null || run === undefined ? l : { ...l, cost: l.cost + run.cost, live: { ...l.live, cost: l.live.cost + run.cost } }
+}
+
+/**
+ * The run the build loop holds: the running sitting its open build step builds,
+ * when that run has a record or a line of its own to draw. Its bar and action
+ * draw on the loop's card, and its own card keeps its header. Null with none.
+ */
+export function loopHeld(b: Board): Run | null {
+  const sitting = b.buildLoop?.state === 'running' ? buildingSitting(b.buildLoop) : null
+  const run = sitting === null ? undefined : b.running.find(r => r.sitting === sitting)
+  return run === undefined || run.source === 'status' ? null : run
 }
 
 export function buildBoard(
@@ -639,7 +693,7 @@ export function buildBoard(
     spend,
     isDispatcherLive: raw.dispatcher !== null && alive.has(raw.dispatcher),
     loop,
-    buildLoop: extra.buildLoop ?? null,
+    buildLoop: withBuildSpend(extra.buildLoop ?? null, running),
     running,
     queued,
     finished,
@@ -1571,7 +1625,7 @@ export function statusLine(b: Board): string | undefined {
 }
 
 /** Each foldable card's header hotkey. */
-export const FOLD_KEY: Record<FoldCard, string> = { recent: 'r', queued: 'q', blocked: 'b', timeline: 't', epics: 'e' }
+export const FOLD_KEY: Record<FoldCard, string> = { recent: 'r', queued: 'q', blocked: 'b', timeline: 't', epics: 'e', loop: 'l' }
 
 /**
  * Whether a card is folded: as set by hand, else folded for recent while
@@ -1607,6 +1661,14 @@ export function foldSummary(card: FoldCard, b: Board): string {
       .join(' · ')
   }
   if (card === 'epics') return b.epics.map(e => `${e.label} ${shippedCount(e)}/${e.cells.length}`).join(' · ')
+  if (card === 'loop') {
+    // The slice is in the header already.
+    const l = b.buildLoop
+    if (l === null) return ''
+    const checks = l.total === null ? '' : l.left === null ? `${l.total} checks` : `${l.total - l.left} of ${l.total} checks`
+    const doing = l.state !== 'running' ? '' : l.now !== null ? l.now.label : l.live?.sitting != null ? `build ${l.live.sitting}` : ''
+    return [checks, l.live === null ? '' : `round ${l.live.n}`, doing].filter(p => p !== '').join(' · ')
+  }
   const last = b.recent[0]
   return last === undefined ? 'none live' : `${b.recent.length} live · last ${last.sitting} ${agoShort(last.endedMs, b.checkedAt)} ago`
 }

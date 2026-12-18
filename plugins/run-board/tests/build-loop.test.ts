@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, hungLine, launchSlices, liveStepOf, loopPhase, newestParked, openFindings, parkedQuestions, pageSlices, placeName, QUIET_MS, wrapWords } from '../hooks/build-loop'
+import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, hungLine, launchSlices, liveStepOf, newestParked, openFindings, parkedQuestions, pageSlices, placeName, QUIET_MS, wrapWords } from '../hooks/build-loop'
 import type { BuildLoopInput, LoopRow } from '../hooks/build-loop'
 
 const T0 = Date.parse('2026-03-02T08:00:00Z')
@@ -55,6 +55,7 @@ const input = (lines: readonly (readonly [number, string])[], extra: Partial<Bui
   tool: null,
   findings: 1,
   questions: [],
+  idle: 0,
   logs: {},
   hung: null,
   ...extra,
@@ -178,7 +179,7 @@ test('quiet shows once the live stage has logged nothing for a few minutes, and 
   expect(loopOf(PLANNING, { now: at, logs: { 'plan-3.log': at - QUIET_MS + 1 } }).quietSinceMs).toBe(null)
   expect(loopOf(PLANNING, { now: at, logs: { 'plan-3.log': at - 6 * MIN, 'plan-2.log': at } }).quietSinceMs).toBe(at - 6 * MIN)
   const rows = draw(PLANNING, { now: at, logs: { 'plan-3.log': at - 6 * MIN } })
-  expect(rows.some(r => r.includes('● plan quiet 6m'))).toBe(true)
+  expect(rows.some(r => r.includes('● plan 16m quiet 6m'))).toBe(true)
   expect(rows.join('\n')).not.toContain('hung')
 })
 
@@ -216,7 +217,7 @@ test('a stop, an end and a loop that is gone each say which happened, and why', 
 
 test('the card draws each round as a step that starts where the last one stopped', () => {
   expect(draw(PLANNING)).toEqual([
-    '◐ build loop shelf                                   6m · 3h20m · $62.25',
+    `${'◐ build loop shelf'.padEnd(58)}3h20m · $62.25`,
     '',
     '30 of 40 checks                    1 finding open · nothing waits on you',
     '',
@@ -224,7 +225,7 @@ test('the card draws each round as a step that starts where the last one stopped
     '  1 ⣿ oak planks                                    1    39  1h20m   $25',
     expect.stringContaining('brass hooks'),
     '▸ 3                        planning ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀      ·    10     6m    $1',
-    '   └─● plan   ○ build ~1h10m   ○ check ~4m   ○ review ~15m',
+    '   └─● plan 6m   ○ build ~1h10m   ○ check ~4m   ○ review ~15m',
   ])
 })
 
@@ -254,10 +255,11 @@ test('past five rounds the oldest fold into one row with their sums', () => {
 test('a narrow card turns the steps into one bar and keeps every figure', () => {
   const rows = draw(PLANNING, {}, 44)
   expect(rows.every(r => r.length <= 44)).toBe(true)
-  expect(rows[0]).toBe('◐ build loop shelf       6m · 3h20m · $62.25')
+  expect(rows[0]).toBe(`${'◐ build loop shelf'.padEnd(30)}3h20m · $62.25`)
   expect(rows[3]).toBe(`${'⣿'.repeat(33)}${'⣀'.repeat(11)}`)
   expect(rows.find(r => r.includes('oak planks'))).toMatch(/1 +39 +1h20m +\$25$/)
-  expect(rows.some(r => r.includes('○ build ~1h10m'))).toBe(true)
+  // The live clock stays, so the guess to come gives way.
+  expect(rows).toContain('  └─● plan 6m ○ build ○ check ○ review')
 })
 
 test('a question shows whole, in the colour of what is yours', () => {
@@ -278,7 +280,7 @@ test('a part that could not be read drops its words and nothing else', () => {
 test('findings and parked questions are read by shape, and the newest parked file by number', () => {
   expect(openFindings('[{"state":"open"},{"state":"fixed"},{"state":"open"}]')).toBe(2)
   expect(openFindings('{')).toBe(null)
-  expect(parkedQuestions('[{"item":"a","question":"Which lamp?"},{"item":"b"}]')).toEqual(['Which lamp?'])
+  expect(parkedQuestions('[{"item":"a","question":"Which lamp?"},{"item":"b"}]')).toEqual({ questions: ['Which lamp?'], idle: 0 })
   expect(parkedQuestions('nope')).toBe(null)
   expect(newestParked(['parked-9.json', 'parked-10.json', 'plan-11.json'])).toBe('parked-10.json')
   expect(newestParked([])).toBe(null)
@@ -304,23 +306,68 @@ test('a live check shows how far its tests are, how many fail, and the last one 
   const loop = loopOf(CHECKING, { now: at, checkLog: CHECK_LOG })
   expect(loop.now).toEqual({ label: 'testing', done: 2, of: 8, failing: 1, text: 'The shelf › Its lamp › Press · laptop', sinceMs: null })
   const rows = drawAll(CHECKING, { now: at, checkLog: CHECK_LOG })
-  expect(rows[3]).toBe('  TESTING  round 2')
+  expect(rows.join('\n')).not.toContain('TESTING')
   expect(rows.find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing    ~min left')
   expect(rows).toContain(`${'⣿'.repeat(18)}${'⣀'.repeat(54)}`)
   expect(rows).toContain('The shelf › Its lamp › Press · laptop')
   for (const width of [72, 44]) expect(drawAll(CHECKING, { now: at, checkLog: CHECK_LOG }, width).every(r => r.length <= width)).toBe(true)
 })
 
-test('each phase has its own look: one peach band for a build, a tall blue one between', () => {
+test('only a hung check draws a band: a build and the loop between sittings draw none, and keep their numerals', () => {
   const tones = (lines: [number, string][], extra: Partial<BuildLoopInput> = {}): string[] =>
     buildLoopRows(loopOf(lines, extra), T0 + 200 * MIN, 72).flatMap(r => r.left.filter(s => s.tone.startsWith('band')).map(s => `${s.tone} ${s.text.length}`))
   const building: [number, string][] = [...ROUND_1, ...ROUND_2.slice(0, 3)]
-  expect(tones(building)).toEqual(['bandBuilding 72'])
-  expect(drawAll(building)[2]).toBe('  BUILDING  S9102  brass hooks')
-  expect(tones(PLANNING)).toEqual(['bandBetween 72', 'bandBetween 72', 'bandBetween 72'])
+  expect(tones(building)).toEqual([])
+  expect(drawAll(building)[0]).toContain('◐ build loop')
+  expect(drawAll(building).join('\n')).not.toContain('BUILDING')
+  expect(tones(PLANNING)).toEqual([])
+  expect(drawAll(PLANNING)[0]).toContain('◐ build loop')
+  expect(drawAll(PLANNING).join('\n')).not.toContain('PLANNING')
+  expect(drawAll(CHECKING, { now: T0 + 174 * MIN, checkLog: CHECK_LOG }).find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing    ~min left')
   expect(tones(CHECKING, { hung: 'the lamp stays open' })).toEqual(['bandHung 72', 'bandHung 72', 'bandHung 72'])
-  expect([loopPhase(loopOf(building)), loopPhase(loopOf(PLANNING)), loopPhase(loopOf(PLANNING, { isLive: false }))]).toEqual(['building', 'between', null])
   expect(tones(PLANNING, { isLive: false })).toEqual([])
+})
+
+test("the live step carries its own clock, red past its guess, at every width the joint row tries", () => {
+  const live = (lines: [number, string][], at: number, width: number) => {
+    const rows = buildLoopRows(loopOf(lines, { now: at }), at, width)
+    const joint = rows.find(r => r.left.some(s => s.text.includes('└─') || s.text.includes('├─')))
+    return { text: textOf(joint ?? { left: [] }, width), clock: joint?.left.find(s => /^ \d+(h\d+)?m$/.test(s.text)) }
+  }
+  const building: [number, string][] = [...ROUND_1, ...ROUND_2.slice(0, 3)]
+  // The round's build started at 90; round 1's took an hour.
+  for (const width of [72, 44, 30]) {
+    expect(live(building, T0 + 140 * MIN, width).text).toContain('● build S9102 50m')
+    expect(live(building, T0 + 140 * MIN, width).clock?.tone).toBe('live')
+    expect(live(building, T0 + 200 * MIN, width).text).toContain('● build S9102 1h50m')
+    expect(live(building, T0 + 200 * MIN, width).clock?.tone).toBe('late')
+  }
+  // The plan's guess is the median of 5m and 10m.
+  expect(live(PLANNING, T0 + 200 * MIN, 72).clock).toMatchObject({ text: ' 6m', tone: 'live' })
+  expect(live(PLANNING, T0 + 204 * MIN, 72).clock).toMatchObject({ text: ' 10m', tone: 'late' })
+})
+
+test('questions that block nothing draw past three as one yellow line, and only the blocking ones count', () => {
+  const draw72 = (questions: string[], idle: number) => buildLoopRows(loopOf(PLANNING, { questions, idle }), T0 + 200 * MIN, 72)
+  const idleRow = (rows: LoopRow[]) => rows.find(r => textOf(r, 72).includes('block nothing'))
+  expect(idleRow(draw72(['Which lamp?'], 3))).toBe(undefined)
+  const four = draw72(['Which lamp?'], 4)
+  expect(textOf(idleRow(four) ?? { left: [] }, 72)).toBe('◇ 4 more block nothing  dispatch.sh mine lists them')
+  expect(idleRow(four)?.left.map(s => s.tone)).toEqual(['warn', 'dim'])
+  expect(four.filter(r => r.left[0]?.tone === 'yours').length).toBe(1)
+  expect(four.some(r => textOf(r, 72).includes('1 waits on you'))).toBe(true)
+  expect(loopOf(PLANNING, { questions: ['Which lamp?'], idle: 4 }).idle).toBe(4)
+})
+
+test('a parked question blocks unless its item is a string that trims to empty', () => {
+  const parked = JSON.stringify([
+    { item: 'lamp', question: 'Which lamp?' },
+    { item: '  ', question: 'Brass or iron?' },
+    { item: '', question: 'Felt or cork?' },
+    { question: 'Which shelf?' },
+    { item: 7, question: 'Which hook?' },
+  ])
+  expect(parkedQuestions(parked)).toEqual({ questions: ['Which lamp?', 'Which shelf?', 'Which hook?'], idle: 2 })
 })
 
 test("a live check is late by its own pace, not by a faster round's time", () => {

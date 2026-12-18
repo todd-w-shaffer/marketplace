@@ -134,7 +134,7 @@ One part of the page, with its own design check. The loop works on the newest sl
 One plan, build, check and review of a slice. It is done once the loop writes its `round:` line.
 
 **Phase**:
-What a live build loop is in: building, while a sitting runs, or between sittings, while the loop itself tests, reviews, plans or waits.
+What a live build loop is in: building, while a sitting runs and its bar draws at the top of the loop's card, or between sittings, while the loop itself tests, reviews, plans or waits under big numerals. Neither draws a band: only a hung check does.
 _Avoid_: stage (one step of a round)
 
 **Checks**:
