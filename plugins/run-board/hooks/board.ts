@@ -530,19 +530,21 @@ export function buildLoop(name: string, files: readonly LoopFile[], progress: st
   }
 }
 
+/** The running sitting the loop's open build step builds, or undefined when no build step is open. */
+function buildingRun(l: BuildLoop | null, running: readonly Run[]): Run | undefined {
+  const sitting = l?.live?.sitting
+  if (sitting == null || l?.stages.find(s => s.state === 'live')?.kind !== 'build') return undefined
+  return running.find(r => r.sitting === sitting)
+}
+
 /**
  * The build loop with its open build's spend: while the round's build step is
  * live, the loop's cost and the round's add the running sitting's `cost`, the
  * figure its own card shows. The loop's line for the build's end closes the
  * step and counts the build itself, so the run's spend is never added twice.
  */
-/** The sitting the loop's open build step builds, or null when no build step is open. */
-const buildingSitting = (l: BuildLoop | null): string | null =>
-  l?.live?.sitting != null && l.stages.find(s => s.state === 'live')?.kind === 'build' ? l.live.sitting : null
-
 function withBuildSpend(l: BuildLoop | null, running: readonly Run[]): BuildLoop | null {
-  const sitting = buildingSitting(l)
-  const run = sitting === null ? undefined : running.find(r => r.sitting === sitting)
+  const run = buildingRun(l, running)
   return l === null || l.live === null || run === undefined ? l : { ...l, cost: l.cost + run.cost, live: { ...l.live, cost: l.live.cost + run.cost } }
 }
 
@@ -552,8 +554,7 @@ function withBuildSpend(l: BuildLoop | null, running: readonly Run[]): BuildLoop
  * draw on the loop's card, and its own card keeps its header. Null with none.
  */
 export function loopHeld(b: Board): Run | null {
-  const sitting = b.buildLoop?.state === 'running' ? buildingSitting(b.buildLoop) : null
-  const run = sitting === null ? undefined : b.running.find(r => r.sitting === sitting)
+  const run = b.buildLoop?.state === 'running' ? buildingRun(b.buildLoop, b.running) : undefined
   return run === undefined || run.source === 'status' ? null : run
 }
 
