@@ -25,7 +25,8 @@
 //    anything is staged; one that is ignored but tracked goes to
 //    `git add -u --`, since a plain add refuses it after staging it; every
 //    other path goes to `git add --`, which runs first, so a typo fails in
-//    git's own words with nothing staged.
+//    git's own words with nothing staged. Whether a path is in the index and
+//    in HEAD takes two git calls for all the paths (`tracking`).
 // 3. Prints the commit, the files it holds, what is left in the tree, any
 //    build warnings, and `token-ledger commit`'s Cost line, which --ship-docs
 //    leaves out. A missing or failed ledger drops the Cost line and nothing
@@ -71,6 +72,58 @@ function detectBuild(root) {
   return null;
 }
 
+// The variables that change how git reads every pathspec.
+const PATHSPEC_ENV = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+
+/**
+ * `p` as a path from the repository root, '' for the root itself, when git
+ * reads it as a plain path: printable ASCII with no glob character (`*?[\`),
+ * no pathspec magic (a leading `:`), no trailing `/`, not absolute and inside
+ * the repository. Otherwise null, and the caller asks git about `p` alone.
+ * Non-ASCII is left to git, which may precompose it (core.precomposeUnicode).
+ */
+function repoPath(prefix, p) {
+  if (!/^[ -~]+$/.test(p) || /[*?[\\]/.test(p) || p.startsWith(':') || p.endsWith('/') || path.isAbsolute(p)) return null;
+  const r = path.posix.normalize(prefix + p);
+  if (r === '..' || r.startsWith('../')) return null;
+  return r === '.' ? '' : r;
+}
+
+/**
+ * Whether each of `paths`, relative to the cwd at `prefix`, is in the index
+ * and in HEAD, as `git ls-files --error-unmatch -- <p>` and
+ * `git ls-tree --name-only HEAD -- <p>` answer it: a plain path matches the
+ * file it names or any file under the directory it names. One `ls-files` call
+ * lists the index entries under all the plain paths, and one `ls-tree` call
+ * the HEAD entries under those the index lacks. A path git reads as more than
+ * a plain path (repoPath) and a batch that fails are asked about one by one.
+ * Returns a Map from each path to `{ indexed, inHead }`.
+ */
+function tracking(paths, prefix) {
+  const plain = new Map(PATHSPEC_ENV.some((k) => process.env[k]) ? []
+    : paths.map((p) => [p, repoPath(prefix, p)]).filter(([, r]) => r !== null));
+  const list = (args, ps) => {
+    if (!ps.length) return [];
+    const r = git([...args, '--', ...ps]);
+    return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : null;
+  };
+  const under = (entries, p) => {
+    const r = plain.get(p);
+    return r === '' ? entries.length > 0 : entries.some((e) => e === r || e.startsWith(`${r}/`));
+  };
+  const index = list(['ls-files', '-z', '--full-name'], [...plain.keys()]);
+  const indexed = (p) => (index && plain.has(p) ? under(index, p)
+    : git(['ls-files', '--error-unmatch', '--', p]).status === 0);
+  const out = new Map(paths.map((p) => [p, { indexed: indexed(p), inHead: false }]));
+  const missing = paths.filter((p) => !out.get(p).indexed);
+  const head = list(['ls-tree', '-r', '-z', '--full-name', '--name-only', 'HEAD'], missing.filter((p) => plain.has(p)));
+  for (const p of missing) {
+    out.get(p).inHead = head && plain.has(p) ? under(head, p)
+      : Boolean(git(['ls-tree', '--name-only', 'HEAD', '--', p]).stdout?.trim());
+  }
+  return out;
+}
+
 function parseArgs(argv) {
   const out = { build: undefined, shipDocs: false, paths: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -111,9 +164,9 @@ function main() {
     return 1;
   }
 
-  const top = git(['rev-parse', '--show-toplevel']);
+  const top = git(['rev-parse', '--show-toplevel', '--show-prefix']);
   if (top.status !== 0) return usage('not in a git repository');
-  const root = top.stdout.trim();
+  const [root, prefix = ''] = top.stdout.split('\n');
 
   // 1. Build
   const build = args.shipDocs ? null : args.build === undefined ? detectBuild(root) : args.build;
@@ -134,10 +187,11 @@ function main() {
   const tracked = [];
   const ignored = new Set((git(['check-ignore', '-z', '--stdin', '--no-index'], { input: args.paths.join('\0') + '\0' })
     .stdout || '').split('\0').filter(Boolean));
+  const where = tracking(args.paths, prefix);
   for (const p of args.paths) {
-    const indexed = git(['ls-files', '--error-unmatch', '--', p]).status === 0;
+    const { indexed, inHead } = where.get(p);
     // A path in HEAD but not in the index has its deletion staged already (`git rm`); `git add` cannot match it.
-    if (!indexed && git(['ls-tree', '--name-only', 'HEAD', '--', p]).stdout?.trim()) continue;
+    if (!indexed && inHead) continue;
     if (!ignored.has(p)) plain.push(p);
     else if (indexed) tracked.push(p);
     else {

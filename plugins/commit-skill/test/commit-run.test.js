@@ -147,6 +147,106 @@ exec '${which('git')}' "$@"
   assert.equal(sb.git(repo, 'diff', '--cached', '--name-only'), '');
 });
 
+/** Commits `names` as they are in `repo`'s tree, the seed the path tests below build on. */
+function seed(sb, repo, names) {
+  for (const name of names) {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), 'one');
+  }
+  sb.git(repo, 'add', '-f', ...names);
+  sb.git(repo, 'commit', '-q', '-m', 'seed');
+}
+
+test('a directory path commits the tracked and new files under it', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  seed(sb, repo, ['d/x', 'other']);
+  write('d/x', 'two');
+  write('d/y');
+  write('other', 'two');
+  const r = commitRun(['d']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'M\td/x\nA\td/y');
+});
+
+test('commits a path with a space, tracked or new', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  seed(sb, repo, ['a b.txt']);
+  write('a b.txt', 'two');
+  write('c d.txt');
+  const r = commitRun(['a b.txt', 'c d.txt']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'M\ta b.txt\nA\tc d.txt');
+});
+
+test('commits a deletion staged with git rm beside paths still to stage', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  seed(sb, repo, ['gone.txt', 'gone/x', 'kept.txt']);
+  sb.git(repo, 'rm', '-q', 'gone.txt');
+  sb.git(repo, 'rm', '-q', '-r', 'gone');
+  write('kept.txt', 'two');
+  write('new.txt');
+  const r = commitRun(['gone.txt', 'kept.txt', 'gone', 'new.txt']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'D\tgone.txt\nD\tgone/x\nM\tkept.txt\nA\tnew.txt');
+});
+
+test('an ignored tracked path commits beside plain ones, and an ignored untracked one refuses them all', (t) => {
+  const { sb, repo, commitRun, write } = ignoredDir(t);
+  write('h/x', 'two');
+  write('a.txt', 'two');
+  write('h/new');
+  const refused = commitRun(['a.txt', 'h/x', 'h/new']);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /^h\/new is ignored and not tracked/m);
+  assert.equal(sb.git(repo, 'diff', '--cached', '--name-only'), '');
+  const r = commitRun(['a.txt', 'h/x']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'M\ta.txt\nM\th/x');
+});
+
+test('reads each path from a subdirectory cwd as git does', (t) => {
+  const { sb, repo } = ignoredDir(t);
+  seed(sb, repo, ['sub/x', 'sub/gone', 'sub/inner/y', 'top.txt']);
+  const sub = path.join(repo, 'sub');
+  for (const name of ['x', 'inner/y', '../top.txt', 'new']) fs.writeFileSync(path.join(sub, name), 'two');
+  fs.writeFileSync(path.join(repo, 'h', 'x'), 'two');
+  sb.git(sub, 'rm', '-q', 'gone');
+  const r = run(BIN, ['x', 'gone', 'inner', './new', '../top.txt', '../h/x'], { cwd: sub, input: RECIPE, env: sb.envWith() });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'),
+    'M\th/x\nD\tsub/gone\nM\tsub/inner/y\nA\tsub/new\nM\tsub/x\nM\ttop.txt');
+  const typo = run(BIN, ['../h/nope'], { cwd: sub, input: RECIPE, env: sb.envWith() });
+  assert.equal(typo.status, 1);
+  assert.match(typo.stdout, /h\/nope is ignored and not tracked/);
+});
+
+test('commits a path with glob characters, which git matches as a pathspec', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  seed(sb, repo, ['app/[id]/page.tsx']);
+  write('app/[id]/page.tsx', 'two');
+  const r = commitRun(['app/[id]/page.tsx']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(sb.git(repo, 'show', '--name-status', '--format=', 'HEAD'), 'M\tapp/[id]/page.tsx');
+});
+
+test('asks git about the index and HEAD in one call each, however many paths', (t) => {
+  const { sb, repo, commitRun, write } = setup(t, { gated: false });
+  const names = Array.from({ length: 10 }, (_, i) => `f${i}.txt`);
+  seed(sb, repo, names);
+  sb.git(repo, 'rm', '-q', 'f0.txt');
+  for (const name of names.slice(1)) write(name, 'two');
+  const log = path.join(sb.root, 'git-calls');
+  const shim = path.join(sb.root, 'shim');
+  fs.mkdirSync(shim);
+  fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${which('git')}' "$@"\n`);
+  fs.chmodSync(path.join(shim, 'git'), 0o755);
+  const r = commitRun(names, { env: { PATH: `${shim}:${PATH_ENV}` } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const calls = fs.readFileSync(log, 'utf8').split('\n');
+  assert.equal(calls.filter((c) => / ls-files /.test(c)).length, 1);
+  assert.equal(calls.filter((c) => / ls-tree /.test(c)).length, 1);
+});
+
 test('runs the package.json build and stops before staging when it fails', (t) => {
   const { sb, repo, commitRun, write } = setup(t, { gated: false });
   write('package.json', JSON.stringify({ scripts: { build: 'echo boom >&2; exit 3' } }));
