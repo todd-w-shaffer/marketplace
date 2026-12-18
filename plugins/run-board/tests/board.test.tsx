@@ -3069,7 +3069,7 @@ const sliceAnswer = (argv: Argv): RunAnswer => (isSliceRead(argv) ? { exitCode: 
 
 test('the build loop draws one card from its folder beside the architecture loop, and tags its sitting', async ($, on) => {
   const { ui, calls, clock } = await pollPane($, on, pageloopFiles(), sliceAnswer)
-  for (const text of ['build loop', 'slice 1 of 3', '12 of 100 checks', 'labels 12 · search 48', '12 of 40 checks', '1 finding open', '1 waits on you', '◇ Should the lamp stay lit?', '(build loop)']) {
+  for (const text of ['build loop', 'slice 1 of 3', '12 of 100 checks', 'labels 12 · search 48', '12 of 40 closed', '1 of 2 fixed', '1 waits on you', '◇ Should the lamp stay lit?', '(build loop)']) {
     expect([text, await has(ui, text)]).toEqual([text, true])
   }
   await clock.advance(5000)
@@ -3083,17 +3083,33 @@ test('a build loop whose process is gone keeps its card, and a missing file cost
   delete files[`${PAGELOOP_RUN}/findings-shelf.json`]
   const { ui } = await pollPane($, on, files)
   expect(await has(ui, 'loop gone, no finished line')).toBe(true)
-  expect(await has(ui, '12 of 40 checks')).toBe(true)
+  expect(await has(ui, '12 of 40 closed')).toBe(true)
   expect(await has(ui, '1 waits on you')).toBe(true)
-  expect(await has(ui, 'finding open')).toBe(false)
+  expect(await has(ui, 'of 2 fixed')).toBe(false)
   expect(await has(ui, '(build loop)')).toBe(false)
+  await ui.unmount()
+})
+
+test("each round's review file gives its row the findings it found and fixed", async ($, on) => {
+  const progress = PAGELOOP_PROGRESS.replace(
+    'round: shelf 1:',
+    `stage: review-1 started\nat: ${iso(NOW - 40 * MIN)}\nstage: review-1 exited 0 ($2.00)\nat: ${iso(NOW - 40 * MIN)}\nround: shelf 1:`,
+  )
+  const review = JSON.stringify({ earlier: [{ id: 'f1', state: 'fixed' }], found: [{ where: 'frame R3', says: 'a' }, { where: 'frame R4', says: 'b' }] })
+  const files = pageloopFiles({
+    [`${PAGELOOP_RUN}/progress`]: progress,
+    [`${PAGELOOP_RUN}/review-1.json`]: review,
+    [`${PAGELOOP_RUN}/findings-1.json`]: JSON.stringify([{ id: 'f1', state: 'open' }]),
+  })
+  const { ui } = await pollPane($, on, files, sliceAnswer)
+  expect(await has(ui, '     +2      1')).toBe(true)
   await ui.unmount()
 })
 
 test('a dry run newer than the last real run is skipped', async ($, on) => {
   const dry = `${stampedAt([[NOW - 9 * MIN, 'check: till started'], [NOW - 8 * MIN, 'finished: ended: the dry run launched nothing. ($1.00, 1 min)']])}\n`
   const { ui } = await pollPane($, on, pageloopFiles({ [`${PAGELOOP}/.lock/pid`]: '99\n', [`${PAGELOOP}/2026-10-31-1640/progress`]: dry }))
-  expect(await has(ui, '12 of 40 checks')).toBe(true)
+  expect(await has(ui, '12 of 40 closed')).toBe(true)
   await ui.unmount()
 })
 
@@ -3166,7 +3182,7 @@ test("a running run's log and the plan's log are each read once, and a poll over
 
 test('the build loop puts nothing on the hint line', () => {
   const raw = statusOf({})
-  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: 1, questions: ['Which lamp?'], idle: 0, logs: {}, hung: null })
+  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: { open: 1, fixed: 0 }, reviews: {}, questions: ['Which lamp?'], idle: 0, logs: {}, hung: null })
   expect(buildLoop?.questions).toEqual(['Which lamp?'])
   expect(statusLine(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(statusLine(buildBoard(raw, new Set(), NOW)))
   expect(inFlight(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(0)
@@ -3246,7 +3262,8 @@ function heldBoard(more: { progress?: string; page?: { name: string; count: numb
     launch: null,
     checkLog: null,
     tool: null,
-    findings: 1,
+    findings: { open: 1, fixed: 0 },
+    reviews: {},
     questions: more.questions ?? ['Should the lamp stay lit?'],
     idle: more.idle ?? 0,
     logs: {},
@@ -3353,7 +3370,7 @@ for (const folded of [false, true]) {
     expect(await has(ui, '(build loop)')).toBe(true)
     // What waits on Todd stays when folded; the rounds fold away.
     expect(await has(ui, '◇ Should the lamp stay lit?')).toBe(true)
-    expect(await has(ui, 'closed  left')).toBe(!folded)
+    expect(await has(ui, 'closed  found  fixed')).toBe(!folded)
     const buttons: Drawn[] = await ui.findAll({ type: 'Button' })
     expect(buttons.some(x => x.props?.hotkey === 'l')).toBe(true)
     await ui.unmount()
@@ -3372,16 +3389,30 @@ for (const columns of [100, 63]) {
   test(`a folded loop card's header carries its summary, cut before its clock and cost, at ${columns} columns`, async ($, on) => {
     const b = heldBoard()
     const summary = foldSummary('loop', b)
-    expect(summary).toBe('0 of 40 checks · round 1 · build S758')
+    // 40 checks and 1 finding are left: the work the slice still has.
+    expect(summary).toBe('41 left · round 1 · build S758')
     const { ui } = await mountBoard($, on, b, { loop: true }, columns)
     const head = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').find(t => t.startsWith('◐ build loop'))
     // The slice once, then the summary, whose tail gives way first.
-    expect(head?.startsWith('◐ build loop shelf · 0 of 40')).toBe(true)
+    expect(head?.startsWith('◐ build loop shelf · 41 left')).toBe(true)
     expect(head?.split('shelf').length).toBe(2)
     expect((await headerFigures(ui))[0]).toBe(`${LOOP_TIME} · $26.40`)
     await ui.unmount()
   })
 }
+
+test("a folded loop card counts the slice's checks and findings left together until both are done", () => {
+  const b = heldBoard()
+  const loop = b.buildLoop
+  if (loop === null) throw new Error('no loop')
+  const with_ = (l: Partial<typeof loop>): string => foldSummary('loop', { ...b, buildLoop: { ...loop, ...l } })
+  expect(with_({ left: 6, findings: { open: 10, fixed: 0 } })).toBe('16 left · round 1 · build S758')
+  // Findings that could not be read leave the checks alone, as a fraction, so the count is never short.
+  expect(with_({ left: 6, findings: null })).toBe('34 of 40 checks · round 1 · build S758')
+  // A slice with nothing left says how many checks it closed.
+  expect(with_({ left: 0, findings: { open: 0, fixed: 3 } })).toBe('40 of 40 checks · round 1 · build S758')
+  expect(with_({ left: null })).toBe('40 checks · round 1 · build S758')
+})
 
 for (const [how, start, end] of [
   ['exits', BUILD_STARTED, `autopilot: ${S758_BRIEF} exited 0 ($20.00)`],

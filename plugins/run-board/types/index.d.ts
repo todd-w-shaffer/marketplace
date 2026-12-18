@@ -232,8 +232,18 @@ export type BuildStageKind = 'check' | 'plan' | 'build' | 'review'
 /** `ms` is a done stage's time, and `guessMs` what the stage should take: its median over earlier rounds, the last one's for a check, a live check's by its own pace, or null with nothing to go by. */
 export type BuildStage = { kind: BuildStageKind; state: PhaseState; ms: number | null; guessMs: number | null }
 
-/** A finished round, from its `round:` line; `name` is its brief's slug in words. */
-export type BuildRound = { n: number; name: string; closed: number; left: number; ms: number; cost: number }
+/** What one review did: the findings it found with a frame, row or sentence behind them, and the open ones it fixed. */
+export type ReviewCount = { found: number; fixed: number }
+
+/** The findings of a slice: those still open, and those a review fixed. */
+export type FindingCounts = { open: number; fixed: number }
+
+/**
+ * A finished round, from its `round:` line; `name` is its brief's slug in
+ * words. `found` and `fixed` are its review's, 0 when it ran none, and null
+ * when its review could not be read.
+ */
+export type BuildRound = { n: number; name: string; closed: number; left: number; ms: number; cost: number; found: number | null; fixed: number | null }
 
 /** A slice of the page and how many checks it holds, or null when it has none of its own. */
 export type BuildSlice = { name: string; count: number | null }
@@ -270,8 +280,10 @@ export type BuildLoop = {
   page: BuildSlice[] | null
   /** The slices this launch was given, or null when unknown. */
   launch: string[] | null
-  /** The open findings, or null when they could not be read. */
-  findings: number | null
+  /** The slice's findings, or null when they could not be read. */
+  findings: FindingCounts | null
+  /** What the review before this launch's first plan did, or null when none ran or it could not be read. */
+  opening: ReviewCount | null
   /** The questions parked for Todd that block, or null when they could not be read. */
   questions: string[] | null
   /** How many parked questions block nothing, or null when they could not be read. */

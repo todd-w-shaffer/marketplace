@@ -1,7 +1,7 @@
 // The build loop: what the loop's folder says, and the rows its card draws.
 // The contract is the header of scripts/pageloop.sh in the shootsfilm repo.
 // Everything here is pure; register.tsx reads the files and paints the rows.
-import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind } from '../types'
+import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind, FindingCounts, ReviewCount } from '../types'
 import { clipLabel, countUp, dollars, isObject, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
 import type { Action } from './run-log'
 import { sittingOf } from './run-name'
@@ -32,8 +32,33 @@ function jsonList(text: string): Record<string, unknown>[] | null {
   }
 }
 
-/** How many findings of a `findings-<slice>.json` are open, or null when it could not be read. */
-export const openFindings = (text: string): number | null => jsonList(text)?.filter(f => f.state === 'open').length ?? null
+/** How many findings of a `findings-<slice>.json` are open and how many fixed, or null when it could not be read. */
+export function findingCounts(text: string): FindingCounts | null {
+  const list = jsonList(text)
+  return list === null ? null : { open: list.filter(f => f.state === 'open').length, fixed: list.filter(f => f.state === 'fixed').length }
+}
+
+/**
+ * What a `review-<n>.json` did, given the `findings-<n>.json` the loop handed
+ * it: the findings it found with a frame, row or sentence behind them, as the
+ * loop keeps them, and the earlier ones it fixed that were open when given.
+ * Null when either could not be read or the review breaks its shape.
+ */
+export function reviewCount(reviewText: string, givenText: string): ReviewCount | null {
+  let said: unknown
+  try {
+    said = JSON.parse(reviewText)
+  } catch {
+    return null
+  }
+  const given = jsonList(givenText)
+  if (!isObject(said) || !Array.isArray(said.found) || !Array.isArray(said.earlier) || given === null) return null
+  const wasOpen = new Set(given.filter(f => f.state === 'open').map(f => f.id))
+  return {
+    found: said.found.filter(f => isObject(f) && typeof f.where === 'string' && f.where.trim() !== '').length,
+    fixed: said.earlier.filter(f => isObject(f) && f.state === 'fixed' && wasOpen.has(f.id)).length,
+  }
+}
 
 /**
  * The questions of a `parked-<n>.json` that block, and the count of those that
@@ -252,7 +277,9 @@ export type BuildLoopInput = {
   checkLog: string | null
   /** The live plan's or review's newest tool call. */
   tool: Action | null
-  findings: number | null
+  findings: FindingCounts | null
+  /** What each `review-<n>.json` of the run folder did, by its stage's name, `review-<n>`. A review missing here could not be read. */
+  reviews: Readonly<Record<string, ReviewCount>>
   /** The parked questions that block. */
   questions: readonly string[] | null
   /** How many parked questions block nothing. */
@@ -280,6 +307,21 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
   const isStop = finish?.text.startsWith('finished: stopped: ') ?? false
   const state = finish !== undefined ? (isStop ? 'stopped' : 'finished') : isLive ? 'running' : 'gone'
 
+  // The reviews a stretch of lines ran, and what they did together: 0 for none, null when one could not be read.
+  const reviewed = (ls: readonly Line[]): ReviewCount | null =>
+    ls
+      .flatMap(l => /^stage: (review-\d+) started$/.exec(l.text)?.[1] ?? [])
+      .reduce<ReviewCount | null>((sum, name) => {
+        const one = input.reviews[name]
+        return sum === null || one === undefined ? null : { found: sum.found + one.found, fixed: sum.fixed + one.fixed }
+      }, { found: 0, fixed: 0 })
+  // A relaunch reviews what is built before its first plan; that review is of the slice its first round builds.
+  const startsRound = (l: Line): boolean => /^(stage: plan-|autopilot: |waiting: )/.test(l.text)
+  const firstPlan = lines.findIndex(startsRound)
+  const ahead = lines.slice(0, firstPlan === -1 ? lines.length : firstPlan)
+  const isOpening = ahead.some(l => /^stage: review-\d+ started$/.test(l.text)) && (done[0]?.round.slice ?? slice) === slice
+  const opening = isOpening ? reviewed(ahead) : null
+
   const rounds: BuildRound[] = []
   let left: number | null = lines.map(l => checkOf(l.text)).find(c => c?.slice === slice)?.notBuilt ?? null
   let sinceMs = startedMs
@@ -287,9 +329,10 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
     const endMs = own.at(-1)?.at ?? sinceMs
     if (round.slice === slice) {
       const { brief } = segmentOf(own)
-      rounds.push({ n: round.n, name: brief === null ? 'no build' : nameOf(brief).name, closed: round.closed, left: round.left, ms: endMs - sinceMs, cost: round.cost })
+      const from = own.findIndex(startsRound)
+      const review = reviewed(own.slice(from === -1 ? 0 : from))
+      rounds.push({ n: round.n, name: brief === null ? 'no build' : nameOf(brief).name, closed: round.closed, left: round.left, ms: endMs - sinceMs, cost: round.cost, found: review?.found ?? null, fixed: review?.fixed ?? null })
       // The round's line leaves out the parked rows, which fail still, so the last check after its plan counts first.
-      const from = own.findIndex(l => /^(stage: plan-|autopilot: |waiting: )/.test(l.text))
       left = own.slice(from === -1 ? own.length : from).map(l => checkOf(l.text)).findLast(c => c?.slice === slice)?.notBuilt ?? round.left
     }
     sinceMs = endMs
@@ -356,6 +399,7 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
     page: input.page === null || !input.page.some(s => s.name === slice) ? null : [...input.page],
     launch: input.launch === null ? null : [...input.launch],
     findings: input.findings,
+    opening,
     questions: input.questions === null ? null : [...input.questions],
     idle: input.idle,
     quietSinceMs: logAt !== null && now - logAt >= QUIET_MS ? logAt : null,
@@ -367,7 +411,7 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
 // ---------- the card ----------
 
 /** What a span of a row means; register.tsx gives each its colour. `inside` is a name on its own step. */
-export type LoopTone = 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours' | 'between' | 'bandHung'
+export type LoopTone = 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'find' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours' | 'between' | 'bandHung'
 export type LoopSpan = { text: string; tone: LoopTone; bold?: boolean }
 /** One line of the card: `right` ends at the card's edge. */
 export type LoopRow = { left: LoopSpan[]; right?: LoopSpan[] }
@@ -401,39 +445,6 @@ export function wrapWords(text: string, width: number): string[] {
   return out
 }
 
-/**
- * Where a step's name goes on a track `width` cells wide whose step fills
- * cells `lo` to `hi`: after it, else before it, else on it, else cut to the
- * wider side.
- */
-export function placeName(name: string, lo: number, hi: number, width: number): { side: 'after' | 'before' | 'inside'; name: string } {
-  const [after, before] = [width - hi - 1, lo - 1]
-  if (after >= name.length) return { side: 'after', name }
-  if (before >= name.length) return { side: 'before', name }
-  if (hi - lo >= name.length + 2) return { side: 'inside', name }
-  const room = Math.max(0, after, before)
-  return { side: after >= before ? 'after' : 'before', name: room === 0 ? '' : clipLabel(name, room).trimEnd() }
-}
-
-/** A step on a track of `width` cells, two dots to a cell, from dot `from` up to dot `to`, with its name. */
-function stepCells(name: string, from: number, to: number, width: number): LoopSpan[] {
-  const [lo, hi] = [Math.floor(from / 2), Math.ceil(to / 2)]
-  const dots = Array.from({ length: Math.max(0, hi - lo) }, (_, i) => {
-    const [isLeft, isRight] = [(lo + i) * 2 >= from, (lo + i) * 2 + 1 < to]
-    return isLeft && isRight ? '⣿' : isLeft ? '⡇' : '⢸'
-  }).join('')
-  const placed = placeName(name, lo, Math.max(lo, hi), width)
-  const label = placed.name
-  if (placed.side === 'inside') {
-    return [gap(lo), span(` ${label} `, 'inside'), span(dots.slice(label.length + 2), 'closed'), gap(width - hi)]
-  }
-  if (placed.side === 'before') {
-    return [gap(lo - 1 - label.length), span(label, 'sub'), gap(1), span(dots, 'closed'), gap(width - Math.max(lo, hi))]
-  }
-  return [gap(lo), span(dots, 'closed'), gap(1), span(label, 'sub'), gap(width - Math.max(lo, hi) - 1 - label.length)]
-}
-
-type Figures = { closed: string; left: string; time: string; cost: string }
 const closedText = (n: number): string => (n === 0 ? '·' : String(n))
 
 /** Cells for each slice on a bar of `width` cells: by its count, one at least. */
@@ -563,23 +574,65 @@ function headRow(loop: BuildLoop, now: number, width: number, isWide: boolean, s
   return { left: [...title, span(sub, 'sub')].filter(s => s.text !== ''), right }
 }
 
-/** `30 of 40 checks`, or `40 checks` while the count passed is unknown. */
-const countSpans = (loop: BuildLoop): LoopSpan[] =>
-  loop.total === null
-    ? []
-    : loop.left === null
-      ? [span(`${loop.total} checks`, 'sub')]
-      : [span(String(loop.total - loop.left), 'closed', true), span(` of ${loop.total} checks`, 'sub')]
+/** Whether anything waits on Todd, or nothing when the questions could not be read. */
+function waitSpans(loop: BuildLoop): LoopSpan[] {
+  if (loop.questions === null) return []
+  const n = loop.questions.length
+  return [n === 0 ? span('nothing waits on you', 'dim') : span(`${n} ${n === 1 ? 'waits' : 'wait'} on you`, 'yours', true)]
+}
 
-function openSpans(loop: BuildLoop): LoopSpan[] {
-  const parts: LoopSpan[] = []
-  if (loop.findings !== null) parts.push(span(`${loop.findings} ${loop.findings === 1 ? 'finding' : 'findings'} open`, 'sub'))
-  if (loop.questions !== null) {
-    if (parts.length > 0) parts.push(span(' · ', 'dim'))
-    const n = loop.questions.length
-    parts.push(n === 0 ? span('nothing waits on you', 'dim') : span(`${n} ${n === 1 ? 'waits' : 'wait'} on you`, 'yours', true))
+/**
+ * Where the slice stands: a line for its checks and one for its findings, one
+ * cell a check or a finding on both. The checks keep the total they started
+ * with and fill; the findings line grows as reviews find more, and `↑` says
+ * the newest review left more open than it fixed. A line that could not be
+ * read is not drawn.
+ */
+function ledgerRows(loop: BuildLoop, width: number): LoopRow[] {
+  const { total, left, findings } = loop
+  type Count = { label: string; done: number; all: number; restTone: LoopTone; mid: LoopSpan[]; right: LoopSpan[] }
+  const counts: Count[] = []
+  if (total !== null) {
+    const done = left === null ? 0 : total - left
+    counts.push({
+      label: 'checks',
+      done,
+      all: total,
+      restTone: 'line',
+      mid: left === null ? [span(`${total} checks`, 'sub')] : [span(String(done), 'closed', true), span(` of ${total} closed`, 'sub')],
+      right: left === null ? [] : [span(String(left), 'text', true), span(' left', 'sub')],
+    })
   }
-  return parts
+  const last = loop.rounds.at(-1)
+  const newest = last === undefined ? loop.opening : last.found === null || last.fixed === null ? null : { found: last.found, fixed: last.fixed }
+  const isUp = newest !== null && newest.found > newest.fixed
+  const all = findings === null ? 0 : findings.open + findings.fixed
+  if (findings !== null && all > 0) {
+    counts.push({
+      label: 'findings',
+      done: findings.fixed,
+      all,
+      restTone: 'find',
+      mid: [span(String(findings.fixed), 'text', true), span(` of ${all} fixed`, 'sub')],
+      right: [...(isUp ? [span('↑ ', 'find')] : []), span(String(findings.open), 'text', true), span(' left', 'sub')],
+    })
+  }
+  const LABEL = 10
+  const midW = Math.max(0, ...counts.map(c => lengthOf(c.mid)))
+  const rightW = Math.max(0, ...counts.map(c => lengthOf(c.right)))
+  const bar = Math.max(4, width - LABEL - 2 - midW - 2 - rightW)
+  const units = Math.max(0, ...counts.map(c => c.all))
+  // One cell a check or a finding, or fewer for both when the longer would not fit; a count above 0 keeps a cell.
+  const cells = (n: number): number => (n === 0 ? 0 : Math.max(1, Math.round(n * Math.min(1, bar / units))))
+  const rows = counts.map((c): LoopRow => {
+    const done = cells(c.done)
+    const whole = Math.max(done + (c.all > c.done ? 1 : 0), cells(c.all))
+    const row = [span(c.label.padEnd(LABEL), 'sub'), span('⣿'.repeat(done), 'closed'), span('⣀'.repeat(whole - done), c.restTone), gap(bar - whole + 2), ...c.mid, gap(midW - lengthOf(c.mid))]
+    const left = row.filter(s => s.text !== '')
+    return c.right.length === 0 ? { left } : { left, right: [gap(rightW - lengthOf(c.right)), ...c.right].filter(s => s.text !== '') }
+  })
+  if (findings !== null && all === 0) rows.push({ left: [span('findings'.padEnd(LABEL), 'sub'), span('none found', 'dim')] })
+  return rows
 }
 
 /** A stage on the joint row: done with its time, live, or to come with a guess. */
@@ -617,8 +670,9 @@ function reasonRows(text: string, tone: LoopTone, width: number): LoopRow[] {
 }
 
 /**
- * The card's lines in `width` cells, its header first: the count, what is
- * open, a step per round, and the stages of the round in flight. With a
+ * The card's lines in `width` cells, its header first: where the slice
+ * stands, its checks and its findings, then what each round did, and the
+ * stages of the round in flight. With a
  * `summary` the card is folded: the header carries the summary, and only a
  * hung check's band and what waits on Todd follow it.
  */
@@ -629,78 +683,60 @@ export function buildLoopRows(loop: BuildLoop, now: number, width: number, summa
     return [headRow(loop, now, width, isWide, summary), ...bandRows(loop, width), ...(asked.length === 0 ? [] : [BLANK, ...asked])]
   }
   const rows: LoopRow[] = [headRow(loop, now, width, isWide, null), ...bandRows(loop, width), ...nowRows(loop, now, width)]
-  const count = [...(loop.page === null ? [] : [span(`${loop.slice}  `, 'text')]), ...countSpans(loop)]
   const whole = pageRows(loop, width)
   if (whole.length > 0) rows.push(BLANK, ...whole)
-  const open = openSpans(loop)
   const { total, left } = loop
 
-  if (count.length > 0 || open.length > 0) rows.push(BLANK)
-  if (isWide) {
-    if (count.length > 0 || open.length > 0) rows.push(open.length === 0 ? { left: count } : { left: count, right: open })
-  } else {
-    if (count.length > 0) rows.push({ left: count })
-    if (total !== null && left !== null && total > 0) {
-      const full = Math.round(((total - left) / total) * width)
-      rows.push({ left: [span('⣿'.repeat(full), 'closed'), span('⣀'.repeat(width - full), 'line')] })
-    }
-    if (open.length > 0) rows.push({ left: open })
-  }
-  rows.push(...questionRows(loop, width))
+  // Where the slice stands: whether anything waits on Todd, then its checks and its findings.
+  const head = loop.page === null ? [] : [span(loop.slice, 'text')]
+  const waits = waitSpans(loop)
+  const ledger = ledgerRows(loop, width)
+  if (head.length > 0 || waits.length > 0 || ledger.length > 0) rows.push(BLANK)
+  if (head.length > 0 || waits.length > 0) rows.push(waits.length === 0 ? { left: head } : { left: head, right: waits })
+  rows.push(...ledger, ...questionRows(loop, width))
 
-  const sizes = isWide ? { closed: 7, left: 6, time: 7, cost: 6 } : { closed: 7, left: 5, time: 7, cost: 6 }
-  const track = Math.max(4, width - 4 - sizes.closed - sizes.left - sizes.time - sizes.cost)
-  const figures = (f: Figures): LoopSpan[] => [
-    span(f.closed.padStart(sizes.closed), /^\d/.test(f.closed) ? 'closed' : 'dim'),
-    span(f.left.padStart(sizes.left), 'text'),
-    span(f.time.padStart(sizes.time), 'faint'),
-    span(f.cost.padStart(sizes.cost), 'text'),
+  // What each round did: the checks it closed, and the findings its review found and fixed.
+  const sizes = isWide ? { closed: 8, found: 7, fixed: 7, time: 7, cost: 6 } : { closed: 7, found: 6, fixed: 6, time: 7, cost: 6 }
+  const nameW = Math.max(4, width - 5 - sizes.closed - sizes.found - sizes.fixed - sizes.time - sizes.cost)
+  const foundText = (n: number | null): string => (n === null ? '' : n === 0 ? '·' : `+${n}`)
+  const fixedText = (n: number | null): string => (n === null ? '' : closedText(n))
+  const figures = (closed: string, found: string, fixed: string, time: string, cost: string): LoopSpan[] => [
+    span(closed.padStart(sizes.closed), /^\d/.test(closed) ? 'closed' : 'dim'),
+    span(found.padStart(sizes.found), found.startsWith('+') ? 'find' : 'dim'),
+    span(fixed.padStart(sizes.fixed), /^\d/.test(fixed) ? 'closed' : 'dim'),
+    span(time.padStart(sizes.time), 'faint'),
+    span(cost.padStart(sizes.cost), 'text'),
   ]
-  // Where a round that left `n` rows ends, in dots; a step with a closed row draws one dot at least.
-  const dotAt = (n: number): number => (total === null || total === 0 ? 0 : Math.max(0, Math.min(track * 2, Math.round(((total - n) / total) * track * 2))))
-  let reached = 0
-  const step = (label: string, name: string, closed: number, leaves: number, time: string, cost: string): void => {
-    const from = Math.min(reached, track * 2 - 1)
-    const to = total === null || closed === 0 ? from : Math.max(from + 1, dotAt(leaves))
-    reached = to
-    const cells = isWide ? stepCells(name, from, to, track) : [span(clipLabel(name, track), 'sub')]
-    rows.push({ left: [span(` ${label.padStart(2)} `, 'faint'), ...cells, ...figures({ closed: closedText(closed), left: String(leaves), time, cost })] })
+  type Did = { closed: number; found: number | null; fixed: number | null }
+  const step = (label: string, name: string, did: Did, time: string, cost: string): void => {
+    rows.push({ left: [span(` ${label.padStart(2)}  `, 'faint'), span(clipLabel(name, nameW), 'sub'), ...figures(closedText(did.closed), foundText(did.found), fixedText(did.fixed), time, cost)] })
   }
 
   const firstRound = loop.rounds[0]
   const opened = firstRound === undefined ? left : firstRound.closed + firstRound.left
   const before = total === null || opened === null ? 0 : Math.max(0, total - opened)
-  if (loop.rounds.length > 0 || loop.live !== null || before > 0) {
-    rows.push(BLANK, { left: [span(`${(isWide ? '   round' : '   round').padEnd(4 + track)}${'closed'.padStart(sizes.closed)}${'left'.padStart(sizes.left)}${'time'.padStart(sizes.time)}${'cost'.padStart(sizes.cost)}`, 'dim')] })
+  if (loop.rounds.length > 0 || loop.live !== null || before > 0 || loop.opening !== null) {
+    const titles = `${'closed'.padStart(sizes.closed)}${'found'.padStart(sizes.found)}${'fixed'.padStart(sizes.fixed)}${'time'.padStart(sizes.time)}${'cost'.padStart(sizes.cost)}`
+    rows.push(BLANK, { left: [span(`${'     round'.padEnd(5 + nameW)}${titles}`, 'dim')] })
   }
-  if (before > 0 && opened !== null) step('', 'earlier launches', before, opened, '', '')
+  // What earlier launches closed, and the review this launch opened on.
+  if (before > 0 || loop.opening !== null) step('', 'before round 1', { closed: before, found: loop.opening?.found ?? null, fixed: loop.opening?.fixed ?? null }, '', '')
   const folded = loop.rounds.length > ROUNDS_SHOWN ? loop.rounds.slice(0, -ROUNDS_KEPT) : []
   const sum = (of: (r: BuildRound) => number): number => folded.reduce((n, r) => n + of(r), 0)
+  const sumRead = (of: (r: BuildRound) => number | null): number | null => (folded.some(r => of(r) === null) ? null : sum(r => of(r) ?? 0))
   const lastFolded = folded.at(-1)
   if (lastFolded !== undefined) {
-    step('', `rounds ${folded[0]?.n ?? 1}–${lastFolded.n}`, sum(r => r.closed), lastFolded.left, minutesOf(sum(r => r.ms)), dollars(sum(r => r.cost)))
+    const did = { closed: sum(r => r.closed), found: sumRead(r => r.found), fixed: sumRead(r => r.fixed) }
+    step('', `rounds ${folded[0]?.n ?? 1}–${lastFolded.n}`, did, minutesOf(sum(r => r.ms)), dollars(sum(r => r.cost)))
   }
-  for (const r of loop.rounds.slice(folded.length)) step(String(r.n), r.name, r.closed, r.left, minutesOf(r.ms), dollars(r.cost))
+  for (const r of loop.rounds.slice(folded.length)) step(String(r.n), r.name, r, minutesOf(r.ms), dollars(r.cost))
 
   if (loop.live !== null) {
     const { n, name, startedMs, cost } = loop.live
     const tone: LoopTone = loop.hung !== null ? 'warn' : loop.state === 'running' ? 'live' : 'stop'
     const marker = loop.hung !== null ? '⚠' : loop.state === 'running' ? '▸' : '✗'
-    const lo = Math.min(track, Math.ceil(reached / 2))
-    const placed = placeName(name, lo, track, track)
-    const cells = !isWide
-      ? [span(clipLabel(name, track), tone)]
-      : placed.side === 'before' && placed.name === name
-        ? [gap(lo - 1 - name.length), span(name, tone), gap(1), span('⣀'.repeat(track - lo), 'line')]
-        : [gap(lo), span(clipLabel(name, Math.max(0, track - lo - 1)).trimEnd(), tone)]
-    const used = lengthOf(cells)
     rows.push({
-      left: [
-        span(`${marker}${String(n).padStart(2)} `, tone),
-        ...cells,
-        ...(used < track ? [gap(1), span('⣀'.repeat(track - used - 1), 'line')] : []),
-        ...figures({ closed: '·', left: left === null ? '' : String(left), time: minutesOf((loop.endedMs ?? now) - startedMs), cost: dollars(cost) }),
-      ],
+      left: [span(`${marker}${String(n).padStart(2)}  `, tone), span(clipLabel(name, nameW), tone), ...figures('·', '·', '·', minutesOf((loop.endedMs ?? now) - startedMs), dollars(cost))],
     })
   }
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, hungLine, launchSlices, liveStepOf, newestParked, openFindings, parkedQuestions, pageSlices, placeName, QUIET_MS, wrapWords } from '../hooks/build-loop'
+import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, findingCounts, hungLine, launchSlices, liveStepOf, newestParked, parkedQuestions, pageSlices, QUIET_MS, reviewCount, wrapWords } from '../hooks/build-loop'
 import type { BuildLoopInput, LoopRow } from '../hooks/build-loop'
 
 const T0 = Date.parse('2026-03-02T08:00:00Z')
@@ -53,7 +53,8 @@ const input = (lines: readonly (readonly [number, string])[], extra: Partial<Bui
   launch: null,
   checkLog: null,
   tool: null,
-  findings: 1,
+  findings: { open: 1, fixed: 0 },
+  reviews: {},
   questions: [],
   idle: 0,
   logs: {},
@@ -72,7 +73,7 @@ const textOf = (row: LoopRow, width: number): string => {
 }
 // The rows under the phase's band and what it does now, which have tests of their own.
 const calm = (rows: string[]): string[] => {
-  const at = rows.findIndex((r, i) => i > 0 && rows[i - 1] === '' && /^(slice \d|\d+ of \d+ checks|\d+ findings? open|\S+  \d+ of)/.test(r))
+  const at = rows.findIndex((r, i) => i > 0 && rows[i - 1] === '' && /^(slice \d|checks |findings )|waits on you$/.test(r))
   return at === -1 ? rows : [rows[0] ?? '', '', ...rows.slice(at)]
 }
 const drawAll = (lines: readonly (readonly [number, string])[], extra: Partial<BuildLoopInput> = {}, width = 72): string[] => {
@@ -92,8 +93,8 @@ test('a planning round reads its slice, total, rounds, time and cost', () => {
   const loop = loopOf(PLANNING)
   expect([loop.slice, loop.state, loop.total, loop.left]).toEqual(['shelf', 'running', 40, 10])
   expect(loop.rounds).toEqual([
-    { n: 1, name: 'oak planks', closed: 1, left: 39, ms: 80 * MIN, cost: 25 },
-    { n: 2, name: 'brass hooks', closed: 29, left: 10, ms: 114 * MIN, cost: 36 },
+    { n: 1, name: 'oak planks', closed: 1, left: 39, ms: 80 * MIN, cost: 25, found: null, fixed: null },
+    { n: 2, name: 'brass hooks', closed: 29, left: 10, ms: 114 * MIN, cost: 36, found: null, fixed: null },
   ])
   expect(loop.live).toEqual({ n: 3, name: 'planning', sitting: null, startedMs: T0 + 194 * MIN, cost: 1.25 })
   expect(loop.cost).toBe(62.25)
@@ -135,7 +136,7 @@ test('the total is the first count the slice ever had, across run folders', () =
   const relaunch: [number, string][] = [[0, 'check: shelf started'], [2, 'check: shelf exited 1: shelf: 0 differences, 10 not built'], [2, 'stage: plan-1 started']]
   const loop = loopOf(relaunch, { earlier: [progress([...ROUND_1, ...ROUND_2])], now: T0 + 5 * MIN })
   expect([loop.total, loop.left, loop.rounds.length]).toEqual([40, 10, 0])
-  expect(draw(relaunch, { earlier: [progress([...ROUND_1, ...ROUND_2])], now: T0 + 5 * MIN }).some(r => r.includes('earlier launches'))).toBe(true)
+  expect(draw(relaunch, { earlier: [progress([...ROUND_1, ...ROUND_2])], now: T0 + 5 * MIN }).some(r => r.includes('before round 1'))).toBe(true)
 })
 
 test('a count that holds differences is no count of rows, so the first round gives the total', () => {
@@ -215,29 +216,75 @@ test('a stop, an end and a loop that is gone each say which happened, and why', 
   expect(gone.slice(-2)).toEqual(['   └─ loop gone, no finished line', '      last logged 19m ago: turn ended: success, 4 turns, $1.25 so far'])
 })
 
-test('the card draws each round as a step that starts where the last one stopped', () => {
-  expect(draw(PLANNING)).toEqual([
+// Round 1's review found 2 findings; round 2's found 1 more and fixed both of the first.
+const REVIEWS = { 'review-1': { found: 2, fixed: 0 }, 'review-2': { found: 1, fixed: 2 } }
+
+test('the card says where the slice stands, a line a backlog, then what each round did', () => {
+  expect(draw(PLANNING, { findings: { open: 1, fixed: 2 }, reviews: REVIEWS })).toEqual([
     `${'◐ build loop shelf'.padEnd(58)}3h20m · $62.25`,
     '',
-    '30 of 40 checks                    1 finding open · nothing waits on you',
+    `${' '.repeat(52)}nothing waits on you`,
+    `checks    ${'⣿'.repeat(27)}${'⣀'.repeat(9)}  30 of 40 closed  10 left`,
+    `findings  ${'⣿'.repeat(2)}${'⣀'.repeat(1)}${' '.repeat(33)}  2 of 3 fixed      1 left`,
     '',
-    '   round                                       closed  left   time  cost',
-    '  1 ⣿ oak planks                                    1    39  1h20m   $25',
-    expect.stringContaining('brass hooks'),
-    '▸ 3                        planning ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀      ·    10     6m    $1',
+    '     round                             closed  found  fixed   time  cost',
+    '  1  oak planks                             1     +2      ·  1h20m   $25',
+    '  2  brass hooks                           29     +1      2  1h54m   $36',
+    '▸ 3  planning                               ·      ·      ·     6m    $1',
     '   └─● plan 6m   ○ build ~1h10m   ○ check ~4m   ○ review ~15m',
   ])
 })
 
-test('every row of a wide card keeps inside the card', () => {
-  for (const width of [72, 96, 60]) for (const r of draw(PLANNING, {}, width)) expect(r.length <= width).toBe(true)
+test('the checks keep the total they started with, and the findings line grows as reviews find more', () => {
+  const grown = draw(PLANNING, { findings: { open: 30, fixed: 20 }, reviews: REVIEWS })
+  // Fifty findings outgrow forty checks, so both lines share the smaller scale.
+  expect(grown[3]).toBe(`checks    ${'⣿'.repeat(22)}${'⣀'.repeat(7)}${' '.repeat(7)}  30 of 40 closed  10 left`)
+  expect(grown[4]).toBe(`findings  ${'⣿'.repeat(14)}${'⣀'.repeat(22)}  20 of 50 fixed   30 left`)
 })
 
-test('a name sits after its step, else before it, else inside it, else cut', () => {
-  expect(placeName('abc', 0, 4, 10)).toEqual({ side: 'after', name: 'abc' })
-  expect(placeName('abc', 6, 8, 10)).toEqual({ side: 'before', name: 'abc' })
-  expect(placeName('abc', 1, 9, 10)).toEqual({ side: 'inside', name: 'abc' })
-  expect(placeName('abcdefghi', 4, 6, 11)).toEqual({ side: 'after', name: 'abc…' })
+test('↑ marks the findings when the newest review left more open than it found fixed', () => {
+  const up = draw(PLANNING, { findings: { open: 3, fixed: 0 }, reviews: { 'review-1': { found: 2, fixed: 0 }, 'review-2': { found: 1, fixed: 0 } } })
+  expect(up[4]).toMatch(/0 of 3 fixed +↑ 3 left$/)
+  expect(draw(PLANNING, { findings: { open: 1, fixed: 2 }, reviews: REVIEWS })[4]).not.toContain('↑')
+  // With no review read, nothing says which way they went.
+  expect(draw(PLANNING, { findings: { open: 3, fixed: 0 } })[4]).not.toContain('↑')
+})
+
+test('a slice with no finding yet says so, and its checks line stands alone when findings cannot be read', () => {
+  expect(draw(PLANNING, { findings: { open: 0, fixed: 0 } })[4]).toBe('findings  none found')
+  const rows = draw(PLANNING, { findings: null })
+  expect(rows[3]).toMatch(/^checks /)
+  expect(rows[4]).toBe('')
+})
+
+test("the review before a relaunch's first plan sits on the row before round 1, with what earlier launches closed", () => {
+  const relaunch: [number, string][] = [
+    [0, 'check: shelf started'],
+    [2, 'check: shelf exited 1: shelf: 0 differences, 10 not built'],
+    [2, 'stage: review-1 started'],
+    [8, 'stage: review-1 exited 0 ($2.00)'],
+    [8, 'stage: plan-1 started'],
+  ]
+  const at = { earlier: [progress([...ROUND_1, ...ROUND_2])], now: T0 + 10 * MIN, reviews: { 'review-1': { found: 8, fixed: 0 } } }
+  expect(loopOf(relaunch, at).opening).toEqual({ found: 8, fixed: 0 })
+  expect(draw(relaunch, at).find(r => r.includes('before round 1'))).toBe('     before round 1                        30     +8      ·')
+  // A run that opens on a plan has no such review.
+  expect(loopOf(PLANNING).opening).toBe(null)
+})
+
+test("a review that could not be read leaves its round's findings blank, and a review of another slice counts for none", () => {
+  const rows = draw(PLANNING, { reviews: { 'review-2': { found: 1, fixed: 2 } } })
+  expect(rows.find(r => r.includes('oak planks'))).toBe('  1  oak planks                             1                1h20m   $25')
+  // This run opened on a review of shelf, so labels, the slice it works on now, has no opening review.
+  const opened: [number, string][] = [...ROUND_1.slice(0, 4), [3, 'stage: review-0 started'], [5, 'stage: review-0 exited 0 ($1.00)'], ...ROUND_1.slice(4)]
+  const later: [number, string][] = [...opened, [80, 'check: labels started'], [82, 'check: labels exited 1: labels: 0 differences, 12 not built'], [82, 'stage: plan-2 started']]
+  const reviews = { 'review-0': { found: 4, fixed: 0 }, ...REVIEWS }
+  expect(loopOf(opened, { reviews }).opening).toEqual({ found: 4, fixed: 0 })
+  expect(loopOf(later, { reviews }).opening).toBe(null)
+})
+
+test('every row of a wide card keeps inside the card', () => {
+  for (const width of [72, 96, 60]) for (const r of draw(PLANNING, {}, width)) expect(r.length <= width).toBe(true)
 })
 
 test('past five rounds the oldest fold into one row with their sums', () => {
@@ -248,16 +295,18 @@ test('past five rounds the oldest fold into one row with their sums', () => {
   }
   lines.push([70, 'stage: plan-8 started'])
   const rows = draw(lines, { now: T0 + 75 * MIN })
-  expect(rows.find(r => r.includes('rounds 1–4'))).toMatch(/20 +20 +40m +\$40$/)
+  // No review ran in these rounds, so they found and fixed nothing.
+  expect(rows.find(r => r.includes('rounds 1–4'))).toMatch(/ 20 +· +· +40m +\$40$/)
   expect(rows.filter(r => /part \d/.test(r)).map(r => /part \d/.exec(r)?.[0])).toEqual(['part 5', 'part 6', 'part 7'])
 })
 
-test('a narrow card turns the steps into one bar and keeps every figure', () => {
-  const rows = draw(PLANNING, {}, 44)
+test('a narrow card keeps both backlog lines and every figure', () => {
+  const rows = draw(PLANNING, { findings: { open: 1, fixed: 2 }, reviews: REVIEWS }, 44)
   expect(rows.every(r => r.length <= 44)).toBe(true)
   expect(rows[0]).toBe(`${'◐ build loop shelf'.padEnd(30)}3h20m · $62.25`)
-  expect(rows[3]).toBe(`${'⣿'.repeat(33)}${'⣀'.repeat(11)}`)
-  expect(rows.find(r => r.includes('oak planks'))).toMatch(/1 +39 +1h20m +\$25$/)
+  expect(rows[3]).toBe(`checks    ${'⣿'.repeat(6)}${'⣀'.repeat(2)}  30 of 40 closed  10 left`)
+  expect(rows[4]).toBe(`findings  ⣿⣀${' '.repeat(6)}  2 of 3 fixed      1 left`)
+  expect(rows.find(r => r.includes('oak'))).toBe('  1  oak pl…      1    +2     ·  1h20m   $25')
   // The live clock stays, so the guess to come gives way.
   expect(rows).toContain('  └─● plan 6m ○ build ○ check ○ review')
 })
@@ -273,17 +322,29 @@ test('a question shows whole, in the colour of what is yours', () => {
 
 test('a part that could not be read drops its words and nothing else', () => {
   const rows = draw(PLANNING, { findings: null, questions: null })
-  expect(rows[2]).toBe('30 of 40 checks')
-  expect(draw(PLANNING, { findings: null })[2]).toContain('nothing waits on you')
+  expect(rows[2]).toMatch(/^checks .* 30 of 40 closed  10 left$/)
+  expect(draw(PLANNING, { findings: null })[2]).toMatch(/nothing waits on you$/)
 })
 
 test('findings and parked questions are read by shape, and the newest parked file by number', () => {
-  expect(openFindings('[{"state":"open"},{"state":"fixed"},{"state":"open"}]')).toBe(2)
-  expect(openFindings('{')).toBe(null)
+  expect(findingCounts('[{"state":"open"},{"state":"fixed"},{"state":"open"}]')).toEqual({ open: 2, fixed: 1 })
+  expect(findingCounts('{')).toBe(null)
   expect(parkedQuestions('[{"item":"a","question":"Which lamp?"},{"item":"b"}]')).toEqual({ questions: ['Which lamp?'], idle: 0 })
   expect(parkedQuestions('nope')).toBe(null)
   expect(newestParked(['parked-9.json', 'parked-10.json', 'plan-11.json'])).toBe('parked-10.json')
   expect(newestParked([])).toBe(null)
+})
+
+test("a review counts the findings it found with a place behind them, and those it fixed that were open when it was given them", () => {
+  const given = JSON.stringify([{ id: 'f1', state: 'open' }, { id: 'f2', state: 'fixed' }, { id: 'f3', state: 'open' }])
+  const said = JSON.stringify({
+    earlier: [{ id: 'f1', state: 'fixed' }, { id: 'f2', state: 'fixed' }, { id: 'f3', state: 'open' }],
+    found: [{ where: 'frame R3', says: 'a' }, { where: ' ', says: 'taste' }, { where: 'click row Its lamp', says: 'b' }],
+  })
+  expect(reviewCount(said, given)).toEqual({ found: 2, fixed: 1 })
+  expect(reviewCount(said, '[]')).toEqual({ found: 2, fixed: 0 })
+  expect(reviewCount('{', given)).toBe(null)
+  expect(reviewCount('{"found":[]}', given)).toBe(null)
 })
 
 test('a long word and a long reason wrap inside the card', () => {
@@ -415,7 +476,8 @@ test('the whole page opens the card: the slice of how many, the checks of all, a
   expect(rows[3]?.length).toBe(72)
   expect(rows[3]?.split(' ').length).toBe(5)
   expect(rows[4]).toBe('ahead  labels 12 · search 60 · basket 88 · till')
-  expect(rows[6]).toMatch(/^shelf {2}30 of 40 checks +1 finding open/)
+  expect(rows[6]).toMatch(/^shelf +nothing waits on you$/)
+  expect(rows[7]).toMatch(/^checks .* 30 of 40 closed  10 left$/)
   for (const width of [44, 60, 96]) expect(draw(PLANNING, { page: PAGE }, width).every(r => r.length <= width)).toBe(true)
 })
 

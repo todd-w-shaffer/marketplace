@@ -57,7 +57,7 @@ import {
   yoursOf,
   waitingOf,
 } from './board'
-import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, hungLine, launchSlices, liveStepOf, newestParked, openFindings, pageSlices, parkedQuestions } from './build-loop'
+import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, findingCounts, hungLine, launchSlices, liveStepOf, newestParked, pageSlices, parkedQuestions, reviewCount } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { briefStore } from './brief-store'
 import type { BriefPort, BriefsRead } from './brief-store'
@@ -111,7 +111,7 @@ const CARD = {
   paddingX: 1,
 } as const
 
-// Each tone of the build loop's card. Peach is a build, as it is on a run's card, and blue the loop's own work.
+// Each tone of the build loop's card. Peach is a build, as it is on a run's card, sapphire the loop's own work, and blue its findings.
 const LOOP_COLOR: Record<LoopTone, string> = {
   text: F.text,
   sub: F.subtext0,
@@ -120,6 +120,7 @@ const LOOP_COLOR: Record<LoopTone, string> = {
   line: F.surface2,
   mark: F.mauve,
   closed: F.green,
+  find: F.blue,
   inside: F.mantle,
   live: F.peach,
   late: F.red,
@@ -306,7 +307,7 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
   for (const [i, name] of names.entries()) {
     const progress = texts[i] ?? ''
     const isLive = isLocked && i === 0
-    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, questions: null, idle: null, logs: {}, hung: null }
+    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, reviews: {}, questions: null, idle: null, logs: {}, hung: null }
     if (buildLoopOf(input) === null) continue
     const run = `${dir}/${name}`
     const files = await ls(run)
@@ -316,8 +317,17 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
     const isCheck = step?.kind === 'check' && checkLog?.startsWith(`check-${step.name}-`) === true
     const stepLog = step?.kind === 'plan' || step?.kind === 'review' ? `${run}/${step.name}.log` : null
     stepLogs.keep(new Set(stepLog === null ? [] : [stepLog]))
-    const [findings, asked, tail, tests, tool] = await Promise.all([
-      $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(openFindings).catch(() => null),
+    // Each review with the findings the loop handed it; one that could not be read is left out.
+    const reviewed = Promise.all(
+      [...files.keys()].flatMap(f => /^review-(\d+)\.json$/.exec(f)?.[1] ?? []).map(async n => {
+        const [said, given] = await Promise.all([$.fs.read(`${run}/review-${n}.json`), $.fs.read(`${run}/findings-${n}.json`)]).catch(() => [null, null])
+        const count = said === null || given === null ? null : reviewCount(said, given)
+        return count === null ? [] : [[`review-${n}`, count] as const]
+      }),
+    ).then(pairs => Object.fromEntries(pairs.flat()))
+    const [findings, reviews, asked, tail, tests, tool] = await Promise.all([
+      $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(findingCounts).catch(() => null),
+      reviewed,
       // A run with no parked file yet has parked nothing.
       parked === null ? { questions: [], idle: 0 } : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
       isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
@@ -325,7 +335,7 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
       // A log that could not be read draws no action.
       stepLog === null ? null : stepLogs.read(filePort($), stepLog, stepLog).then(read => read?.action ?? null),
     ])
-    return buildLoopOf({ ...input, findings, questions: asked?.questions ?? null, idle: asked?.idle ?? null, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
+    return buildLoopOf({ ...input, findings, reviews, questions: asked?.questions ?? null, idle: asked?.idle ?? null, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
   }
   stepLogs.keep(new Set())
   return null
@@ -1159,8 +1169,9 @@ export const register: Register = on => {
         {s.text}
       </Text>
     )
+    // A row with nothing either side is a blank line; one with only a right part keeps it at the right edge.
     const loopRow = (r: LoopRow) =>
-      r.left.length === 0 ? (
+      r.left.length === 0 && r.right === undefined ? (
         <Text> </Text>
       ) : r.right === undefined ? (
         <Text wrap="truncate-end">{r.left.map(loopSpan)}</Text>

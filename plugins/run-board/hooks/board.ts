@@ -1666,7 +1666,10 @@ export function foldSummary(card: FoldCard, b: Board): string {
     // The slice is in the header already.
     const l = b.buildLoop
     if (l === null) return ''
-    const checks = l.total === null ? '' : l.left === null ? `${l.total} checks` : `${l.total - l.left} of ${l.total} checks`
+    // While the slice has work, its checks and findings left together; else, or with findings unread, the checks it closed.
+    const left = l.left === null || l.findings === null ? null : l.left + l.findings.open
+    const checks =
+      l.total === null ? '' : l.left === null ? `${l.total} checks` : left !== null && left > 0 ? `${left} left` : `${l.total - l.left} of ${l.total} checks`
     const doing = l.state !== 'running' ? '' : l.now !== null ? l.now.label : l.live?.sitting != null ? `build ${l.live.sitting}` : ''
     return [checks, l.live === null ? '' : `round ${l.live.n}`, doing].filter(p => p !== '').join(' · ')
   }

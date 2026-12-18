@@ -140,6 +140,13 @@ _Avoid_: stage (one step of a round)
 **Checks**:
 The slice's rows in its design check. The total is the first failing count the slice ever had, across launches; a count that holds `differences` is no count of rows.
 
+**Finding**:
+A fault a review of the built slice names that the check does not test, with the frame, click row or sentence behind it. Findings have no total: each review can add to them, and the loop works them as it works checks, until none is open.
+_Avoid_: check (a row of the design check)
+
+**Opening review**:
+The review a relaunch runs before its first plan, of what earlier launches built. The card draws it on the row before round 1.
+
 **Quiet**:
 A live check, plan or review whose log was last written QUIET_MS ago or more. It says nothing of why.
 _Avoid_: hung

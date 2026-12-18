@@ -82,20 +82,27 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⣀⣀⣀ ⣀⣀⣀⣀⣀ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ ⣀
   ahead  labels 12 · search 60 · basket 88 · till
 
-  shelf  30 of 40 checks             1 finding open · nothing waits on you
+  shelf                                             nothing waits on you
+  checks    ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣀⣀⣀⣀⣀⣀⣀⣀⣀  30 of 40 closed  10 left
+  findings  ⣿⣿⣀                                   2 of 3 fixed      1 left
 
-     round                                       closed  left   time  cost
-    1 ⣿ oak planks                                    1    39  1h20m   $25
-    2   brass hooks ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇               29    10  1h54m   $36
-  ▸ 3                        planning ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀      ·    10     6m    $1
+       round                             closed  found  fixed   time  cost
+    1  oak planks                             1     +2      ·  1h20m   $25
+    2  brass hooks                           29     +1      2  1h54m   $36
+  ▸ 3  planning                               ·      ·      ·     6m    $1
      └─● plan 6m   ○ build ~1h10m   ○ check ~4m   ○ review ~15m
   ```
 
   Each block of the page's bar is a slice, as wide as its checks. A slice that only runs the others' checks again has no
   number. Slices the loop was not launched with read `after this launch`.
 
-  Each round is a step from where the last one stopped, under its brief's name. The total is the first failing count the
-  slice ever had, so a relaunch opens on an `earlier launches` step. The count and the steps move only when a round ends.
+  The slice's two lines say where it stands, one cell a check or a finding on both, shrunk together when the longer
+  would not fit. The checks' total is the first failing count the slice ever had, so the line keeps its length and
+  fills. Findings, the faults a review names that the check does not test, have no total: each review adds to them, so
+  that line grows, and `↑` marks it when the newest review found more than it fixed. Each round's row says what that
+  round did, under its brief's name: the checks it closed, and the findings its review found and fixed, blank when
+  the review could not be read. A relaunch opens on a `before round 1` row: what earlier launches closed, and the
+  review it ran before its first plan. The counts move only when a round ends.
   The joint row holds the round in flight: stages done with their time, the live one with its own clock,
   `build S9102 1h15m`, red past its guess, and those to come with a guess after a `~`: the median of earlier rounds,
   the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. Where the row
@@ -243,8 +250,9 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 - **Folding.** The headers of blocked, epics, queued, timeline, recent and the build loop are Buttons on `b`, `e`, `q`, `t`,
   `r` and `l` (with the pane focused). The epics, the timeline and the build loop start open and never fold themselves; folded, epics
   keeps `design system 1/3 · nav 0/7`, and the queue `3 waiting · 2 not queued · holds 8`. The folded build loop keeps
-  its header, its summary after the slice (`0 of 40 checks · round 1 · build S9102`, cut from its tail before the clock
-  and the cost), the sitting's rows, and what waits on you: its questions and a hung check's band. A folded card keeps a one-line summary. A fold set by hand is kept in `$.store` across sessions;
+  its header, its summary after the slice (`16 left · round 3 · build S9102`, cut from its tail before the clock and
+  the cost), the sitting's rows, and what waits on you: its questions and a hung check's band. A folded card keeps a one-line summary. The loop's `left` adds the slice's checks and open findings while either is left; once both are done, or while the
+  findings cannot be read, it says the checks closed instead, `40 of 40 checks`. A fold set by hand is kept in `$.store` across sessions;
   otherwise recent folds itself while BLOCKED shows.
 - **Colours.** The pane paints in Catppuccin Macchiato, from the `F` table in `hooks/register.tsx`: the pane
   on base, each section in a card on mantle (the timeline, the lanes, the epics, the queue, recent), green done, peach in flight, surface grey to come and unqueued, lavender headings,
@@ -285,7 +293,8 @@ exits, so the stage in flight is the newest session log or landing output: `p1/r
 `landing 01`. It never reads a session log, which can pass the 4 MiB read cap.
 
 For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, each run
-directory's `progress`, and the newest real run's `findings-<slice>.json`, highest `parked-<n>.json`, file times, the
+directory's `progress`, and the newest real run's `findings-<slice>.json`, each `review-<n>.json` with the
+`findings-<n>.json` it was given, highest `parked-<n>.json`, file times, the
 live check's test lines and last line, and the live plan's or review's log, read as a running run's is, through a reader
 of its own: the whole log once, then only what it gained. The slices a launch was given come from its process's command line. A run that closed no round and is not live, such as a dry run, is skipped. The page's
 slices are `BUILD_SLICES` in `<main>/scripts/lib/your-page-clicks.mjs`, and their checks the titles
