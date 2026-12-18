@@ -213,7 +213,7 @@ export type TreeRow = {
 }
 
 /** Each foldable card, by the hotkey its header answers. */
-export type FoldCard = 'recent' | 'queued' | 'blocked' | 'timeline' | 'epics' | 'loop'
+export type FoldCard = 'recent' | 'queued' | 'blocked' | 'timeline' | 'epics' | 'loop' | 'failing'
 
 /** The folds set by hand: true folded, false unfolded. A card absent follows its default. */
 export type Folds = Partial<Record<FoldCard, boolean>>
@@ -385,6 +385,36 @@ export type Health = {
   leftovers: { pid: number; sinceMs: number; command: string }[] | null
 }
 
+/** A file, or a stage that went red before the tests ran, over one window: its red runs, their minutes and their branches. */
+export type CheckRow = { kind: 'file' | 'stage'; name: string; reds: number; minutes: number; branches: string[] }
+
+/** What failed over one window, in the report's order; `unattributed` is the minutes of the red runs that name neither. */
+export type CheckWindow = { rows: CheckRow[]; unattributed: number }
+
+/** A kind of check run, as the report names it. */
+export type CheckKind = 'cycle_focus' | 'cycle_full' | 'push_contracts' | 'push_no_contracts'
+
+/**
+ * What `scripts/check-report.mjs` says the check runs cost and what fails them. A part is null when it could not
+ * be read, which is never the same as empty.
+ */
+export type CheckReport = {
+  /** When the script ran, or null when it says none. */
+  atMs: number | null
+  /** What failed in the last 5 and the last 30 days. */
+  offenders: { 5: CheckWindow; 30: CheckWindow } | null
+  /** The files that failed and then passed a rerun in the last 5 days, the most runs first. */
+  flaky: { file: string; runs: number }[] | null
+  /** Each kind's median seconds over the last 1, 5 and 30 days. */
+  times: Record<CheckKind, (number | 'no runs')[] | null>
+}
+
+/**
+ * The failing card's report: `newer` for a version the board does not know, `unknown` for one that could not be
+ * read. `offset` is the machine's last known offset from UTC in minutes.
+ */
+export type Checks = { report: CheckReport | 'unknown' | 'newer'; offset: number }
+
 export type Board = {
   /** A line the board draws alone in place of every card, or null: status.json is newer than the board, or names no sources. */
   notice: string | null
@@ -395,6 +425,8 @@ export type Board = {
   clock: string
   /** The last health report, `unknown` when it could not be read, or null while the board does not ask. */
   health: Health | 'unknown' | null
+  /** The last check report, or null for no card: none has been read yet, or the main checkout holds no script. */
+  checks: Checks | null
   /** `days`, the spend of the last 14 local days, oldest first, today last, from token-ledger; null when it could not be read. */
   spend: { days: number[] } | null
   isDispatcherLive: boolean

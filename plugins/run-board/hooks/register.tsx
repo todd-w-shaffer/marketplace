@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BlockKind, Board, BriefCost, BuildLoop, BuildSlice, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
+import type { BlockKind, Board, BriefCost, BuildLoop, BuildSlice, Checks, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
 import {
   clipLabel,
   countUp,
@@ -61,6 +61,7 @@ import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, findingCounts, 
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { briefStore } from './brief-store'
 import type { BriefPort, BriefsRead } from './brief-store'
+import { checksLines, checksOf } from './checks'
 import { growingFile } from './growing-file'
 import type { FilePort } from './growing-file'
 import { cachedRead } from './kept-reads'
@@ -72,8 +73,8 @@ import type { RunPort } from './run-store'
 import { runName } from './run-name'
 import { axisCells, heldCells, laneRows, nowCell } from './timeline'
 import type { CellTone, TimelineCell } from './timeline'
-import { elapsed, hoursMinutes } from './times'
-import type { Ending, LoopFile, RawStatus, Sources, Spend } from './board'
+import { dayOf, elapsed, hoursMinutes, offsetMinutes } from './times'
+import type { Ending, LoopFile, RawStatus, Sources, Spend, SummedCard } from './board'
 
 // Catppuccin Macchiato (catppuccin.com/palette). Every colour the board
 // paints comes from here, the pane's own ground included, so the pane reads
@@ -111,8 +112,10 @@ const CARD = {
   paddingX: 1,
 } as const
 
-// Each tone of the build loop's card. Peach is a build, as it is on a run's card, sapphire the loop's own work, and blue its findings.
+// Each tone of the build loop's card and the failing card. On the loop's, peach is a build, as it is on a run's card, sapphire
+// the loop's own work, and blue its findings; on the failing card peach is what failed and yellow a flaky count.
 const LOOP_COLOR: Record<LoopTone, string> = {
+  head: F.lavender,
   text: F.text,
   sub: F.subtext0,
   dim: F.overlay0,
@@ -203,7 +206,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-24' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-25' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -469,23 +472,107 @@ function dropHealth(): void {
   healthReadMs = null
 }
 
-/** A poll's directory listings: each directory's file mtimes by name, listed once a poll; a failed listing is empty. */
-type Listings = (dir: string) => Promise<ReadonlyMap<string, number>>
-
-function listingsOf($: EngineInterface): Listings {
-  const seen = new Map<string, Promise<ReadonlyMap<string, number>>>()
+/** `read`, called once for each directory. */
+function oncePerDir<T>(read: (dir: string) => Promise<T>): (dir: string) => Promise<T> {
+  const seen = new Map<string, Promise<T>>()
   return dir => {
-    let listing = seen.get(dir)
-    if (listing === undefined) {
-      listing = $.fs
-        .list(dir)
-        .then(es => new Map(es.filter(e => e.kind === 'file').map(e => [e.name, e.mtimeMs] as const)))
-        .catch(() => new Map<string, number>())
-      seen.set(dir, listing)
-    }
-    return listing
+    const answer = seen.get(dir) ?? read(dir)
+    seen.set(dir, answer)
+    return answer
   }
 }
+
+/** A poll's directories: each one's files by name, with size and mtime, listed once a poll; null for a failed listing. */
+type Directories = (dir: string) => Promise<ReadonlyMap<string, { size: number; mtimeMs: number }> | null>
+
+const directoriesOf = ($: EngineInterface): Directories =>
+  oncePerDir(dir =>
+    $.fs
+      .list(dir)
+      .then(es => new Map(es.filter(e => e.kind === 'file').map(e => [e.name, { size: e.size, mtimeMs: e.mtimeMs }] as const)))
+      .catch(() => null),
+  )
+
+/** A poll's directory listings: each directory's file mtimes by name, read from `directories`; a failed listing is empty. */
+type Listings = (dir: string) => Promise<ReadonlyMap<string, number>>
+
+const listingsOf = (directories: Directories): Listings =>
+  oncePerDir(async dir => new Map([...((await directories(dir)) ?? [])].map(([name, f]) => [name, f.mtimeMs] as const)))
+
+const CHECK_REPORT = 'check-report.mjs'
+// The ledgers the check report reads, in the common git directory. Each only grows.
+const CHECK_LEDGERS = ['push-timings.jsonl', 'cycle-timings.jsonl'] as const
+// How long the check report may run; it reads two whole ledgers.
+const CHECK_REPORT_MS = 20_000
+
+// What the check report answered last, and the key its read started with, or
+// null before the first answer. A read that failed keeps its `unknown` here.
+let checksKept: { key: string; report: Checks['report'] } | null = null
+// The check report's read in flight, so a poll starts no second one.
+let checksRead: Promise<void> | null = null
+// The last offset from UTC that parsed, in minutes.
+let checksOffset: number | null = null
+// Whether the last listing of `scripts/` that succeeded held the script.
+let hasCheckReport = false
+// The first good answer for a main checkout's common git directory.
+let commonDir: { main: string; dir: string } | null = null
+
+/** Forgets the check report and all that its next read starts from; an answer still to come from a read in flight is ignored. */
+function dropChecks(): void {
+  checksKept = null
+  checksRead = null
+  checksOffset = null
+  hasCheckReport = false
+  commonDir = null
+}
+
+/** The main checkout's common git directory, which holds the ledgers, or null when git gave no absolute path. */
+async function commonDirOf($: EngineInterface, main: string): Promise<string | null> {
+  if (commonDir?.main === main) return commonDir.dir
+  const r = await $.process
+    .run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: main, timeoutMs: 5000 })
+    .catch(() => ({ exitCode: 1, stdout: '' }))
+  const dir = r.stdout.trim()
+  if (r.exitCode !== 0 || !dir.startsWith('/')) return null
+  commonDir = { main, dir }
+  return dir
+}
+
+/**
+ * Starts `node <main>/scripts/check-report.mjs` when its key changed and no
+ * read is in flight. The key is the ledgers' sizes, the script's mtime and the
+ * local day of `now`. When any part of it cannot be read, it starts nothing
+ * and the last answer stays. It settles once the key is read and never waits
+ * for the script: the first poll to end after the answer draws it.
+ */
+async function readChecks($: EngineInterface, directories: Directories, main: string, now: number, utcOffset: Promise<string>): Promise<void> {
+  const scripts = await directories(`${main}/scripts`)
+  if (scripts === null) return
+  const script = scripts.get(CHECK_REPORT)
+  hasCheckReport = script !== undefined
+  if (script === undefined) return
+  const [dir, offset] = await Promise.all([commonDirOf($, main), utcOffset.then(offsetMinutes)])
+  if (offset !== null) checksOffset = offset
+  const ledgers = dir === null ? null : await directories(dir)
+  if (ledgers === null || offset === null) return
+  const key = JSON.stringify([main, ...CHECK_LEDGERS.map(name => ledgers.get(name)?.size ?? '-'), script.mtimeMs, dayOf(now, offset)])
+  if (checksRead !== null || checksKept?.key === key) return
+  const started: Promise<void> = $.process
+    .run(['node', `${main}/scripts/${CHECK_REPORT}`], { cwd: main, timeoutMs: CHECK_REPORT_MS })
+    .then(r => (r.exitCode === 0 ? checksOf(r.stdout) : 'unknown'))
+    .catch((): 'unknown' => 'unknown')
+    .then(report => {
+      // A session that started since has its own read.
+      if (checksRead !== started) return
+      checksRead = null
+      checksKept = { key, report }
+    })
+  checksRead = started
+}
+
+/** What the failing card draws now, or null for no card. */
+const checksNow = (): Checks | null =>
+  hasCheckReport && checksKept !== null && checksOffset !== null ? { report: checksKept.report, offset: checksOffset } : null
 
 /** A file's mtime from its directory's listing, or null when the listing does not hold it. */
 const mtimeOf = async (ls: Listings, dir: string, name: string): Promise<number | null> => (await ls(dir)).get(name) ?? null
@@ -669,7 +756,8 @@ async function poll($: EngineInterface): Promise<void> {
     return
   }
   const { raw, sources } = status
-  const ls = listingsOf($)
+  const directories = directoriesOf($)
+  const ls = listingsOf(directories)
   // The reads run together; only the run store waits, on the briefs' `afters`.
   const briefsRead = mtimeOf(ls, `${sources.main}/scripts`, 'run-status.mjs').then(ownerMs =>
     briefs.read(briefPort($, sources.main), {
@@ -738,6 +826,7 @@ async function poll($: EngineInterface): Promise<void> {
     offset,
     readSpend($, home, now, offset).catch(() => null),
     readPlans($, home, sources.main).catch(() => null),
+    readChecks($, directories, sources.main, now, offset).catch(() => undefined),
   ])
   const recent = recentRows({
     listing,
@@ -759,6 +848,7 @@ async function poll($: EngineInterface): Promise<void> {
     cycles,
     utcOffset,
     health,
+    checks: checksNow(),
     spend: read === null ? null : { days: read.days },
     plans: plans?.plan ?? null,
     afters,
@@ -796,6 +886,7 @@ export const register: Register = on => {
     dropHealth()
     healthRead = null
     isJammed = false
+    dropChecks()
     // The poll starts before the command registers: a refused command name
     // costs only the slash command, and the hint line keeps updating.
     void poll($).catch(() => undefined)
@@ -1083,7 +1174,7 @@ export const register: Register = on => {
         </Button>
       )
     }
-    const cardHead = (card: FoldCard, label: string, color: string) => {
+    const cardHead = (card: SummedCard, label: string, color: string) => {
       const isClosed = folded(card)
       return foldButton(card, [
         <Text bold color={color}>
@@ -1192,6 +1283,16 @@ export const register: Register = on => {
         <Box {...CARD} borderColor={loopBorder(l)}>
           {head !== undefined && foldButton('loop', loopRow(head))}
           {held !== null && runBody(held, segmentWidth(e.props.bodyColumns - 4, held.phases.length), b.checkedAt)}
+          {rest.map(loopRow)}
+        </Box>
+      )
+    }
+    // What fails the checks: its header, a Button on `f` that folds it, then its rows.
+    const failingCard = (checks: Checks) => {
+      const [head, ...rest] = checksLines(checks, b.checkedAt, e.props.bodyColumns - 4, folded('failing'))
+      return (
+        <Box {...CARD}>
+          {head !== undefined && foldButton('failing', loopRow(head))}
           {rest.map(loopRow)}
         </Box>
       )
@@ -1352,6 +1453,8 @@ export const register: Register = on => {
             ))}
           </Box>
         ))}
+
+        {b.checks !== null && failingCard(b.checks)}
 
         {b.epics.length > 0 && (
           <Box {...CARD}>

@@ -4,7 +4,7 @@ import { phaseFill } from './run-log'
 import type { RunLog } from './run-log'
 import { baseName, briefKey, sittingOf } from './run-name'
 import { DOT_BIT, slotNumber, timelineOf } from './timeline'
-import { elapsed, finishedAt, hour12, hoursMinutes, MINUTE_MS, offsetMinutes, parseMs, TOTALS } from './times'
+import { clockFace, dayOf, elapsed, finishedAt, hour12, hoursMinutes, MINUTE_MS, offsetMinutes, parseMs, TOTALS } from './times'
 
 // The shape `scripts/dispatch.sh` writes to status.json. Every field is
 // checked on read, since the file is another program's output.
@@ -50,13 +50,15 @@ function parseCause(q: Record<string, unknown>): Cause | null | undefined {
   return null
 }
 
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+/** A finite number, else null. */
+export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+/** A string, else the empty one. */
+export const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const list = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null) : []
 /** A value as an object to read fields from, an array included, else null. */
 export const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null)
-const isInt = (v: unknown): v is number => Number.isInteger(v)
+export const isInt = (v: unknown): v is number => Number.isInteger(v)
 /** A value as an object to read fields from, an array excluded. */
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -439,10 +441,7 @@ const COUNT_UP_FROM_MS = 30_000
 /** A count-up from `fromMs`, `0:35` or `1:04:10`, or empty under COUNT_UP_FROM_MS or with no start. */
 export function countUp(fromMs: number | null, now: number): string {
   if (fromMs === null || now - fromMs < COUNT_UP_FROM_MS) return ''
-  const seconds = Math.floor((now - fromMs) / 1000)
-  const two = (n: number): string => String(n).padStart(2, '0')
-  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-  return h === 0 ? `${m}:${two(s)}` : `${h}:${two(m)}:${two(s)}`
+  return clockFace(Math.floor((now - fromMs) / 1000))
 }
 
 /** The phase in flight's short name, or `done` once every phase is. */
@@ -581,6 +580,8 @@ export function buildBoard(
     utcOffset?: string
     /** The last health report, or null while the board does not ask. */
     health?: Board['health']
+    /** The last check report, or null for no failing card. */
+    checks?: Board['checks']
     /** The day sums from token-ledger, or null when it could not be read. */
     spend?: Board['spend']
     /** Each brief's `After:` sittings, read from `origin/main`. */
@@ -690,6 +691,7 @@ export function buildBoard(
     newer: [...(extra.newer ?? [])],
     checkedAt: now,
     health: extra.health ?? null,
+    checks: extra.checks ?? null,
     clock: localClock(now, utcOffset),
     spend,
     isDispatcherLive: raw.dispatcher !== null && alive.has(raw.dispatcher),
@@ -1345,8 +1347,6 @@ export function ledgerSpends(text: string): Spend[] {
   return out
 }
 
-const DAY_MS = 86400000
-
 // How many local days the header's sparkline sums.
 export const SPARK_DAYS = 14
 
@@ -1358,12 +1358,11 @@ export const SPARK_DAYS = 14
  * hour. A spend after `now` falls in no day.
  */
 export function daySums(spends: readonly Spend[], now: number, utcOffset: string): number[] {
-  const shift = (offsetMinutes(utcOffset) ?? 0) * MINUTE_MS
-  const dayOf = (ms: number): number => Math.floor((ms + shift) / DAY_MS)
-  const today = dayOf(now)
+  const offset = offsetMinutes(utcOffset) ?? 0
+  const today = dayOf(now, offset)
   const sums = new Array<number>(SPARK_DAYS).fill(0)
   for (const s of spends) {
-    const back = today - dayOf(s.endMs)
+    const back = today - dayOf(s.endMs, offset)
     if (s.endMs > now || back < 0 || back >= SPARK_DAYS) continue
     const at = SPARK_DAYS - 1 - back
     sums[at] = (sums[at] ?? 0) + s.usd
@@ -1512,7 +1511,7 @@ export const yoursOf = (b: Pick<Board, 'queued'>): number => b.queued.filter(q =
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 /** `v` as a list whose every entry `read` takes, or null when `v` is no list or one entry is refused. */
-function wholeList<T>(v: unknown, read: (x: Record<string, unknown>) => T | null): T[] | null {
+export function wholeList<T>(v: unknown, read: (x: Record<string, unknown>) => T | null): T[] | null {
   if (!Array.isArray(v)) return null
   const out: T[] = []
   for (const x of v as unknown[]) {
@@ -1673,7 +1672,7 @@ export function statusLine(b: Board): string | undefined {
 }
 
 /** Each foldable card's header hotkey. */
-export const FOLD_KEY: Record<FoldCard, string> = { recent: 'r', queued: 'q', blocked: 'b', timeline: 't', epics: 'e', loop: 'l' }
+export const FOLD_KEY: Record<FoldCard, string> = { recent: 'r', queued: 'q', blocked: 'b', timeline: 't', epics: 'e', loop: 'l', failing: 'f' }
 
 /**
  * Whether a card is folded: as set by hand, else folded for recent while
@@ -1681,8 +1680,11 @@ export const FOLD_KEY: Record<FoldCard, string> = { recent: 'r', queued: 'q', bl
  */
 export const isFolded = (card: FoldCard, folds: Folds, hasBlocked: boolean): boolean => folds[card] ?? (hasBlocked && card === 'recent')
 
+/** The cards whose folded line `foldSummary` words; the failing card words its own in checks.ts. */
+export type SummedCard = Exclude<FoldCard, 'failing'>
+
 /** The one line a folded card keeps. */
-export function foldSummary(card: FoldCard, b: Board): string {
+export function foldSummary(card: SummedCard, b: Board): string {
   if (card === 'blocked') {
     const held = b.blocked.reduce((n, k) => n + k.holds.length, 0)
     const first = b.blocked[0]

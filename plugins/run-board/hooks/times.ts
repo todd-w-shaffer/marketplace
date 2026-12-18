@@ -3,6 +3,7 @@
 
 export const HOUR_MS = 3600000
 export const MINUTE_MS = 60000
+export const DAY_MS = 86400000
 
 /** A time string in milliseconds, or null when it is no string or `Date.parse` cannot read it. */
 export const parseMs = (v: unknown): number | null => {
@@ -50,6 +51,24 @@ export const hoursMinutes = (minutes: number): string =>
 /** The time between two instants: `2h38m`, or `24m` under an hour. */
 export const elapsed = (fromMs: number, toMs: number): string =>
   hoursMinutes(Math.max(0, Math.floor((toMs - fromMs) / 60000)))
+
+/** Whole seconds as a clock: 12 reads as `0:12`, 4412 as `1:13:32`. */
+export function clockFace(seconds: number): string {
+  const two = (n: number): string => String(n).padStart(2, '0')
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+  return h === 0 ? `${m}:${two(s)}` : `${h}:${two(m)}:${two(s)}`
+}
+
+/** An instant's local day, counted from the epoch's, `offset` minutes from UTC. */
+export const dayOf = (ms: number, offset: number): number => Math.floor((ms + offset * MINUTE_MS) / DAY_MS)
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** An instant's local day as a card names it, `Dec 17`, `offset` minutes from UTC. */
+export function monthDay(ms: number, offset: number): string {
+  const local = new Date(ms + offset * MINUTE_MS)
+  return `${MONTHS[local.getUTCMonth()] ?? ''} ${local.getUTCDate()}`
+}
 
 /** A local instant's hour on a 12-hour face, 1 to 12, and whether it is past noon. */
 export function hour12(localMs: number): { hour: number; isPm: boolean } {

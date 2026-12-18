@@ -139,6 +139,7 @@ _Avoid_: stage (one step of a round)
 
 **Checks**:
 The slice's rows in its design check. The total is the first failing count the slice ever had, across launches; a count that holds `differences` is no count of rows.
+_Avoid_: check report (what the main checkout's check runs cost and what fails them)
 
 **Finding**:
 A fault a review of the built slice names that the check does not test, with the frame, click row or sentence behind it. Findings have no total: each review can add to them, and the loop works them as it works checks, until none is open.
@@ -209,6 +210,14 @@ _Avoid_: stuck (a sitting state)
 
 **Settling**:
 A leftover under a minute old, likely ending on its own. Every settling leftover shares one dim line with no ⚠.
+
+## Failing
+
+hooks/checks.ts reads what scripts/check-report.mjs prints and words the `failing` card from it.
+
+**Check report**:
+What the main checkout's check runs cost and what fails them, as the `failing` card draws it.
+_Avoid_: checks (a slice's design-check rows)
 
 ## Growing files
 

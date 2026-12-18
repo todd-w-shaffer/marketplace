@@ -253,15 +253,48 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `After:` lines instead. A brief held upstream is a line under its cause, never a block of its own, and never
   appears in the tree as unqueued. A red deploy's strip reads its latest attempt with `gh run view`: once for a run older than the
   newest live run, and again each minute for one that still blocks, so a re-run that passes clears its block.
-- **Folding.** The headers of blocked, epics, queued, timeline, recent and the build loop are Buttons on `b`, `e`, `q`, `t`,
-  `r` and `l` (with the pane focused). The epics, the timeline and the build loop start open and never fold themselves; folded, epics
-  keeps `design system 1/3 · nav 0/7`, and the queue `3 waiting · 2 not queued · holds 8`. The folded build loop keeps
+- **Failing.** After the running cards, a card shows what fails the checks, how long they take and which test files are
+  flaky. At 50 columns:
+
+  ```
+  f: ▾ failing
+                              5 days     30 days
+  attic-ceiling           1h32m x 27  4h52m x 90
+  lamp-read-only  S9001     48m x 03        ·
+  + no file                    3h10m      11h13m
+
+  how long · median
+                        24 hours  5 days 30 days
+  cycle, focused            1:26    1:50    1:38
+  push, no tool tests     0 runs    3:39    2:54
+
+  flaky runs · last 5 days
+  x 05 page-lantern
+  ```
+
+  The board draws what `node <main>/scripts/check-report.mjs` prints and works nothing out itself: that script's header
+  states each part. A row is a test file by its bare name, or a command that went red before the tests ran, with the
+  minutes its red runs took and how many there were. It draws the report's first five rows of the last 5 days, most
+  fails first, then those of the first three of the last 30 days not drawn yet. A `·` says that window's rows do not
+  hold it. A row whose windows name one branch between them names its sitting, or the branch when it holds none. On a
+  narrow pane the sitting gives way first, then a file's start or a command's end, and no figure is cut.
+
+  The board runs the script in the background when a ledger (`push-timings.jsonl` or `cycle-timings.jsonl` in the main
+  checkout's common git directory) changes size, when the script's mtime moves and when the local day changes, one read
+  at a time, and no poll waits for it. The last answer stays until the next one. When the git directory, a listing or `date`
+  cannot be read, nothing runs. A report from an earlier local day names it: `failing · from Oct 30`. A run that fails
+  and text that is not a report draw one dim `unknown`, and a version the board does not know `unknown · newer report`;
+  the board asks again when one of those changes. A part the script could not read draws its own `unknown`. A main
+  checkout with no script has no card. The card shows in the pane alone and raises no toast.
+- **Folding.** The headers of blocked, epics, queued, timeline, recent, failing and the build loop are Buttons on `b`, `e`, `q`, `t`,
+  `r`, `f` and `l` (with the pane focused). The epics, the timeline, failing and the build loop start open and never fold themselves; folded, epics
+  keeps `design system 1/3 · nav 0/7`, failing its first row's name and count, `attic-ceiling x 27`, and the queue `3 waiting · 2 not queued · holds 8`. The folded build loop keeps
   its header, its summary after the slice (`16 left · round 3 · build S9102`, cut from its tail before the clock and
   the cost), the sitting's rows, and what waits on you: its questions and a hung check's band. A folded card keeps a one-line summary. The loop's `left` adds the slice's checks and open findings while either is left; once both are done, or while the
   findings cannot be read, it says the checks closed instead, `40 of 40 checks`. A fold set by hand is kept in `$.store` across sessions;
   otherwise recent folds itself while BLOCKED shows.
 - **Colours.** The pane paints in Catppuccin Macchiato, from the `F` table in `hooks/register.tsx`: the pane
-  on base, each section in a card on mantle (the timeline, the lanes, the epics, the queue, recent), green done, peach in flight, surface grey to come and unqueued, lavender headings,
+  on base, each section in a card on mantle (the timeline, the lanes, failing, the epics, the queue, recent), green done, peach in flight, surface grey to come and unqueued, lavender headings,
   blue queued, mauve for an unqueued brief's projected bar, yellow for a block's chain in the queue, a Todd node's `◇` and id in text, yellow or red by its `next`, and peach
   for a recent run over twice the median. The colours are fixed hex values and do not follow the terminal theme; the
   pane's ground is set when it opens, so a change shows after `/board` closes and opens again. The hint

@@ -410,16 +410,16 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
 
 // ---------- the card ----------
 
-/** What a span of a row means; register.tsx gives each its colour. `inside` is a name on its own step. */
-export type LoopTone = 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'find' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours' | 'between' | 'bandHung'
+/** What a span of a row means; register.tsx gives each its colour. `inside` is a name on its own step, `head` a card's own name. */
+export type LoopTone = 'head' | 'text' | 'sub' | 'dim' | 'faint' | 'line' | 'mark' | 'closed' | 'find' | 'inside' | 'live' | 'late' | 'warn' | 'stop' | 'yours' | 'between' | 'bandHung'
 export type LoopSpan = { text: string; tone: LoopTone; bold?: boolean }
 /** One line of the card: `right` ends at the card's edge. */
 export type LoopRow = { left: LoopSpan[]; right?: LoopSpan[] }
 
-const span = (text: string, tone: LoopTone, bold = false): LoopSpan => (bold ? { text, tone, bold } : { text, tone })
-const gap = (cells: number): LoopSpan => span(' '.repeat(Math.max(0, cells)), 'dim')
-const lengthOf = (spans: readonly LoopSpan[]): number => spans.reduce((n, s) => n + s.text.length, 0)
-const BLANK: LoopRow = { left: [] }
+export const span = (text: string, tone: LoopTone, bold = false): LoopSpan => (bold ? { text, tone, bold } : { text, tone })
+export const gap = (cells: number): LoopSpan => span(' '.repeat(Math.max(0, cells)), 'dim')
+export const lengthOf = (spans: readonly LoopSpan[]): number => spans.reduce((n, s) => n + s.text.length, 0)
+export const BLANK: LoopRow = { left: [] }
 const minutesOf = (ms: number): string => hoursMinutes(Math.max(0, Math.floor(ms / 60_000)))
 const guessOf = (ms: number): string => `~${hoursMinutes(Math.max(1, Math.round(ms / 60_000)))}`
 
