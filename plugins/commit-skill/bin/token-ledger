@@ -316,15 +316,36 @@ function costLine(s) {
 
 // ---------- ledger ----------
 
-function readLedger() {
-  let raw;
-  try { raw = fs.readFileSync(LEDGER, 'utf8'); } catch { return []; }
+// Every entry, or with `session` only that session's. The ledger holds every
+// session ever recorded, and a commit reads it twice, so a session's read finds
+// its lines by the bytes appendLedger writes, `"session":"<id>"`, and parses
+// only those.
+function readLedger(session) {
+  let buf;
+  try { buf = fs.readFileSync(LEDGER); } catch { return []; }
   const rows = [];
-  for (const line of raw.split('\n')) {
-    if (!line) continue;
-    try { rows.push(JSON.parse(line)); } catch { /* skip a torn line */ }
+  const push = (start, end) => {
+    if (end > start) try { rows.push(JSON.parse(buf.toString('utf8', start, end))); } catch { /* skip a torn line */ }
+  };
+  if (session === undefined) {
+    for (let start = 0; start < buf.length;) {
+      let end = buf.indexOf(0x0a, start);
+      if (end < 0) end = buf.length;
+      push(start, end);
+      start = end + 1;
+    }
+    return rows;
   }
-  return rows;
+  const needle = Buffer.from(JSON.stringify({ session }).slice(1, -1));
+  for (let at = 0; ;) {
+    const i = buf.indexOf(needle, at);
+    if (i < 0) break;
+    let end = buf.indexOf(0x0a, i);
+    if (end < 0) end = buf.length;
+    push(buf.lastIndexOf(0x0a, i) + 1, end);
+    at = end + 1;
+  }
+  return rows.filter((r) => r && r.session === session);
 }
 
 // Runs under the lock. A ledger whose last byte is not a newline ends in a
@@ -519,7 +540,7 @@ async function tailOf(sess, startMs) {
 // writer moved the session's start meanwhile, it scans again from the new start
 // to the end it scanned to, or to the start itself when the start moved past
 // that end; otherwise `prev` stands.
-async function scanWindow(sess, id, { rows = readLedger(), prev = null } = {}) {
+async function scanWindow(sess, id, { rows = readLedger(id), prev = null } = {}) {
   const startMs = await startFor(sess, rows, id);
   if (prev && prev.startMs === startMs) return prev;
   const endMs = prev ? Math.max(prev.endMs, startMs) : Date.now();
@@ -609,7 +630,7 @@ function sessionEntry(id, via, tail) {
 // session whose files grow during the scan, because a line flushed after the
 // scan but stamped before the end would fall outside every window. A sweep
 // passes the session it found and the ledger it read once for every session.
-async function recordSession(id, { via, sess = findSession(id), rows = readLedger(), sweep = false, dryRun = false } = {}) {
+async function recordSession(id, { via, sess = findSession(id), rows = readLedger(id), sweep = false, dryRun = false } = {}) {
   sess = transcriptOf(id, sess);
   const before = sweep ? sizesOf(sess) : null;
   const startMs = await startFor(sess, rows, id);
@@ -620,7 +641,7 @@ async function recordSession(id, { via, sess = findSession(id), rows = readLedge
   if (dryRun) return sessionEntry(id, via, scanned);
   return withLock(async () => {
     // As scanWindow does under the lock, but a tail keeps its own end.
-    const now = await startFor(sess, readLedger(), id);
+    const now = await startFor(sess, readLedger(id), id);
     const tail = now === startMs ? scanned : await tailOf(sess, now);
     if (!tail) return null;
     const entry = sessionEntry(id, via, tail);

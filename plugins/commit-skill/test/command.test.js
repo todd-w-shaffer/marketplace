@@ -38,7 +38,12 @@ const COMMIT_DENIED = [
   'env - git commit -m x',
   'env -vi git commit -m x',
   'env -iv git commit -m x',
+  // Denied with no `git` in it: scripts/gated's word filter must still pass it.
+  'env -i sh -c true',
   'git commit -F msg \\\n  --no-verify',
+  // The shell deletes a backslash-newline, joining what it splits.
+  'git commit --no-\\\nverify -m x',
+  'gi\\\nt commit -n -m x',
   'git commit "--no-verify" -m x',
   "git commit '-n' -m x",
   'git commit -m "x" -n -m "y"',
@@ -279,6 +284,7 @@ describe('the gate\'s environment and hooks path are denied when changed, not wh
     'git config --file .git/config core.hooksPath /tmp/h',
     'git -c core.hooksPath=/dev/null commit -m x',
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp git commit -m x',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp make',
     'touch plans/done/.gitkeep; git config core.hooksPath .githooks',
   ];
   for (const command of CHANGES) {

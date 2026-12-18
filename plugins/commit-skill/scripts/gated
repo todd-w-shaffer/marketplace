@@ -1,10 +1,10 @@
 #!/bin/sh
 # Front for the commit gate's Claude Code hooks: `gated mint` and `gated guard`
 # (hooks/hooks.json). The guard runs before every Bash call in every project
-# the plugin is enabled in, so this decides in plain shell whether the project
-# or the hook's cwd could be gated, and starts Node only then. `commit-gate`
-# itself makes the authoritative check; this front may start it needlessly,
-# but must never skip a gated repository.
+# the plugin is enabled in, so this decides in plain shell whether the command
+# could be denied and the project or the hook's cwd could be gated, and starts
+# Node only then. `commit-gate` itself makes the authoritative check; this
+# front may start it needlessly, but must never skip a command it would deny.
 #
 # A repository is gated when its commit-msg hook carries MARKER. In an ordinary
 # checkout that is a file test and one grep; git runs only for a linked
@@ -37,6 +37,34 @@ gated() {
   done
   [ -n "$d" ] && [ -f "$hook" ] && grep -qF -- "$marker" "$hook" 2>/dev/null
 }
+
+# The guard's command can be denied only when it names one of lib/command.js's
+# WORDS, so without one Node never starts. These patterns are WORDS, in order;
+# commit-gate-hooks.test.js holds the two equal.
+#
+# The text searched is tool_input's command: from `"command":"` to the first
+# `","` after it, which no JSON string holds, since each quote in one is
+# escaped. When either is missing it is the payload from tool_input on, which
+# holds the command. JSON escapes none of these words. A backslash-newline,
+# which the shell deletes, is `\\\n` in JSON, and is deleted here too, so
+# `gi\⏎t` reads as git; deleting one that was not a line join only joins more
+# text, which can start Node needlessly, never skip it.
+if [ "${1:-}" = guard ]; then
+  text=${input#*\"tool_input\":}
+  rest=${text#*\"command\":\"}
+  if [ "$rest" != "$text" ]; then text=${rest%%\",\"*}; fi
+  join='\\\n'
+  while :; do
+    case $text in
+      *"$join"*) text=${text%%"$join"*}${text#*"$join"} ;;
+      *) break ;;
+    esac
+  done
+  case $text in
+    *git*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*commit-gate*|*CLAUDE*|*env*|*npm*|*ship-run*) ;;
+    *) exit 0 ;;
+  esac
+fi
 
 if gated "${CLAUDE_PROJECT_DIR:-}" || { [ "$cwd" != "${CLAUDE_PROJECT_DIR:-}" ] && gated "$cwd"; }; then
   printf '%s' "$input" | node "${0%/*}/../bin/commit-gate" "$1"

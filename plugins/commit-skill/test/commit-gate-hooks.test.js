@@ -17,6 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const ship = require('../lib/ship');
+const { denial, WORDS } = require('../lib/command');
 const { SESSION, OTHER, bash, hookCommands, prompt, sandbox, skillCall } = require('./gate-sandbox');
 
 /** Opens `session`'s ship in `repo`, where the sandbox's hooks look for it. */
@@ -503,7 +504,7 @@ describe('in a repository without the gate the hooks do nothing', () => {
   });
 });
 
-describe('the fast path never starts Node in a repository without the gate', () => {
+describe('the fast path starts Node only for a gated repository and a command it could deny', () => {
   // The guard runs before every Bash call in every project the plugin is
   // enabled in. A fake node records that it ran; git and grep are real, so a
   // missing git cannot pass this by reading every repository as ungated.
@@ -512,9 +513,9 @@ describe('the fast path never starts Node in a repository without the gate', () 
     const bin = sb.bin('fast-bin', ['git', 'grep', 'cat']);
     const sentinel = path.join(sb.root, 'node-ran');
     fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\n: > '${sentinel}'\ncat >/dev/null\n`, { mode: 0o755 });
-    const guard = (cwd, project) => sb.hook('PreToolUse', 'Bash', bash(cwd, 'git commit -n -m x'),
+    const guard = (cwd, project, command = 'git commit -n -m x') => sb.hook('PreToolUse', 'Bash', bash(cwd, command),
       { CLAUDE_PROJECT_DIR: project, PATH: bin });
-    return { sb, sentinel, guard };
+    return { sb, bin, sentinel, guard };
   }
 
   test('starts Node in a gated repository', (t) => {
@@ -524,6 +525,48 @@ describe('the fast path never starts Node in a repository without the gate', () 
     assert.equal(guard(repo, repo).status, 0);
 
     assert.equal(fs.existsSync(sentinel), true);
+  });
+
+  // The front starts Node only for a command that names one of the
+  // classifier's WORDS, the words every denial needs (lib/command.js).
+  test("the front's word patterns are the classifier's WORDS, in order", () => {
+    const front = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'gated'), 'utf8');
+    const patterns = /^ *(\*.*\*)\) ;;$/m.exec(front)?.[1];
+    assert.ok(patterns, 'scripts/gated has no word patterns');
+    const words = WORDS.source.split('|');
+    assert.deepEqual(patterns.split('|').map((p) => p.slice(1, -1)), words);
+    // Equal text matches the same in a glob and a regex only while each word
+    // is letters, `-`, `_` and bracket classes of letters.
+    for (const word of words) assert.match(word, /^(?:[A-Za-z_-]|\[[A-Za-z]+\])+$/, word);
+  });
+
+  test('starts Node in a gated repository for a denied command naming any one word', (t) => {
+    const { sb, sentinel, guard } = fastPath(t);
+    const repo = sb.repo();
+
+    const missed = ['git commit -n -m x', 'GIT_CONFIG_KEY_0=core.hooksPath make', 'commit-gate uninstall',
+      'CLAUDECODE= make', 'env -i sh', 'npm run deploy', 'ship-run', 'gi\\\nt commit -n -m x'].filter((command) => {
+      assert.ok(denial(command, () => false), command);
+      fs.rmSync(sentinel, { force: true });
+      assert.equal(guard(repo, repo, command).status, 0);
+      return !fs.existsSync(sentinel);
+    });
+
+    assert.deepEqual(missed, []);
+  });
+
+  test('does not start Node in a gated repository for a command that names no word', (t) => {
+    const { sb, bin, sentinel, guard } = fastPath(t);
+    const repo = sb.repo();
+
+    for (const command of ['ls -la', 'cat README.md | head -20', 'node --test test/x.test.js']) {
+      assert.equal(guard(repo, repo, command).status, 0);
+    }
+    // The words in the Bash call's description are not the command's.
+    const described = { ...bash(repo, 'ls -la'), tool_input: { command: 'ls -la', description: 'List git and env files' } };
+    assert.equal(sb.hook('PreToolUse', 'Bash', described, { CLAUDE_PROJECT_DIR: repo, PATH: bin }).status, 0);
+
+    assert.equal(fs.existsSync(sentinel), false);
   });
 
   test('does not start Node in an ungated repository or outside one', (t) => {

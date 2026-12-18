@@ -38,6 +38,13 @@
 // bodies and without quoted strings that hold whitespace, so a commit message
 // may name any of the above; a quoted word with no whitespace is still read.
 
+// The words a denied command names: each check below needs one of them, so a
+// command with none is allowed before any check runs. scripts/gated keeps the
+// same list as shell patterns, to start Node only for such a command;
+// commit-gate-hooks.test.js holds the two equal. A check that needs another
+// word adds it here, or its own tests fail.
+const WORDS = /git|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|commit-gate|CLAUDE|env|npm|ship-run/;
+
 const SP = '[^\\S\\n]';
 const COMMITS = new RegExp(`(^|[^A-Za-z0-9_-])git(${SP}[^|;&\\n]*)?${SP}commit(${SP}[^|;&\\n]*)?`, 'gm');
 const SKIP_FLAG = /(^|\s)["']?(--no-ve[a-z]*|-[A-Za-z]*n[A-Za-z]*)["']?(\s|=|$)/m;
@@ -52,8 +59,9 @@ const ENV_CLEAR = new RegExp(
 // is a value, not an option.
 const ENV_DYNAMIC = new RegExp(`(^|[^A-Za-z0-9_])env(?:${SP}+(?:${ENV_WORD}))*${SP}+["']?\\$`, 'm');
 
-// The command as the checks read it: each backslash-newline joined, each
-// heredoc body dropped, and each quoted string that holds whitespace emptied.
+// The command as the checks read it: each backslash-newline deleted, as the
+// shell deletes it, each heredoc body dropped, and each quoted string that
+// holds whitespace emptied.
 // A quoted word with no whitespace is kept, so a quoted flag is still read,
 // but a separator in it is a literal, not a command start: `grep -E 'a|ship-run'`
 // runs no ship-run. Each such separator reads as `,`, neither a separator nor
@@ -64,7 +72,7 @@ const ENV_DYNAMIC = new RegExp(`(^|[^A-Za-z0-9_])env(?:${SP}+(?:${ENV_WORD}))*${
 // never taken for a third.
 function readable(command) {
   return command
-    .replace(/\\\n/g, ' ')
+    .replace(/\\\n/g, '')
     .replace(/(<<-?[ \t]*["']?(\w+)["']?[^\n]*\n)(?:[\s\S]*?\n)?[ \t]*\2[ \t]*(?:\n|$)/g, '$1')
     .replace(/"[^"]*"|'[^']*'/g, (q) => {
       if (/\s/.test(q)) return q[0] + q[0];
@@ -120,6 +128,8 @@ const VIA_TERMINAL = 'A deploy runs from a terminal or the CI pipeline.';
  * for a push, so a command that pushes nothing reads no token.
  */
 function denial(command, room) {
+  // The shell deletes each backslash-newline, so `gi\⏎t` runs git.
+  if (!WORDS.test(command.replace(/\\\n/g, ''))) return null;
   const shell = readable(command);
   const deny = (reason, via = VIA_COMMIT) => ({ reason, via });
   // Each `git … commit` up to the next `|`, `;` or `&`, so another command's
@@ -147,4 +157,4 @@ function denial(command, room) {
   return null;
 }
 
-module.exports = { denial };
+module.exports = { denial, WORDS };

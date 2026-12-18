@@ -47,9 +47,9 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { isShipDocs, subjectOf, hasRecipe } = require('../lib/commit-format');
 const { denial } = require('../lib/command');
-const ship = require('../lib/ship');
+// lib/commit-format and lib/ship load where `check` and the mint use them:
+// the guard, which runs most often, needs neither.
 
 // scripts/gated greps for this line too; change both together.
 const MARKER = '# commit-skill commit gate: written by `commit-gate install`';
@@ -92,9 +92,26 @@ function gitSafe(cwd, args) {
   try { return git(cwd, args); } catch { return null; }
 }
 
+/**
+ * The commit-msg hook's path and the token directory of `dir`'s repository,
+ * `{ hookFile, tokenDir }`, from one git call, or null outside a repository.
+ */
+function gitPaths(dir) {
+  if (!dir) return null;
+  const out = gitSafe(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks', '--git-common-dir']);
+  if (!out) return null;
+  const [hooks, common] = out.split('\n');
+  return { hookFile: path.join(hooks, 'commit-msg'), tokenDir: path.join(common, 'commit-gate') };
+}
+
 function hookFile(dir) {
-  const hooks = gitSafe(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
-  return hooks && path.join(hooks, 'commit-msg');
+  const paths = gitPaths(dir);
+  return paths && paths.hookFile;
+}
+
+function tokenDir(dir) {
+  const paths = gitPaths(dir);
+  return paths && paths.tokenDir;
 }
 
 /**
@@ -110,15 +127,24 @@ function stubOf(file) {
   return text.includes(MARKER) ? 'ours' : 'foreign';
 }
 
-/** Whether `dir` is in a repository whose commit-msg hook is the stub. */
-function isGated(dir) {
-  if (!dir) return false;
-  try { return stubOf(hookFile(dir)) === 'ours'; } catch { return false; }
+/**
+ * The token directory of `dir`'s repository when that repository is gated,
+ * else null. The mint runs on every prompt and Skill call, so this asks git
+ * once for both.
+ */
+function gatedTokenDir(dir) {
+  const paths = gitPaths(dir);
+  if (!paths) return null;
+  try {
+    return stubOf(paths.hookFile) === 'ours' ? paths.tokenDir : null;
+  } catch {
+    return null;
+  }
 }
 
-function tokenDir(dir) {
-  const common = gitSafe(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  return common && path.join(common, 'commit-gate');
+/** Whether `dir` is in a repository whose commit-msg hook is the stub. */
+function isGated(dir) {
+  return gatedTokenDir(dir) !== null;
 }
 
 // ---------- check ----------
@@ -141,6 +167,7 @@ function check(msgfile) {
   if (!SESSION_ID.test(sid)) return refuse('no Claude Code session id in this shell');
   const dir = tokenDir(process.cwd());
   if (!dir) return refuse('no git directory');
+  const { isShipDocs, subjectOf, hasRecipe } = require('../lib/commit-format');
   const message = fs.readFileSync(msgfile, 'utf8');
   const commit = path.join(dir, `${sid}.commit`);
   const docs = path.join(dir, `${sid}.ship-docs`);
@@ -157,7 +184,7 @@ function check(msgfile) {
 
 /** Whether `sid` has a ship open in the repository whose token directory is `dir`, in any of its worktrees. */
 function midShip(sid, dir) {
-  return ship.openRepos(sid).some((repo) => tokenDir(repo) === dir);
+  return require('../lib/ship').openRepos(sid).some((repo) => tokenDir(repo) === dir);
 }
 
 /** Deletes the session's tokens that a typed prompt ends, less `keep`. */
@@ -191,9 +218,7 @@ function mint(p) {
   if (p.agent_id) return;
   const sid = process.env.CLAUDE_CODE_SESSION_ID || p.session_id || '';
   if (!SESSION_ID.test(sid)) return;
-  const project = process.env.CLAUDE_PROJECT_DIR || p.cwd;
-  if (!isGated(project)) return;
-  const dir = tokenDir(project);
+  const dir = gatedTokenDir(process.env.CLAUDE_PROJECT_DIR || p.cwd);
   if (!dir) return;
 
   const skill = event === 'UserPromptSubmit'
