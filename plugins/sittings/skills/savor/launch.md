@@ -27,7 +27,7 @@ hyphen (`reliability-failure-modes-reviewer`). When every reviewer returns, crea
 whose file does not exist. Do not summarise, merge or filter an answer.
 
 Then launch one fresh agent, in the same working tree, with no worktree isolation, because it edits the spec in
-place. Give it the spec path, the repo's checks doc path (or `none`), the checks report's path, the findings file
+place, and with no `model`, so it runs on the session's own model. Give it the spec path, the repo's checks doc path (or `none`), the checks report's path, the findings file
 path, the path of this skill's directory, the scratch files' paths, the list of reviewers that ran, the reviewers
 skipped with the reason (`testing strategy: no test plan`), and this brief:
 
