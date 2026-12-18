@@ -661,37 +661,45 @@ async function poll($: EngineInterface): Promise<void> {
   }
   const { raw, sources } = status
   const ls = listingsOf($)
-  const ownerMs = await mtimeOf(ls, `${sources.main}/scripts`, 'run-status.mjs')
-  const loop = await readLoop($, sources.archloopLogDir).catch(() => null)
-  const buildLoop = await readBuildLoop($, ls, sources).catch(() => null)
-  const { onDeck, cycles, afters, splits, epics, recordedEpics, archivedClaims, planTitles } = await briefs.read(briefPort($, sources.main), {
-    ownerMs,
-    running: raw.running.map(r => r.brief),
-    queued: raw.queued.map(r => r.brief),
-  }).catch(
+  // The reads run together; only the run store waits, on the briefs' `afters`.
+  const briefsRead = mtimeOf(ls, `${sources.main}/scripts`, 'run-status.mjs').then(ownerMs =>
+    briefs.read(briefPort($, sources.main), {
+      ownerMs,
+      running: raw.running.map(r => r.brief),
+      queued: raw.queued.map(r => r.brief),
+    }),
+  ).catch(
     (): BriefsRead => ({ onDeck: [], cycles: {}, afters: {}, splits: {}, epics: {}, recordedEpics: {}, archivedClaims: [], planTitles: {} }),
   )
-
-  const { records, endings, newer, listing } = await runs.read(enginePort($, ls, sources.main), {
+  const runsRead = briefsRead.then(({ afters }) => runs.read(enginePort($, ls, sources.main), {
     progressDir: dir,
     recordDir: sources.logDir,
     main: sources.main,
     running: raw.running,
     onMain: Object.keys(afters),
-  })
-  const logs: Record<string, RunLog> = {}
-  // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
-  const logFiles = await ls(sources.logDir)
-  const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(runName(brief).limit)))
+  }))
   const readKeys = new Set<string>()
-  for (const run of raw.running) {
+  const logsRead = Promise.all(raw.running.map(async run => {
     const log = `${dir}/${runName(run.brief).log}`
     const key = `${log}#${run.pid ?? ''}`
     readKeys.add(key)
-    // A log that could not be read draws neither the action nor the fill, rather than empty ones.
-    const read = await runningLogs.read(filePort($), log, key)
-    if (read !== null) logs[run.brief] = read
-  }
+    return [run.brief, await runningLogs.read(filePort($), log, key)] as const
+  }))
+  const [loop, buildLoop, briefsDone, runsDone, logReads, logFiles] = await Promise.all([
+    readLoop($, sources.archloopLogDir).catch(() => null),
+    readBuildLoop($, ls, sources).catch(() => null),
+    briefsRead,
+    runsRead,
+    logsRead,
+    // The launcher keeps `<name>.limit` in its log directory while the run waits on the usage limit.
+    ls(sources.logDir),
+  ])
+  const { onDeck, cycles, afters, splits, epics, recordedEpics, archivedClaims, planTitles } = briefsDone
+  const { records, endings, newer, listing } = runsDone
+  const logs: Record<string, RunLog> = {}
+  // A log that could not be read draws neither the action nor the fill, rather than empty ones.
+  for (const [brief, read] of logReads) if (read !== null) logs[brief] = read
+  const limited = new Set(raw.running.map(r => r.brief).filter(brief => logFiles.has(runName(brief).limit)))
   // A run no longer running keeps no log.
   runningLogs.keep(readKeys)
   const pids = [raw.dispatcher, ...raw.running.map(r => r.pid)].filter((n): n is number => n !== null)
