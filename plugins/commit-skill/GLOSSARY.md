@@ -46,7 +46,7 @@ _Avoid_: open ship, ship token (as a name for the state)
 
 **Command classifier**:
 lib/command.js's `denial(command, room)`: why a Bash command is denied, read from the command's text alone, or null. It is all of the guard's policy; the guard adds only where it runs (a gated repository) and where the push grant is read (`room`, asked for a push alone). It is pure and takes microseconds, so the guard runs it first and starts git only for a command it would deny.
-Every denial needs one of its **words** (`WORDS`), so a command that names none is allowed before any check runs. scripts/gated keeps the same words as shell patterns and starts Node only for a command that names one, since Node's start costs more than the classifier; a test holds the two lists equal.
+Every denial needs one of its **words** (`WORDS`), so a command that names none is allowed before any check runs. `git` is not a word: each git check needs its verb or key (`commit`, `push`, `hooksPath`), so `git status` passes. scripts/gated keeps the same words as shell patterns and starts Node only for a command that names one, since Node's start costs more than the classifier; a test holds the two lists equal.
 
 **Readable command**:
 The command as the classifier reads it: each backslash-newline deleted, as the shell deletes it, each heredoc body dropped, and each quoted string that holds whitespace emptied, so a commit message may name what the guard denies. A quoted word with no whitespace stays, so a quoted flag is still read, but a separator inside it starts no command: `grep -E 'a|ship-run'` runs no push. A double-quoted word with `$(` or a backtick keeps its separators, since the shell runs a command there.

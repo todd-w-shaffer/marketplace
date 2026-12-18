@@ -544,8 +544,8 @@ describe('the fast path starts Node only for a gated repository and a command it
     const { sb, sentinel, guard } = fastPath(t);
     const repo = sb.repo();
 
-    const missed = ['git commit -n -m x', 'GIT_CONFIG_KEY_0=core.hooksPath make', 'commit-gate uninstall',
-      'CLAUDECODE= make', 'env -i sh', 'npm run deploy', 'ship-run', 'gi\\\nt commit -n -m x'].filter((command) => {
+    const missed = ['git commit -n -m x', 'git push', 'GIT_CONFIG_KEY_0=core.hooksPath make',
+      'CLAUDECODE= make', 'env -i sh', 'npm run deploy', 'ship-run', 'git com\\\nmit -n -m x'].filter((command) => {
       assert.ok(denial(command, () => false), command);
       fs.rmSync(sentinel, { force: true });
       assert.equal(guard(repo, repo, command).status, 0);
@@ -565,6 +565,19 @@ describe('the fast path starts Node only for a gated repository and a command it
     // The words in the Bash call's description are not the command's.
     const described = { ...bash(repo, 'ls -la'), tool_input: { command: 'ls -la', description: 'List git and env files' } };
     assert.equal(sb.hook('PreToolUse', 'Bash', described, { CLAUDE_PROJECT_DIR: repo, PATH: bin }).status, 0);
+
+    assert.equal(fs.existsSync(sentinel), false);
+  });
+
+  // `git` is not a word: each git check needs its verb or key.
+  test('does not start Node in a gated repository for a read-only git command', (t) => {
+    const { sb, sentinel, guard } = fastPath(t);
+    const repo = sb.repo();
+
+    for (const command of ['git status', 'git log -5', 'git diff --stat']) {
+      assert.equal(denial(command, () => false), null, command);
+      assert.equal(guard(repo, repo, command).status, 0);
+    }
 
     assert.equal(fs.existsSync(sentinel), false);
   });

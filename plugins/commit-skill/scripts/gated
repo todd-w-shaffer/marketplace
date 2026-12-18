@@ -39,16 +39,17 @@ gated() {
 }
 
 # The guard's command can be denied only when it names one of lib/command.js's
-# WORDS, so without one Node never starts. These patterns are WORDS, in order;
-# commit-gate-hooks.test.js holds the two equal.
+# WORDS, so without one Node never starts: `git status` and `git log` name
+# none. These patterns are WORDS, in order; commit-gate-hooks.test.js holds the
+# two equal.
 #
 # The text searched is tool_input's command: from `"command":"` to the first
 # `","` after it, which no JSON string holds, since each quote in one is
 # escaped. When either is missing it is the payload from tool_input on, which
 # holds the command. JSON escapes none of these words. A backslash-newline,
 # which the shell deletes, is `\\\n` in JSON, and is deleted here too, so
-# `gi\⏎t` reads as git; deleting one that was not a line join only joins more
-# text, which can start Node needlessly, never skip it.
+# `com\⏎mit` reads as commit; deleting one that was not a line join only joins
+# more text, which can start Node needlessly, never skip it.
 if [ "${1:-}" = guard ]; then
   text=${input#*\"tool_input\":}
   rest=${text#*\"command\":\"}
@@ -61,7 +62,7 @@ if [ "${1:-}" = guard ]; then
     esac
   done
   case $text in
-    *git*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*commit-gate*|*CLAUDE*|*env*|*npm*|*ship-run*) ;;
+    *commit*|*push*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*CLAUDE*|*env*|*npm*|*ship-run*) ;;
     *) exit 0 ;;
   esac
 fi

@@ -39,11 +39,13 @@
 // may name any of the above; a quoted word with no whitespace is still read.
 
 // The words a denied command names: each check below needs one of them, so a
-// command with none is allowed before any check runs. scripts/gated keeps the
-// same list as shell patterns, to start Node only for such a command;
-// commit-gate-hooks.test.js holds the two equal. A check that needs another
-// word adds it here, or its own tests fail.
-const WORDS = /git|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|commit-gate|CLAUDE|env|npm|ship-run/;
+// command with none is allowed before any check runs. `git` is not one: a
+// commit check needs `commit` (as does `commit-gate`), a push check `push`, and
+// the `git config` check `hookspath`, so `git status` and `git log` pass here.
+// scripts/gated keeps the same list as shell patterns, to start Node only for
+// such a command; commit-gate-hooks.test.js holds the two equal. A check that
+// needs another word adds it here, or its own tests fail.
+const WORDS = /commit|push|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|CLAUDE|env|npm|ship-run/;
 
 const SP = '[^\\S\\n]';
 const COMMITS = new RegExp(`(^|[^A-Za-z0-9_-])git(${SP}[^|;&\\n]*)?${SP}commit(${SP}[^|;&\\n]*)?`, 'gm');
@@ -128,7 +130,7 @@ const VIA_TERMINAL = 'A deploy runs from a terminal or the CI pipeline.';
  * for a push, so a command that pushes nothing reads no token.
  */
 function denial(command, room) {
-  // The shell deletes each backslash-newline, so `gi\⏎t` runs git.
+  // The shell deletes each backslash-newline, so `git com\⏎mit` runs a commit.
   if (!WORDS.test(command.replace(/\\\n/g, ''))) return null;
   const shell = readable(command);
   const deny = (reason, via = VIA_COMMIT) => ({ reason, via });
