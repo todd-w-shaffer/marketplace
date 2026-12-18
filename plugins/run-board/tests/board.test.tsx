@@ -2,6 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import {
   clipLabel,
+  healthLines,
+  healthOf,
   countUp,
   epicCellsShown,
   epicColumns,
@@ -2875,13 +2877,13 @@ async function pollPane(
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   if (gate === undefined) await clock.advance(0)
-  const mount = () =>
+  const mount = (bodyColumns = 100) =>
     $.ui.mount({
       plugin: 'run-board',
       component: 'Pane',
       requestId: 'run-board',
       surface: 'terminal',
-      props: { title: 'Autopilot runs', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} },
+      props: { title: 'Autopilot runs', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} },
     })
   return { ui: gate === undefined ? await mount() : undefined, calls, clock, mount }
 }
@@ -4280,7 +4282,7 @@ const healthFiles = (more: Record<string, string> = {}): Record<string, string> 
 /**
  * A board over `files`, its script answered by `answer(n)`, where `n` counts
  * the script's runs from 0. `look` mounts the pane and answers its health
- * lines, `hint` answers the hint line's tail, `tick` runs the next poll, and
+ * lines, at `columns` wide when given, `hint` answers the hint line's tail, `tick` runs the next poll, and
  * `untilAsked` runs the polls up to the one that asks the script again.
  * An answer is drawn by a poll that ends after it settles. A test may change `files`
  * between polls, and `other` answers the board's other commands.
@@ -4310,9 +4312,9 @@ async function healthBoard(
   const untilAsked = async (): Promise<void> => {
     for (let i = 0; i < 6; i++) await tick()
   }
-  const look = async (): Promise<{ lines: string[]; dims: string[]; isCard: boolean }> => {
-    const pane = await mount()
-    const texts = (await pane.findAll({ type: 'Text' })).filter((t: any) => t.props?.wrap === 'wrap' && /^(⚠|⏸|health unknown)/.test(t.text ?? ''))
+  const look = async (columns?: number): Promise<{ lines: string[]; dims: string[]; isCard: boolean }> => {
+    const pane = await mount(columns)
+    const texts = (await pane.findAll({ type: 'Text' })).filter((t: any) => t.props?.wrap === 'wrap' && /^(⚠|⏸|health unknown|\d+ test leftovers? ·)/.test(t.text ?? ''))
     const isCard = (await pane.findAll({ type: 'Text' })).some((t: any) => t.text === 'health')
     await pane.unmount()
     return { lines: texts.map((t: any) => t.text), dims: texts.filter((t: any) => t.props?.dimColor === true).map((t: any) => t.text), isCard }
@@ -4363,7 +4365,8 @@ test('each kind of problem draws its line, worst first, and the leftovers stay o
     '⏸ S9001 build waiting 4m for file events',
     "⚠ S9001 build 1h34m · past this week's bar, 16m",
     "⚠ tidy-desk build 34m · past this week's bar, 16m",
-    '⚠ 2 leftover test processes · 23003 49655',
+    '⚠ b · 50m · 49655',
+    '⚠ a · 40m · 23003',
   ])
   expect(await b.hint()).toBe(LATE_LINE)
 })
@@ -4378,7 +4381,7 @@ test('a problem that is not a jam leads the hint line when it is the worst', asy
 test("the script's own line draws its one leftover in the pane and nothing on the hint line", async ($, on) => {
   const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), () => ok(`${HEALTH_LINE}\n`))
   await b.tick()
-  expect((await b.look()).lines).toEqual(['⚠ 1 leftover test process · 4358'])
+  expect((await b.look()).lines).toEqual(['⚠ run.sh --run · 246h27m · 4358'])
   expect(await b.hint()).toBe('')
 })
 
@@ -4392,11 +4395,78 @@ test('a healthy report draws no card', async ($, on) => {
   expect((await b.look()).isCard).toBe(true)
 })
 
+/** The health lines of a report holding only `leftovers`, read at NOW and drawn `afterMs` later, `columns` wide when given. */
+const leftoverLines = (leftovers: object[], afterMs = 0, columns?: number) => {
+  const health = healthOf(healthReport({ leftovers }), NOW)
+  return healthLines(health, NOW + afterMs, columns)
+}
+const DISPATCH = 'bash /src/main/scripts/dispatch.sh run --queue /tmp/q/2'
+
+// Mutations: promote at 0m; keep the ⚠ on a settling line; draw the settling line undimmed.
+test('a leftover under a minute old settles on one dim line with no ⚠', async ($, on) => {
+  const leftovers = [{ pid: 57288, minutes: 0.5, command: DISPATCH }]
+  const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), () => ok(healthReport({ leftovers })))
+  await b.tick()
+  expect(await b.look()).toEqual({ lines: ['1 test leftover · 57288'], dims: ['1 test leftover · 57288'], isCard: true })
+  expect(await b.hint()).toBe('')
+})
+
+// Mutations: promote only past 1m; drop the pid; drop the name.
+test('a leftover exactly a minute old gets its own ⚠ row: name, age, pid', () => {
+  expect(leftoverLines([{ pid: 54673, minutes: 1, command: DISPATCH }])).toEqual([{ text: '⚠ dispatch.sh run · 1m · 54673', kind: 'leftover' }])
+})
+
+// Mutations: sort newest first; keep report order; fold the lingering into the settling line.
+test('lingering leftovers draw oldest first, then the settling ones share a line', () => {
+  const lines = leftoverLines([
+    { pid: 100, minutes: 0.2, command: DISPATCH },
+    { pid: 200, minutes: 5, command: 'node /src/app/serve.mjs dev' },
+    { pid: 300, minutes: 431, command: DISPATCH },
+    { pid: 400, minutes: 0.9, command: 'sh /x/w.sh' },
+  ])
+  expect(lines).toEqual([
+    { text: '⚠ dispatch.sh run · 7h11m · 300', kind: 'leftover' },
+    { text: '⚠ serve.mjs dev · 5m · 200', kind: 'leftover' },
+    { text: '2 test leftovers · 100 400', kind: 'settling' },
+  ])
+})
+
+// Mutations: drop the age before the pid; never drop the pid; cut the name before the pid.
+test('at a narrow width a lingering row drops its pid, then cuts its name, and keeps its age', async ($, on) => {
+  const settling = Array.from({ length: 20 }, (_, i) => ({ pid: 57000 + i, minutes: 0.4, command: DISPATCH }))
+  const leftovers = [
+    { pid: 61, minutes: 3, command: 'sh /x/w.sh go' },
+    ...settling,
+    { pid: 70001, minutes: 125, command: 'node /x/long-running-watcher.mjs --poll' },
+    { pid: 54673, minutes: 431, command: DISPATCH },
+  ]
+  const b = await healthBoard($, on, healthFiles({ [WAIT_FILE]: '' }), () => ok(healthReport({ leftovers })))
+  await b.tick()
+  const settled = `20 test leftovers · ${settling.map(s => s.pid).join(' ')}`
+  // 30 columns leave 26 inside the card's border and padding.
+  expect(await b.look(30)).toEqual({
+    lines: ['⚠ dispatch.sh run · 7h11m', '⚠ long-running-wa… · 2h05m', '⚠ w.sh go · 3m · 61', settled],
+    dims: [settled],
+    isCard: true,
+  })
+  expect(await b.hint()).toBe('')
+})
+
+// Mutations: show seconds; round the minutes up; round to the nearest minute.
+test("a lingering row's age counts up in whole minutes as the board redraws, 59m then 1h00m", () => {
+  const at = (afterMs: number) => leftoverLines([{ pid: 9, minutes: 59, command: DISPATCH }], afterMs)[0]?.text
+  expect(at(0)).toBe('⚠ dispatch.sh run · 59m · 9')
+  expect(at(59_999)).toBe('⚠ dispatch.sh run · 59m · 9')
+  expect(at(60_000)).toBe('⚠ dispatch.sh run · 1h00m · 9')
+  expect(at(6 * 60_000)).toBe('⚠ dispatch.sh run · 1h05m · 9')
+})
+
 const UNREADABLE: Record<string, () => RunAnswer | Promise<RunAnswer>> = {
   'null events': () => ok(healthReport({ events: null })),
   'two null parts': () => ok(healthReport({ waiting: null, overruns: null })),
   'a missing part': () => ok(healthReport({ leftovers: undefined })),
   'a part of another type': () => ok(healthReport({ leftovers: 'none' })),
+  'a leftover with no minutes': () => ok(healthReport({ leftovers: [{ pid: 1, command: 'a' }] })),
   'a wait with no worktree': () => ok(healthReport({ waiting: [{ pid: 9, since: iso(NOW) }] })),
   'a wait whose since is no time': () => ok(healthReport({ waiting: [{ pid: 9, worktree: HEALTH_TREE, since: 'soon' }] })),
   'an overrun with no minutes': () => ok(healthReport({ overruns: [{ seq: 1, worktree: HEALTH_TREE, bar_minutes: 16 }] })),

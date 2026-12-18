@@ -196,6 +196,20 @@ _Avoid_: progress file (the launcher's own log)
 **Action**:
 The newest tool call a run made, with when it started.
 
+## Health
+
+hooks/board.ts draws the HEALTH card from what scripts/run-health.mjs prints.
+
+**Leftover**:
+A process that outlived its test run, which the health report names by pid, age and command line. The board ends none.
+
+**Lingering**:
+A leftover a minute old or more. It gets its own ⚠ row: its short name, its age and its pid, oldest first.
+_Avoid_: stuck (a sitting state)
+
+**Settling**:
+A leftover under a minute old, likely ending on its own. Every settling leftover shares one dim line with no ⚠.
+
 ## Growing files
 
 hooks/growing-file.ts reads these: each running run's log, and the token ledger.

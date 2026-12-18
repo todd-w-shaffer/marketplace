@@ -381,8 +381,8 @@ export type Health = {
   waiting: { worktree: string; sinceMs: number }[] | null
   /** The running builds past this week's bar. */
   overruns: { worktree: string; minutes: number; barMinutes: number }[] | null
-  /** The pids of the processes that outlived their test run. */
-  leftovers: number[] | null
+  /** The processes that outlived their test run: each one's pid, when its age was 0, and its command line. */
+  leftovers: { pid: number; sinceMs: number; command: string }[] | null
 }
 
 export type Board = {

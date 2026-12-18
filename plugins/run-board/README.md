@@ -16,11 +16,17 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   ⚠ file events not arriving · run: sudo kill 341
   ⏸ S9001 build waiting 4m for file events
   ⚠ S9001 build 34m · past this week's bar, 16m
-  ⚠ 3 leftover test processes · 23003 49655 50013
+  ⚠ dispatch.sh run · 7h11m · 54673
+  ⚠ serve.mjs dev · 5m · 23003
+  3 test leftovers · 57288 57564 57566
   ```
 
   The board draws what `node <main>/scripts/run-health.mjs` prints and measures nothing itself: that script's header
-  states each part. Leftovers show in the pane alone. A part the script could not read, a run that fails, and a version
+  states each part. A leftover, a process that outlived its test run, a minute old or more lingers: it gets its own yellow
+  `⚠` row, oldest first, with its script's base name and first argument, its age in whole minutes, which counts up as
+  the board redraws, and its pid. A narrow pane drops the pid first, then cuts the name, and always keeps the age.
+  Leftovers under a minute old are settling, likely ending on their own: they share one dim line with no `⚠`.
+  Leftovers show in the pane alone, and settling ones alone leave the card's border grey. A part the script could not read, a run that fails, and a version
   the board does not know draw one dim `health unknown`, in the pane alone, so a failed read never looks like health. The
   board asks while a run is live, while `~/.coolant/queue/` holds a ticket (`<number>.json`), and while the log directory
   holds a `run-health.wait.<pid>` file: at once, then every 30 seconds, one read at a time, and no poll waits for it. Once it stops asking it drops the

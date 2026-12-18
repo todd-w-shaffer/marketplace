@@ -445,7 +445,7 @@ function readHealth($: EngineInterface, main: string, now: number): void {
   healthReadMs = now
   const started: Promise<void> = $.process
     .run(['node', `${main}/scripts/run-health.mjs`], { cwd: main, timeoutMs: 20000 })
-    .then(r => (r.exitCode === 0 ? healthOf(r.stdout) : 'unknown'))
+    .then(r => (r.exitCode === 0 ? healthOf(r.stdout, now) : 'unknown'))
     .catch((): 'unknown' => 'unknown')
     .then(answer => {
       // A session that started since has its own read.
@@ -938,7 +938,7 @@ export const register: Register = on => {
       { value: String(waitingOf(b).length), label: 'queued', color: F.blue, isZero: waitingOf(b).length === 0 },
       { value: String(yours), label: 'yours', color: F.red, isZero: yours === 0 },
     ]
-    const problems = healthLines(b.health, b.checkedAt)
+    const problems = healthLines(b.health, b.checkedAt, e.props.bodyColumns - 4)
     // A rule across the card, inside its border and padding.
     const rule = (color: string) => <Text color={color}>{'─'.repeat(Math.max(1, e.props.bodyColumns - 4))}</Text>
     const totals = recentTotals(b.recent, b.checkedAt)
@@ -1218,10 +1218,10 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {problems.length > 0 && (
-          <Box {...CARD} marginTop={0} borderColor={problems.some(l => l.kind !== 'unknown') ? F.yellow : F.surface2}>
+          <Box {...CARD} marginTop={0} borderColor={problems.some(l => l.kind === 'problem' || l.kind === 'leftover') ? F.yellow : F.surface2}>
             {heading('health')}
             {problems.map(l => (
-              <Text wrap="wrap" color={l.kind === 'unknown' ? F.overlay1 : F.yellow} dimColor={l.kind === 'unknown'}>
+              <Text wrap="wrap" color={l.kind === 'unknown' || l.kind === 'settling' ? F.overlay1 : F.yellow} dimColor={l.kind === 'unknown' || l.kind === 'settling'}>
                 {l.text}
               </Text>
             ))}

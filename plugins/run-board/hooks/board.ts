@@ -1527,8 +1527,9 @@ function wholeList<T>(v: unknown, read: (x: Record<string, unknown>) => T | null
  * The report `scripts/run-health.mjs` prints, or `unknown` for text that is
  * not version 1 of it. A part that is missing or malformed reads as null, as
  * one the script could not read does, so it is never taken for health.
+ * `readMs` is when the script ran: a leftover's age counts from it.
  */
-export function healthOf(text: string): Health | 'unknown' {
+export function healthOf(text: string, readMs: number): Health | 'unknown' {
   const d = jsonObject(text)
   if (d === null || d.version !== 1) return 'unknown'
   const e = isObject(d.events) ? d.events : null
@@ -1545,12 +1546,52 @@ export function healthOf(text: string): Health | 'unknown' {
       const barMinutes = num(x.bar_minutes)
       return worktree === null || minutes === null || barMinutes === null ? null : { worktree, minutes, barMinutes }
     }),
-    leftovers: wholeList(d.leftovers, x => num(x.pid)),
+    leftovers: wholeList(d.leftovers, x => {
+      const pid = num(x.pid)
+      const minutes = num(x.minutes)
+      const command = str(x.command)
+      return pid === null || minutes === null || command === '' ? null : { pid, sinceMs: readMs - minutes * MINUTE_MS, command }
+    }),
   }
 }
 
-/** One line of the health card. The hint line takes only a `problem`: a `leftover` costs little, and `unknown` is no measured problem. */
-export type HealthLine = { text: string; kind: 'problem' | 'leftover' | 'unknown' }
+// Interpreters a command line names before its script.
+const INTERPRETER = /^(bash|sh|zsh|dash|env|node|bun|deno|tsx|python3?|perl|ruby)$/
+
+/**
+ * A leftover's short name: its script's base name and first argument,
+ * `dispatch.sh run` for `bash /src/scripts/dispatch.sh run --queue 2`.
+ */
+export function leftoverName(command: string): string {
+  const words = command.trim().split(/\s+/)
+  const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
+  let i = 0
+  if (words.length > 1 && INTERPRETER.test(base(words[0] ?? ''))) {
+    i = 1
+    while (i < words.length - 1 && words[i]?.startsWith('-')) i++
+  }
+  return [base(words[i] ?? ''), ...words.slice(i + 1, i + 2)].join(' ')
+}
+
+/**
+ * A lingering leftover's row, `⚠ dispatch.sh run · 7h11m · 54673`, fitted to
+ * `room` cells when given: it drops the pid first, then cuts the name, and
+ * never drops the age.
+ */
+function lingeringRow(name: string, age: string, pid: number, room?: number): string {
+  const whole = `⚠ ${name} · ${age} · ${pid}`
+  if (room === undefined || whole.length <= room) return whole
+  const nameRoom = room - `⚠  · ${age}`.length
+  if (name.length <= nameRoom) return `⚠ ${name} · ${age}`
+  return nameRoom <= 1 ? `⚠ ${age}` : `⚠ ${name.slice(0, nameRoom - 1)}… · ${age}`
+}
+
+/**
+ * One line of the health card. The hint line takes only a `problem`: a
+ * `leftover` costs little, `settling` names leftovers under a minute old, which
+ * are likely ending on their own, and `unknown` is no measured problem.
+ */
+export type HealthLine = { text: string; kind: 'problem' | 'leftover' | 'settling' | 'unknown' }
 
 /** The line for late file events, with the command that ends the jam when the service's pid is known. */
 export const jamLine = (pid: number | null): string => `⚠ file events not arriving · ${pid === null ? 'fseventsd' : `run: sudo kill ${pid}`}`
@@ -1558,10 +1599,12 @@ export const jamLine = (pid: number | null): string => `⚠ file events not arri
 /**
  * A line per problem, worst first: late file events, which hold builds until
  * a person acts, then the builds that wait on them, then the builds past
- * their bar, then the leftovers. One dim line follows when any part could not
- * be read. Empty when nothing is wrong or the board does not ask.
+ * their bar, then a row per leftover a minute old or more, oldest first, then
+ * one line for the leftovers still settling. One dim line follows when any
+ * part could not be read. Empty when nothing is wrong or the board does not
+ * ask. A leftover's row fits `room` cells when given.
  */
-export function healthLines(health: Board['health'], now: number): HealthLine[] {
+export function healthLines(health: Board['health'], now: number, room?: number): HealthLine[] {
   if (health === null) return []
   const unknown: HealthLine = { text: 'health unknown', kind: 'unknown' }
   if (health === 'unknown') return [unknown]
@@ -1574,8 +1617,12 @@ export function healthLines(health: Board['health'], now: number): HealthLine[] 
     const [took, bar] = [hoursMinutes(Math.round(o.minutes)), hoursMinutes(Math.round(o.barMinutes))]
     lines.push(problem(`⚠ ${sittingOf(o.worktree).sitting} build ${took} · past this week's bar, ${bar}`))
   }
-  if (leftovers !== null && leftovers.length > 0) {
-    lines.push({ text: `⚠ ${plural(leftovers.length, 'leftover test process', 'leftover test processes')} · ${leftovers.join(' ')}`, kind: 'leftover' })
+  const ageOf = (l: { sinceMs: number }): number => Math.floor((now - l.sinceMs) / MINUTE_MS)
+  const lingering = (leftovers ?? []).filter(l => ageOf(l) >= 1).sort((a, b) => a.sinceMs - b.sinceMs)
+  for (const l of lingering) lines.push({ text: lingeringRow(leftoverName(l.command), hoursMinutes(ageOf(l)), l.pid, room), kind: 'leftover' })
+  const settling = (leftovers ?? []).filter(l => ageOf(l) < 1)
+  if (settling.length > 0) {
+    lines.push({ text: `${plural(settling.length, 'test leftover', 'test leftovers')} · ${settling.map(l => l.pid).join(' ')}`, kind: 'settling' })
   }
   if ([events, waiting, overruns, leftovers].includes(null)) lines.push(unknown)
   return lines
