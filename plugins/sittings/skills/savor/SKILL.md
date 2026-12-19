@@ -104,7 +104,7 @@ Pick the contextual personas and check the historical reviewer's trigger first (
 
 Every reviewer brief in this skill ends with the **reviewer footer**: "Report as a numbered list. Do not suggest scope changes. Keep it under 400 words."
 
-**Reviewer models:** launch integration, testing strategy, the historical reviewer and every contextual persona with the Agent tool's `model: "sonnet"`. Launch the systems reviewer with no `model`, so it runs on the session's own model. This holds in full mode, launch mode and the delta pass.
+**Reviewer models:** launch testing strategy and the historical reviewer with the Agent tool's `model: "sonnet"`. Launch systems, integration and every other contextual persona with no `model`, so they run on the session's own model. This holds in full mode, launch mode and the delta pass.
 
 ### Agent 1: Systems Reviewer
 
