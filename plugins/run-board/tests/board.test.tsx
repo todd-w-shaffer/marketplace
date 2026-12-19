@@ -1280,7 +1280,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-25'
+const BOARD_SHAPE = 'board-26'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
@@ -4684,7 +4684,20 @@ const CHECKS_LINE =
   '"cycle_focus":{"1":{"count":103,"median_seconds":86,"mean_seconds":87.6,"load":7.8,"files":140},"5":{"count":445,"median_seconds":109.6,"mean_seconds":104.7,"load":8.4,"files":243},"30":{"count":2653,"median_seconds":97.6,"mean_seconds":96.4,"load":7.4,"files":245}},' +
   '"cycle_full":{"1":{"count":9,"median_seconds":849.1,"mean_seconds":849,"load":5.5,"files":1019},"5":{"count":16,"median_seconds":819.5,"mean_seconds":820.4,"load":12.6,"files":1019},"30":{"count":108,"median_seconds":519.3,"mean_seconds":528.7,"load":7.8,"files":1019}},' +
   '"push_contracts":{"1":{"count":17,"median_seconds":806.8,"mean_seconds":815.8,"load":9.1,"files":1002},"5":{"count":51,"median_seconds":685.7,"mean_seconds":715.3,"load":8.5,"files":1002},"30":{"count":206,"median_seconds":497.2,"mean_seconds":510.5,"load":7.5,"files":1002}},' +
-  '"push_no_contracts":{"1":{"count":0,"median_seconds":null,"mean_seconds":null,"load":null,"files":null},"5":{"count":62,"median_seconds":219,"mean_seconds":223.9,"load":9.6,"files":897},"30":{"count":327,"median_seconds":173.7,"mean_seconds":177.2,"load":7.8,"files":897}}},"unreadable":{"cycle":0,"push":0}}'
+  '"push_no_contracts":{"1":{"count":0,"median_seconds":null,"mean_seconds":null,"load":null,"files":null},"5":{"count":62,"median_seconds":219,"mean_seconds":223.9,"load":9.6,"files":897},"30":{"count":327,"median_seconds":173.7,"mean_seconds":177.2,"load":7.8,"files":897}}},"slow":{"costs":[' +
+  '{"file":"test/scripts/harbour-tide-contract.test.mjs","minutes":230.1,"runs":67,"now_seconds":218.4},' +
+  '{"file":"test/scripts/harbour-rounds-contract.test.mjs","minutes":212.4,"runs":47,"now_seconds":466.1},' +
+  '{"file":"test/scripts/lamp-slots-overlap-contract.test.mjs","minutes":201.8,"runs":67,"now_seconds":173.8},' +
+  '{"file":"test/scripts/check-kettle.test.mjs","minutes":45.2,"runs":400,"now_seconds":24.1},' +
+  '{"file":"test/client-dom/red-lantern.test.tsx","minutes":2,"runs":1,"now_seconds":null},' +
+  '{"file":"test/scripts/sixth-cost.test.mjs","minutes":1.2,"runs":3,"now_seconds":24}' +
+  '],"changes":[' +
+  '{"file":"test/scripts/harbour-rounds-contract.test.mjs","kind":"slower","before_seconds":318,"now_seconds":466.1,"since":"2026-10-31T02:47:35Z"},' +
+  '{"file":"test/scripts/kettle-tools-contract.test.mjs","kind":"slower","before_seconds":40.6,"now_seconds":150.4,"since":"2026-10-30T02:09:02Z"},' +
+  '{"file":"test/scripts/lantern-unstick-contract.test.mjs","kind":"new","before_seconds":null,"now_seconds":325.1,"since":"2026-10-31T08:04:25Z"},' +
+  '{"file":"test/scripts/harbour-rehearsal-contract.test.mjs","kind":"new","before_seconds":null,"now_seconds":253,"since":"2026-10-31T06:56:12Z"},' +
+  '{"file":"test/scripts/fifth-change.test.mjs","kind":"new","before_seconds":null,"now_seconds":220.1,"since":"2026-10-28T09:49:21Z"}' +
+  ']},"unreadable":{"cycle":0,"push":0}}'
 
 const ROWS_100 = [
   '                                                       last 5 days                  last 30 days',
@@ -4707,7 +4720,25 @@ const TIMES_100 = [
 ] as const
 const FLAKY_HEAD = [' ', 'flaky runs · last 5 days'] as const
 const FLAKY_100 = [...FLAKY_HEAD, 'x05 page-lantern, x03 gallery-kettle-island, x01 harbour-slots-contract'] as const
-const CARD_100: string[] = ['▾ failing', ...ROWS_100, ...TIMES_100, ...FLAKY_100]
+const SLOWER_HEAD = [' ', 'slower tests · last 5 days'] as const
+const SLOWER_100 = [
+  ...SLOWER_HEAD,
+  'harbour-rounds-contract                                                         7:46    was 5:18',
+  'kettle-tools-contract                                                           2:30    was 0:41',
+  'lantern-unstick-contract                                                        5:25         new',
+  'harbour-rehearsal-contract                                                      4:13         new',
+] as const
+const COSTS_100 = [
+  ' ',
+  'most push time · last 5 days                                        each run               total',
+  'harbour-tide-contract                                                   3:38               3h50m',
+  'harbour-rounds-contract                                                 7:46               3h32m',
+  'lamp-slots-overlap-contract                                             2:54               3h22m',
+  'check-kettle                                                            0:24                 45m',
+  'red-lantern                                                                ·                  2m',
+] as const
+const SLOW_100 = [...SLOWER_100, ...COSTS_100] as const
+const CARD_100: string[] = ['▾ failing', ...ROWS_100, ...TIMES_100, ...FLAKY_100, ...SLOW_100]
 const CARD_50: string[] = [
   '▾ failing',
   '                            5 days     30 days',
@@ -4731,6 +4762,19 @@ const CARD_50: string[] = [
   'x 05 page-lantern',
   'x 03 gallery-kettle-island',
   'x 01 harbour-slots-contract',
+  ' ',
+  'slower tests · last 5 days',
+  'harbour-rounds-contract       7:46    was 5:18',
+  'kettle-tools-contract         2:30    was 0:41',
+  'lantern-unstick-contract      5:25         new',
+  'harbour-rehearsal-contract    4:13         new',
+  ' ',
+  'most push time               each run    total',
+  'harbour-tide-contract            3:38    3h50m',
+  'harbour-rounds-contract          7:46    3h32m',
+  'lamp-slots-overlap-contract      2:54    3h22m',
+  'check-kettle                     0:24      45m',
+  'red-lantern                         ·       2m',
 ]
 
 /** The base report's line after `change` edits it in place. */
@@ -4856,7 +4900,7 @@ const SUBTEXT0 = '#a5adcb'
 const LAVENDER = '#b7bdf8'
 
 for (const [columns, card] of [[100, CARD_100], [50, CARD_50]] as const) {
-  test(`the report draws its rows, then how long, then the flaky runs, at ${columns} columns`, async ($, on) => {
+  test(`the report draws its rows, then how long, then the flaky runs, then the slow tests, at ${columns} columns`, async ($, on) => {
     expect((await drawnBy($, on, CHECKS_LINE, columns)).card).toEqual(card)
   })
 
@@ -4888,6 +4932,17 @@ test('each part of the failing card has its colour', async ($, on) => {
   expect(await b.spans(TIMES_100[5])).toEqual([['push, no tool tests', SUBTEXT0, false], ['0 runs', OVERLAY0, false], ['3:39', TEXT, false], ['2:54', TEXT, false]])
   expect(await b.spans(FLAKY_HEAD[1])).toEqual([['flaky runs', TEXT, true], ['· last 5 days', OVERLAY2, false]])
   expect((await b.spans(FLAKY_100[2])).slice(0, 2)).toEqual([['x05', YELLOW, false], ['page-lantern', TEXT, false]])
+  expect(await b.spans(SLOWER_HEAD[1])).toEqual([['slower tests', TEXT, true], ['· last 5 days', OVERLAY2, false]])
+  expect(await b.spans(SLOWER_100[2])).toEqual([['harbour-rounds-contract', TEXT, false], ['7:46', YELLOW, false], ['was 5:18', OVERLAY0, false]])
+  expect(await b.spans(SLOWER_100[4])).toEqual([['lantern-unstick-contract', TEXT, false], ['5:25', YELLOW, false], ['new', OVERLAY0, false]])
+  expect(await b.spans(COSTS_100[1])).toEqual([
+    ['most push time', TEXT, true],
+    ['· last 5 days', OVERLAY2, false],
+    ['each run', OVERLAY0, false],
+    ['total', OVERLAY0, false],
+  ])
+  expect(await b.spans(COSTS_100[2])).toEqual([['harbour-tide-contract', TEXT, false], ['3:38', TEXT, false], ['3h50m', SUBTEXT0, false]])
+  expect(await b.spans(COSTS_100[6])).toEqual([['red-lantern', TEXT, false], ['·', SURFACE2, false], ['2m', SUBTEXT0, false]])
 })
 
 test('two files that share a bare name each draw their own figures, and a dot keeps its column beside an x 112', async ($, on) => {
@@ -4975,17 +5030,50 @@ test('three long flaky names take a line each at 100 columns, and a name past th
   const b = await drawnBy($, on, checksLine(r => {
     r.flaky[5] = flaky.map(([name, runs]) => ({ file: `test/${name}.test.ts`, runs, branches: [], last: '2026-10-30T18:19:30Z' }))
   }))
-  expect(b.card.slice(-4)).toEqual([
+  // The flaky lines, from their title to the blank line after them.
+  const flakyPart = (card: string[]): string[] => {
+    const from = card.indexOf(FLAKY_HEAD[1])
+    return card.slice(from, card.indexOf(' ', from))
+  }
+  expect(flakyPart(b.card)).toEqual([
     'flaky runs · last 5 days',
     'x 112 gallery-arrangement-planner-keyboard-contract',
     'x 08 harbour-early-lantern-contract-second',
     'x 02 page-lantern',
   ])
-  expect((await b.lines(50)).slice(-3)).toEqual([
+  expect(flakyPart(await b.lines(50))).toEqual([
+    'flaky runs · last 5 days',
     'x 112 …y-arrangement-planner-keyboard-contract',
     'x 08 harbour-early-lantern-contract-second',
     'x 02 page-lantern',
   ])
+})
+
+test('at 50 columns a slow name runs to two cells before its own first figure, then loses its start, and no figure is cut', async ($, on) => {
+  const cost = (letter: string, length: number, now_seconds: number | null, minutes: number) => ({ file: `test/${letter.repeat(length)}.test.ts`, minutes, runs: 1, now_seconds })
+  const { card } = await drawnBy($, on, checksLine(r => {
+    r.slow.costs = [cost('a', 31, 466, 212), cost('b', 32, 466, 212), cost('c', 40, null, 2000)]
+    r.slow.changes = [{ file: `test/${'d'.repeat(40)}.test.ts`, kind: 'slower', before_seconds: 3605, now_seconds: 4412, since: '2026-10-30T18:19:30Z' }]
+  }), 50)
+  expect(card.slice(card.indexOf(SLOWER_HEAD[1]))).toEqual([
+    'slower tests · last 5 days',
+    '…dddddddddddddddddddddddd  1:13:32 was 1:00:05',
+    ' ',
+    'most push time               each run    total',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  7:46    3h32m',
+    '…bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  7:46    3h32m',
+    '…ccccccccccccccccccccccccccccccccc  ·   33h20m',
+  ])
+})
+
+test('a report with no slow test and no push says so in green, with no headings', async ($, on) => {
+  const b = await drawnBy($, on, checksLine(r => {
+    r.slow = { costs: [], changes: [] }
+  }))
+  expect(b.card).toEqual(['▾ failing', ...ROWS_100, ...TIMES_100, ...FLAKY_100, ...SLOWER_HEAD, 'no test got slower', ' ', 'most push time · last 5 days', 'no push'])
+  expect(await b.spans('no test got slower')).toEqual([['no test got slower', GREEN, false]])
+  expect(await b.spans('no push')).toEqual([['no push', GREEN, false]])
+  expect((await b.lines(50)).slice(-2)).toEqual(['most push time', 'no push'])
 })
 
 test('an empty report says that nothing failed and no file is flaky', async ($, on) => {
@@ -4993,7 +5081,7 @@ test('an empty report says that nothing failed and no file is flaky', async ($, 
     r.offenders = { 5: { rows: [], unattributed: 0 }, 30: { rows: [], unattributed: 0 } }
     r.flaky = { 5: [], 30: [] }
   }))
-  expect(b.card).toEqual(['▾ failing', 'nothing failed in 30 days', ...TIMES_100, ...FLAKY_HEAD, 'no flaky file'])
+  expect(b.card).toEqual(['▾ failing', 'nothing failed in 30 days', ...TIMES_100, ...FLAKY_HEAD, 'no flaky file', ...SLOW_100])
   expect(await b.spans('nothing failed in 30 days')).toEqual([['nothing failed in 30 days', GREEN, false]])
   expect(await b.spans('no flaky file')).toEqual([['no flaky file', GREEN, false]])
 })
@@ -5041,8 +5129,9 @@ test('a folded name too long for the header loses its start and keeps its count'
   await ui.unmount()
 })
 
-const UNKNOWN_ROWS = ['▾ failing', 'unknown', ...TIMES_100, ...FLAKY_100]
-const UNKNOWN_FLAKY = ['▾ failing', ...ROWS_100, ...TIMES_100, ...FLAKY_HEAD, 'unknown']
+const UNKNOWN_ROWS = ['▾ failing', 'unknown', ...TIMES_100, ...FLAKY_100, ...SLOW_100]
+const UNKNOWN_FLAKY = ['▾ failing', ...ROWS_100, ...TIMES_100, ...FLAKY_HEAD, 'unknown', ...SLOW_100]
+const UNKNOWN_SLOW = ['▾ failing', ...ROWS_100, ...TIMES_100, ...FLAKY_100, ...SLOWER_HEAD, 'unknown']
 const UNKNOWN_KINDS = ['cycle, focused      unknown', 'cycle, full         unknown', 'push, all tests     unknown', 'push, no tool tests unknown'] as const
 /** The card with each of these lines in place of its kind's. */
 const unknownTimes = (...lines: string[]): string[] => CARD_100.map(l => lines.find(x => x.slice(0, 20) === l.slice(0, 20)) ?? l)
@@ -5061,6 +5150,18 @@ const PARTS: [string, (r: any) => void, string[]][] = [
   ['flaky of another type', r => (r.flaky = 3), UNKNOWN_FLAKY],
   ['flaky with no 5 days', r => delete r.flaky[5], UNKNOWN_FLAKY],
   ['a flaky file with no runs', r => delete r.flaky[5][3].runs, UNKNOWN_FLAKY],
+  ['null slow', r => (r.slow = null), UNKNOWN_SLOW],
+  ['no slow', r => delete r.slow, UNKNOWN_SLOW],
+  ['slow of another type', r => (r.slow = 3), UNKNOWN_SLOW],
+  ['slow with no costs', r => delete r.slow.costs, UNKNOWN_SLOW],
+  ['slow with no changes', r => delete r.slow.changes, UNKNOWN_SLOW],
+  ['a change of another kind', r => (r.slow.changes[4].kind = 'quicker'), UNKNOWN_SLOW],
+  ['a change with no file', r => delete r.slow.changes[0].file, UNKNOWN_SLOW],
+  ['a change with no time now', r => (r.slow.changes[2].now_seconds = null), UNKNOWN_SLOW],
+  ['a slower file with no old time', r => (r.slow.changes[0].before_seconds = null), UNKNOWN_SLOW],
+  ['a cost with no file', r => delete r.slow.costs[0].file, UNKNOWN_SLOW],
+  ['a cost with no minutes', r => delete r.slow.costs[5].minutes, UNKNOWN_SLOW],
+  ['a cost whose time now is text', r => (r.slow.costs[0].now_seconds = '218'), UNKNOWN_SLOW],
   ['null times', r => (r.times = null), unknownTimes(...UNKNOWN_KINDS)],
   ['one null kind', r => (r.times.push_contracts = null), unknownTimes(UNKNOWN_KINDS[2])],
   ['a missing kind', r => delete r.times.cycle_full, unknownTimes(UNKNOWN_KINDS[1])],

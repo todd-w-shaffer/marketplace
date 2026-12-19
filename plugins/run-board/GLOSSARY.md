@@ -219,6 +219,9 @@ hooks/checks.ts reads what scripts/check-report.mjs prints and words the `failin
 What the main checkout's check runs cost and what fails them, as the `failing` card draws it.
 _Avoid_: checks (a slice's design-check rows)
 
+**Slow test**:
+A test file the check report names because it got slower or was slow from its first push. The report decides which; the card draws its time now beside its old time, or `new`.
+
 ## Growing files
 
 hooks/growing-file.ts reads these: each running run's log, and the token ledger.

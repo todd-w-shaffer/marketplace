@@ -2,7 +2,7 @@
 // the card's rows as data. The script owns the windows, the ranking and the
 // times; this module works out none of them.
 
-import type { CheckKind, CheckReport, CheckRow, Checks, CheckWindow } from '../types'
+import type { CheckKind, CheckReport, CheckRow, Checks, CheckWindow, SlowTests } from '../types'
 import { isInt, isObject, jsonObject, num, str, wholeList } from './board'
 import { BLANK, gap, lengthOf, span } from './build-loop'
 import type { LoopRow, LoopSpan } from './build-loop'
@@ -51,6 +51,28 @@ function mediansOf(v: unknown): (number | 'no runs')[] | null {
   return medians.every(m => m !== null) ? medians : null
 }
 
+function changeOf(x: Record<string, unknown>): SlowTests['changes'][number] | null {
+  const file = nameOf(x.file)
+  const now = num(x.now_seconds)
+  const was = x.kind === 'new' ? 'new' : x.kind === 'slower' ? num(x.before_seconds) : null
+  return file === null || now === null || was === null ? null : { file, now, was }
+}
+
+function costOf(x: Record<string, unknown>): SlowTests['costs'][number] | null {
+  const file = nameOf(x.file)
+  const minutes = num(x.minutes)
+  const now = num(x.now_seconds)
+  return file === null || minutes === null || (now === null && x.now_seconds !== null) ? null : { file, minutes, now }
+}
+
+/** The slow tests, or null when either list is missing or holds a malformed row. */
+function slowOf(v: unknown): SlowTests | null {
+  if (!isObject(v)) return null
+  const changes = wholeList(v.changes, changeOf)
+  const costs = wholeList(v.costs, costOf)
+  return changes === null || costs === null ? null : { changes, costs }
+}
+
 /**
  * The report `scripts/check-report.mjs` prints: `newer` for an integer version
  * the board does not know, `unknown` for any other text that is not version 1
@@ -75,6 +97,7 @@ export function checksOf(text: string): Checks['report'] {
       push_contracts: mediansOf(times.push_contracts),
       push_no_contracts: mediansOf(times.push_no_contracts),
     },
+    slow: slowOf(d.slow),
   }
 }
 
@@ -90,11 +113,18 @@ const FAILING_DAYS = [5, 30] as const
 const FIVE_DAY_ROWS = 5
 const THIRTY_DAY_ROWS = 3
 const FLAKY_ROWS = 3
+// How many of the tests that got slower the card names, and how many of those that cost the most.
+const SLOWER_ROWS = 4
+const COST_ROWS = 5
 // A wide card's column widths, and a narrow card's for the times.
 const WIDE_FAILING_CELLS = 30
 const WIDE_TIME_CELLS = 25
 const TIME_CELLS = 8
 const LABEL_CELLS = 20
+// The last column of each section on slow tests: the old time at every width, and the minutes.
+const WAS_CELLS = 12
+const WIDE_TOTAL_CELLS = 20
+const TOTAL_CELLS = 9
 // A window that does not hold a row: its dot sits in the column's fourth cell from the end.
 const DOT = '·   '
 const NO_FILE = '+ no file'
@@ -110,7 +140,9 @@ const KIND_LABEL: Record<CheckKind, string> = {
 
 const line = (...left: LoopSpan[]): LoopRow => ({ left })
 const UNKNOWN = line(span('unknown', 'dim'))
+const FIVE_DAYS = span(' · last 5 days', 'faint')
 const minutesText = (minutes: number): string => hoursMinutes(Math.round(minutes))
+const secondsText = (seconds: number): string => clockFace(Math.round(seconds))
 const cutStart = (text: string, room: number): string => (text.length <= room ? text : room <= 0 ? '' : `…${text.slice(text.length - room + 1)}`)
 
 /** A path's bare name: no folder, and no `.test.ts` or other extension. */
@@ -210,14 +242,14 @@ function timeLines(times: CheckReport['times'], room: number): LoopRow[] {
       const label = span(KIND_LABEL[kind].padEnd(LABEL_CELLS), 'sub')
       const medians = times[kind]
       if (medians === null) return line(label, ...UNKNOWN.left)
-      return endingAt([label], medians.map(m => (m === 'no runs' ? span('0 runs', 'dim') : span(clockFace(Math.round(m)), 'text'))), ends)
+      return endingAt([label], medians.map(m => (m === 'no runs' ? span('0 runs', 'dim') : span(secondsText(m), 'text'))), ends)
     }),
   ]
 }
 
 /** The files that failed and then passed a rerun: on one line when the card is wide and they fit, else a line each. */
 function flakyLines(flaky: CheckReport['flaky'], room: number): LoopRow[] {
-  const title = line(span('flaky runs', 'text', true), span(' · last 5 days', 'faint'))
+  const title = line(span('flaky runs', 'text', true), FIVE_DAYS)
   if (flaky === null) return [title, UNKNOWN]
   if (flaky.length === 0) return [title, line(span('no flaky file', 'closed'))]
   const files = flaky.slice(0, FLAKY_ROWS).map(f => ({ name: fileName(f.file), runs: twoDigits(f.runs) }))
@@ -229,6 +261,34 @@ function flakyLines(flaky: CheckReport['flaky'], room: number): LoopRow[] {
       const count = `x ${f.runs}`
       return line(span(count, 'warn'), span(` ${cutStart(f.name, room - count.length - 1)}`, 'text'))
     }),
+  ]
+}
+
+/** A test file's bare name, cut at its start two cells before the first figure, then each figure at its end column. */
+function fileLine(file: string, figures: readonly LoopSpan[], ends: readonly number[]): LoopRow {
+  const room = (ends[0] ?? 0) - (figures[0]?.text.length ?? 0) - 2
+  return endingAt([span(cutStart(fileName(file), room), 'text')], figures, ends)
+}
+
+/** The tests that got slower, then those that cost the most push time. One `unknown` stands for both, as one part of the report feeds them. */
+function slowLines(slow: CheckReport['slow'], room: number): LoopRow[] {
+  const title = line(span('slower tests', 'text', true), FIVE_DAYS)
+  if (slow === null) return [title, UNKNOWN]
+  const isWide = room >= WIDE_CELLS
+  const wasEnds = [room - WAS_CELLS, room]
+  const costEnds = [room - (isWide ? WIDE_TOTAL_CELLS : TOTAL_CELLS), room]
+  const costTitle = [span('most push time', 'text', true), ...(isWide ? [FIVE_DAYS] : [])]
+  const slower = slow.changes.slice(0, SLOWER_ROWS).map(({ file, now, was }) =>
+    fileLine(file, [span(secondsText(now), 'warn'), span(was === 'new' ? was : `was ${secondsText(was)}`, 'dim')], wasEnds),
+  )
+  const costs = slow.costs.slice(0, COST_ROWS).map(({ file, minutes, now }) =>
+    fileLine(file, [now === null ? span('·', 'line') : span(secondsText(now), 'text'), span(minutesText(minutes), 'sub')], costEnds),
+  )
+  return [
+    title,
+    ...(slower.length === 0 ? [line(span('no test got slower', 'closed'))] : slower),
+    BLANK,
+    ...(costs.length === 0 ? [line(...costTitle), line(span('no push', 'closed'))] : [endingAt(costTitle, [span('each run', 'dim'), span('total', 'dim')], costEnds), ...costs]),
   ]
 }
 
@@ -260,5 +320,14 @@ export function checksLines({ report, offset }: Checks, now: number, room: numbe
   ]
   if (isFolded) return [line(...title, gap(2), span(foldedWords(report, room - HOTKEY_CELLS - lengthOf(title) - 2), 'faint'))]
   if (typeof report === 'string') return [line(...title), line(span(unreadWords(report), 'dim'))]
-  return [line(...title), ...failingLines(report.offenders, room), BLANK, ...timeLines(report.times, room), BLANK, ...flakyLines(report.flaky, room)]
+  return [
+    line(...title),
+    ...failingLines(report.offenders, room),
+    BLANK,
+    ...timeLines(report.times, room),
+    BLANK,
+    ...flakyLines(report.flaky, room),
+    BLANK,
+    ...slowLines(report.slow, room),
+  ]
 }

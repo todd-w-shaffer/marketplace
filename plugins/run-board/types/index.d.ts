@@ -395,6 +395,16 @@ export type CheckWindow = { rows: CheckRow[]; unattributed: number }
 export type CheckKind = 'cycle_focus' | 'cycle_full' | 'push_contracts' | 'push_no_contracts'
 
 /**
+ * The slow test files, each list in the report's order. `now` is the seconds a run takes today, null when no
+ * push that passed timed the file, and `was` its old seconds, or `new` for a file that was slow from its first push.
+ */
+export type SlowTests = {
+  changes: { file: string; now: number; was: number | 'new' }[]
+  /** `minutes` is the file's push time over the last 5 days. */
+  costs: { file: string; now: number | null; minutes: number }[]
+}
+
+/**
  * What `scripts/check-report.mjs` says the check runs cost and what fails them. A part is null when it could not
  * be read, which is never the same as empty.
  */
@@ -407,6 +417,8 @@ export type CheckReport = {
   flaky: { file: string; runs: number }[] | null
   /** Each kind's median seconds over the last 1, 5 and 30 days. */
   times: Record<CheckKind, (number | 'no runs')[] | null>
+  /** The test files that got slower, and those that cost the most push time. */
+  slow: SlowTests | null
 }
 
 /**

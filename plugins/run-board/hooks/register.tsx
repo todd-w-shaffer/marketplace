@@ -113,7 +113,7 @@ const CARD = {
 } as const
 
 // Each tone of the build loop's card and the failing card. On the loop's, peach is a build, as it is on a run's card, sapphire
-// the loop's own work, and blue its findings; on the failing card peach is what failed and yellow a flaky count.
+// the loop's own work, and blue its findings; on the failing card peach is what failed and yellow a flaky count or a slow test's time now.
 const LOOP_COLOR: Record<LoopTone, string> = {
   head: F.lavender,
   text: F.text,
@@ -206,7 +206,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-25' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-26' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.

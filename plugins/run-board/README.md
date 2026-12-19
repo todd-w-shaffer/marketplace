@@ -253,8 +253,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `After:` lines instead. A brief held upstream is a line under its cause, never a block of its own, and never
   appears in the tree as unqueued. A red deploy's strip reads its latest attempt with `gh run view`: once for a run older than the
   newest live run, and again each minute for one that still blocks, so a re-run that passes clears its block.
-- **Failing.** After the running cards, a card shows what fails the checks, how long they take and which test files are
-  flaky. At 50 columns:
+- **Failing.** After the running cards, a card shows what fails the checks, how long they take, and which test files are
+  flaky, got slower and cost the most push time. At 50 columns:
 
   ```
   f: ▾ failing
@@ -270,6 +270,14 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 
   flaky runs · last 5 days
   x 05 page-lantern
+
+  slower tests · last 5 days
+  harbour-rounds-contract       7:46    was 5:18
+  lantern-unstick-contract      5:25         new
+
+  most push time               each run    total
+  harbour-tide-contract            3:38    3h50m
+  red-lantern                         ·       2m
   ```
 
   The board draws what `node <main>/scripts/check-report.mjs` prints and works nothing out itself: that script's header
@@ -278,6 +286,11 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   fails first, then those of the first three of the last 30 days not drawn yet. A `·` says that window's rows do not
   hold it. A row whose windows name one branch between them names its sitting, or the branch when it holds none. On a
   narrow pane the sitting gives way first, then a file's start or a command's end, and no figure is cut.
+
+  Under the flaky runs come the report's first four tests that got slower, each with its time now in yellow and its old
+  time, or `new` for one that was slow from its first push, then the five that cost the most push time, each with its time
+  now and its total over the last 5 days. A `·` there is a file that no push that passed has timed. One `unknown` stands for
+  both sections when the report's part on slow tests could not be read.
 
   The board runs the script in the background when a ledger (`push-timings.jsonl` or `cycle-timings.jsonl` in the main
   checkout's common git directory) changes size, when the script's mtime moves and when the local day changes, one read
