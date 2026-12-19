@@ -27,10 +27,15 @@ Check the plugin's GLOSSARY.md before naming things in commit-skill or run-board
 node --test plugins/commit-skill/test/*.test.js
 node --test plugins/sittings/test/*.test.js
 claude plugin test plugins/run-board     # TypeScript mod; tests in plugins/run-board/tests/
+node --test .github/scripts/check-versions.test.js
+node .github/scripts/check-versions.js   # changed plugins have a new version; compares HEAD with origin/main
 claude plugin validate . && for p in plugins/*/; do claude plugin validate "$p"; done
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push to `main`.
+
+A push that changes a plugin's shipped files must change `version` in its `plugin.json`, once per push:
+people who installed by URL get no update until it changes. Tests, `README.md` and `GLOSSARY.md` don't count.
 
 Work goes straight to `main`; no PRs. Commit with `/commit`: subjects are `<type>(<scope>): <subject>`
 with a Recipe and Changes body. Older commits in other styles predate the convention.

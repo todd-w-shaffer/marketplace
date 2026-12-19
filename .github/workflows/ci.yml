@@ -10,9 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version check reads the commit the push started from
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Version check tests
+        run: node --test .github/scripts/check-versions.test.js
       - name: commit-skill tests
         run: node --test plugins/commit-skill/test/*.test.js
       - name: sittings tests
@@ -25,3 +29,8 @@ jobs:
         run: |
           claude plugin validate .
           for p in plugins/*/; do claude plugin validate "$p"; done
+      - name: Changed plugins have a new version
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node .github/scripts/check-versions.js "$BASE"
