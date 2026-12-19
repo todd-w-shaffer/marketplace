@@ -43,6 +43,8 @@ test('the ship skill pushes through ship-run and commits its docs through commit
   assert.match(text, /one Bash call to `ship-run`/);
   assert.match(text, /`run_in_background: true`/);
   assert.match(text, /`ship-run --finish`/);
+  // With no docs commit, --finish has nothing to push; a background run costs extra turns to wait and read.
+  assert.match(text, /\*\*No docs commit:\*\* run it in the foreground, without `run_in_background`/);
   assert.match(text, /^commit-run --ship-docs <path>\.\.\. <<'EOF'$/m);
   // No raw git write; `git push` stays named in the "do not run" list.
   assert.doesNotMatch(text, /`git (add|commit|pull)\b/);

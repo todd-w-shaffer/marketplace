@@ -109,7 +109,12 @@ EOF
 
 If no files needed updating, skip the commit, not the call: run `ship-run --finish` regardless, since it runs steps 7 and 8 too.
 
-**Run `ship-run --finish`**, with the same `--to-default` as the first call, as one Bash call with `run_in_background: true` and the Bash tool's longest timeout. It pushes any commit `HEAD` holds past the target, the docs commit, the same way as the first call, and reports the same fields. Once that push lands, or there was nothing to push, it adds `staleness` (step 7's output, or `null`) and `ship_cost` (step 8's block, or `null`), so do not run `scripts/staleness.mjs` or `token-ledger ship` yourself. When the push does not land, both are `null` and the ship stays open, its landed pushes kept for the next `--finish`: apply step 1's rules to its outcome, then run `ship-run --finish` again or STOP.
+**Run `ship-run --finish`**, with the same `--to-default` as the first call, as one Bash call with the Bash tool's longest timeout (`600000`). Where it runs depends on whether this ship made a docs commit:
+
+- **No docs commit:** run it in the foreground, without `run_in_background`. There is normally nothing to push, so it returns in seconds. Its result is the JSON: go straight to the summary in step 8, with no status line and no output file to read.
+- **A docs commit:** run it with `run_in_background: true` and wait for its completion notification, as in step 1, since the push can run the full pre-push check again.
+
+It pushes any commit `HEAD` holds past the target, the docs commit included, the same way as the first call, and reports the same fields. Once that push lands, or there was nothing to push, it adds `staleness` (step 7's output, or `null`) and `ship_cost` (step 8's block, or `null`), so do not run `scripts/staleness.mjs` or `token-ledger ship` yourself. When the push does not land, both are `null` and the ship stays open, its landed pushes kept for the next `--finish`: apply step 1's rules to its outcome, then run `ship-run --finish` again or STOP.
 
 ### 7. Staleness nudge
 
