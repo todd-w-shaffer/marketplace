@@ -188,6 +188,11 @@ function endingAt(left: readonly LoopSpan[], spans: readonly LoopSpan[], ends: r
   return { left: out }
 }
 
+/** A row whose `left` fits the cells up to two before its first figure, then each figure at its end column. */
+function fittedRow(left: (cells: number) => LoopSpan[], figures: readonly LoopSpan[], ends: readonly number[]): LoopRow {
+  return endingAt(left((ends[0] ?? 0) - (figures[0]?.text.length ?? 0) - 2), figures, ends)
+}
+
 /** Whether a report that was read holds no red run at all. */
 const isQuiet = (offenders: NonNullable<CheckReport['offenders']>): boolean =>
   FAILING_DAYS.every(days => offenders[days].rows.length === 0 && offenders[days].unattributed === 0)
@@ -208,9 +213,8 @@ function failingLines(offenders: CheckReport['offenders'], room: number): LoopRo
     return { heading, figures, noFile, cells: isWide ? WIDE_FAILING_CELLS : 2 + Math.max(...[heading, noFile, ...figures].map(t => t.length)) }
   })
   const ends = [room - (columns[1]?.cells ?? 0), room]
-  // A row: `left` fits the cells up to two before its first figure.
   const row = (texts: string[], tone: (text: string) => LoopSpan, left: (cells: number) => LoopSpan[]): LoopRow =>
-    endingAt(left((ends[0] ?? 0) - (texts[0]?.length ?? 0) - 2), texts.map(tone), ends)
+    fittedRow(left, texts.map(tone), ends)
   const dim = (text: string): LoopSpan => span(text, 'dim')
   return [
     row(columns.map(c => c.heading), dim, () => []),
@@ -264,32 +268,38 @@ function flakyLines(flaky: CheckReport['flaky'], room: number): LoopRow[] {
   ]
 }
 
-/** A test file's bare name, cut at its start two cells before the first figure, then each figure at its end column. */
-function fileLine(file: string, figures: readonly LoopSpan[], ends: readonly number[]): LoopRow {
-  const room = (ends[0] ?? 0) - (figures[0]?.text.length ?? 0) - 2
-  return endingAt([span(cutStart(fileName(file), room), 'text')], figures, ends)
+/** A test file's bare name, cut at its start, then its figures. */
+const fileLine = (file: string, figures: readonly LoopSpan[], ends: readonly number[]): LoopRow =>
+  fittedRow(cells => [span(cutStart(fileName(file), cells), 'text')], figures, ends)
+
+/** The tests that got slower, each with its time now beside its old time, or `new`. */
+function slowerLines(changes: SlowTests['changes'], room: number): LoopRow[] {
+  if (changes.length === 0) return [line(span('no test got slower', 'closed'))]
+  const ends = [room - WAS_CELLS, room]
+  return changes.slice(0, SLOWER_ROWS).map(({ file, now, was }) =>
+    fileLine(file, [span(secondsText(now), 'warn'), span(was === 'new' ? was : `was ${secondsText(was)}`, 'dim')], ends),
+  )
 }
 
-/** The tests that got slower, then those that cost the most push time. One `unknown` stands for both, as one part of the report feeds them. */
+/** The tests that cost the most push time, under their title and headings. */
+function costLines(costs: SlowTests['costs'], room: number): LoopRow[] {
+  const isWide = room >= WIDE_CELLS
+  const title = [span('most push time', 'text', true), ...(isWide ? [FIVE_DAYS] : [])]
+  if (costs.length === 0) return [line(...title), line(span('no push', 'closed'))]
+  const ends = [room - (isWide ? WIDE_TOTAL_CELLS : TOTAL_CELLS), room]
+  return [
+    endingAt(title, [span('each run', 'dim'), span('total', 'dim')], ends),
+    ...costs.slice(0, COST_ROWS).map(({ file, minutes, now }) =>
+      fileLine(file, [now === null ? span('·', 'line') : span(secondsText(now), 'text'), span(minutesText(minutes), 'sub')], ends),
+    ),
+  ]
+}
+
+/** Both sections on slow tests. One `unknown` stands for both, as one part of the report feeds them. */
 function slowLines(slow: CheckReport['slow'], room: number): LoopRow[] {
   const title = line(span('slower tests', 'text', true), FIVE_DAYS)
   if (slow === null) return [title, UNKNOWN]
-  const isWide = room >= WIDE_CELLS
-  const wasEnds = [room - WAS_CELLS, room]
-  const costEnds = [room - (isWide ? WIDE_TOTAL_CELLS : TOTAL_CELLS), room]
-  const costTitle = [span('most push time', 'text', true), ...(isWide ? [FIVE_DAYS] : [])]
-  const slower = slow.changes.slice(0, SLOWER_ROWS).map(({ file, now, was }) =>
-    fileLine(file, [span(secondsText(now), 'warn'), span(was === 'new' ? was : `was ${secondsText(was)}`, 'dim')], wasEnds),
-  )
-  const costs = slow.costs.slice(0, COST_ROWS).map(({ file, minutes, now }) =>
-    fileLine(file, [now === null ? span('·', 'line') : span(secondsText(now), 'text'), span(minutesText(minutes), 'sub')], costEnds),
-  )
-  return [
-    title,
-    ...(slower.length === 0 ? [line(span('no test got slower', 'closed'))] : slower),
-    BLANK,
-    ...(costs.length === 0 ? [line(...costTitle), line(span('no push', 'closed'))] : [endingAt(costTitle, [span('each run', 'dim'), span('total', 'dim')], costEnds), ...costs]),
-  ]
+  return [title, ...slowerLines(slow.changes, room), BLANK, ...costLines(slow.costs, room)]
 }
 
 /** What a report that could not be read draws in place of the whole card. */
