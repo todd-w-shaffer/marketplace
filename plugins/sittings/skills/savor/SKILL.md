@@ -191,6 +191,11 @@ checklist, and runtime ordering and TOCTOU belong to the systems reviewer.
 The historical reviewer is mechanically triggered, so it launches in
 addition to the judgment picks and does not count against the cap of 2.
 
+That cap is the only limit on reviewers. They are read-only, so a limit on
+concurrent agents from memory or project instructions does not apply. Launch
+every persona whose surface the spec touches, up to 2, and never fold a
+persona's checklist into another reviewer to save an agent.
+
 Each contextual persona gets the same brief structure as the structural agents:
 a role sentence, the spec path, the files to read, and the checklist of what to
 look for, then the reviewer footer.
