@@ -251,6 +251,9 @@ export type BuildSlice = { name: string; count: number | null }
 /** A live loop's step: `done` of `of` tests for a check, else null; `text` is the newest thing it did, since `sinceMs`. */
 export type BuildNow = { label: string; done: number | null; of: number | null; failing: number; text: string; sinceMs: number | null }
 
+/** A stop in plain words, from the loop's `explain:` line. */
+export type BuildExplained = { tldr: string; next: string | null; notes: string[] }
+
 /** The newest run of the build loop, live or ended, as its card draws it. */
 export type BuildLoop = {
   /** The slice it builds, or empty before its first check. */
@@ -259,6 +262,8 @@ export type BuildLoop = {
   state: 'running' | 'finished' | 'stopped' | 'gone'
   /** What the `finished:` line says, or empty without one. */
   reason: string
+  /** The `explain:` line of an ended run: the stop in plain words, the step to take and what else to know; null without one. */
+  explained: BuildExplained | null
   startedMs: number
   endedMs: number | null
   /** The first failing count the slice ever had, across launches, or null when none is known. */

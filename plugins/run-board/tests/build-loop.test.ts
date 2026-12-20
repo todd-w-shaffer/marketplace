@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, findingCounts, hungLine, launchSlices, liveStepOf, newestParked, parkedQuestions, pageSlices, QUIET_MS, reviewCount, wrapWords } from '../hooks/build-loop'
+import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, explainedOf, findingCounts, hungLine, launchSlices, liveStepOf, newestParked, parkedQuestions, pageSlices, QUIET_MS, reviewCount, spentParts, wrapWords } from '../hooks/build-loop'
 import type { BuildLoopInput, LoopRow } from '../hooks/build-loop'
 
 const T0 = Date.parse('2026-03-02T08:00:00Z')
@@ -345,6 +345,54 @@ test("a review counts the findings it found with a place behind them, and those 
   expect(reviewCount(said, '[]')).toEqual({ found: 2, fixed: 0 })
   expect(reviewCount('{', given)).toBe(null)
   expect(reviewCount('{"found":[]}', given)).toBe(null)
+})
+
+// A real stop, from the build loop's run of 2026-12-19, cut where it repeats itself.
+const S1166_STOP =
+  'finished: stopped: autopilot exited 1 on docs/briefs/kickoff-sitting-s1166-photo-menu.md: autopilot: kickoff-sitting-s1166-photo-menu shipped; deploy failed (run 50671773769); the fix session refused: the fault does not reproduce, and it is not in our code: the 503s most likely came from Cloudflare\'s edge before the Worker ran; the next step is to re-run the failed jobs of run 50671773769, which this session did not do. chain incomplete: a /commit with no review before the next step. ($69.43, 146 min, peak 364k context, effort medium, agents low-xhigh) Read /Users/someone/Library/Logs/shootsfilm-pageloop/2026-12-19-1446/build-12.autopilot. ($714.17, 1748 min)'
+const S1166_EXPLAIN = `explain: ${JSON.stringify({
+  tldr: 'The photo menu shipped fine. The deploy check tripped on a one-second Cloudflare hiccup, not on your code. Re-run the failed jobs and it should pass.',
+  next: 're-run the failed jobs of run 50671773769',
+  notes: ['a commit skipped its review'],
+})}`
+
+test("a stop with an explain line reads in plain words, then the step to take, and what the launch cost", () => {
+  const rows = draw([...PLANNING, [199, S1166_EXPLAIN], [199, S1166_STOP]], { isLive: false, now: T0 + 213 * MIN })
+  expect(rows.slice(-8)).toEqual([
+    '   └─ TL;DR: The photo menu shipped fine. The deploy check tripped on a',
+    '             one-second Cloudflare hiccup, not on your code. Re-run the',
+    '             failed jobs and it should pass.',
+    '      ▸ next: re-run the failed jobs of run 50671773769',
+    '      ⚠ a commit skipped its review',
+    '      ⚠ chain incomplete: a /commit with no review before the next step',
+    '      $69.43 · 146 min',
+    '      log ~/Library/Logs/…/2026-12-19-1446/build-12.autopilot',
+  ])
+  // A wider card keeps the spend and the log on one line.
+  expect(drawAll([...PLANNING, [199, S1166_EXPLAIN], [199, S1166_STOP]], { isLive: false, now: T0 + 213 * MIN }, 90).at(-1)).toBe(
+    '      $69.43 · 146 min · log ~/Library/Logs/…/2026-12-19-1446/build-12.autopilot',
+  )
+  // Without the line, the stop reads as the loop wrote it.
+  expect(draw([...PLANNING, [199, S1166_STOP]], { isLive: false, now: T0 + 213 * MIN }).join('\n')).toContain('└─ autopilot exited 1 on')
+  // An explain line of a run still going waits for its finish.
+  expect(loopOf([...PLANNING, [199, S1166_EXPLAIN]]).explained).toBe(null)
+  // An explain line is the stop's only directly above it, past the end record written with it.
+  const END = 'end: {"v":1,"kind":null}'
+  expect(loopOf([...PLANNING, [199, S1166_EXPLAIN], [199, END], [199, S1166_STOP]], { isLive: false }).explained?.next).toBe('re-run the failed jobs of run 50671773769')
+  expect(loopOf([...PLANNING, [199, S1166_EXPLAIN], [199, 'stage: plan-3 exited 0 ($1.00)'], [199, S1166_STOP]], { isLive: false }).explained).toBe(null)
+  // A loop gone after its explain line reads by what it last did.
+  expect(loopOf([...PLANNING, [199, S1166_EXPLAIN]], { isLive: false }).lastLogged?.text).toBe('turn ended: success, 4 turns, $1.25 so far')
+})
+
+test('an explain line needs a tldr, and keeps only the words it can show', () => {
+  expect(explainedOf('explain: {')).toBe(null)
+  expect(explainedOf('explain: {"next":"x"}')).toBe(null)
+  expect(explainedOf('explain: {"tldr":" it broke ","next":"","notes":["", 3, "a note"]}')).toEqual({ tldr: 'it broke', next: null, notes: ['a note'] })
+})
+
+test("a stop's cost takes the launch's own spend and its last log, and is empty without either", () => {
+  expect(spentParts('shelf: round 3 got nowhere.')).toEqual([])
+  expect(spentParts('x ($1.50, 9 min) Read /tmp/a/b.log.')).toEqual(['$1.50 · 9 min', 'log /tmp/a/b.log'])
 })
 
 test('a long word and a long reason wrap inside the card', () => {

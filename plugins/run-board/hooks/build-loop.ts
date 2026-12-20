@@ -1,8 +1,8 @@
 // The build loop: what the loop's folder says, and the rows its card draws.
 // The contract is the header of scripts/pageloop.sh in the shootsfilm repo.
 // Everything here is pure; register.tsx reads the files and paints the rows.
-import type { BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind, FindingCounts, ReviewCount } from '../types'
-import { clipLabel, countUp, dollars, isObject, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
+import type { BuildExplained, BuildLoop, BuildNow, BuildRound, BuildSlice, BuildStage, BuildStageKind, FindingCounts, ReviewCount } from '../types'
+import { clipLabel, countUp, dollars, isObject, jsonObject, loopCostOf, medianOf, money, runStartedMs, tileFace } from './board'
 import type { Action } from './run-log'
 import { sittingOf } from './run-name'
 import { hoursMinutes, lineTimes } from './times'
@@ -290,6 +290,36 @@ export type BuildLoopInput = {
   hung: string | null
 }
 
+/**
+ * The `explain:` line's JSON, `{"tldr": …, "next": …, "notes": […]}`, or null
+ * when it does not read or has no `tldr`. A `next` that is not a non-empty
+ * string is null, and `notes` keeps its non-empty strings.
+ */
+export function explainedOf(text: string): BuildExplained | null {
+  const said = jsonObject(text.replace(/^explain: /, ''))
+  if (said === null) return null
+  const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
+  const tldr = words(said.tldr)
+  if (tldr === null) return null
+  return { tldr, next: words(said.next), notes: Array.isArray(said.notes) ? said.notes.flatMap(n => words(n) ?? []) : [] }
+}
+
+/**
+ * The cost parts of a stop: the first `($x, n min` the reason holds, which is
+ * the launch's own, and the log its last `Read <path>` names, home as `~` and
+ * a path past five parts kept to its first three and last two. Empty when the
+ * reason holds neither.
+ */
+export function spentParts(reason: string): string[] {
+  const spent = /\(\$(\d+(?:\.\d+)?), (\d+) min/.exec(reason)
+  const read = [...reason.matchAll(/Read (\/\S+)/g)].at(-1)?.[1]?.replace(/\.$/, '')
+  const parts = read?.replace(/^\/Users\/[^/]+\//, '~/').split('/')
+  const out: string[] = []
+  if (spent !== null) out.push(`$${spent[1]} · ${spent[2]} min`)
+  if (parts !== undefined) out.push(`log ${(parts.length > 5 ? [...parts.slice(0, 3), '…', ...parts.slice(-2)] : parts).join('/')}`)
+  return out
+}
+
 /** The slice a run folder's progress works on, which names its findings file. */
 export const buildSliceOf = (progress: string): string => sliceOf(linesOf(progress, 0))
 
@@ -304,6 +334,9 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
   const slice = sliceOf(lines)
   const before = input.earlier.map(p => linesOf(p, 0))
   const finish = lines.findLast(l => l.text.startsWith('finished: '))
+  // The explain line is the stop's own only when it sits directly above it, past the end record written with it.
+  const aboveFinish = finish === undefined ? [] : lines.slice(0, lines.lastIndexOf(finish)).filter(l => !l.text.startsWith('end: '))
+  const explain = aboveFinish.at(-1)?.text.startsWith('explain: ') === true ? aboveFinish.at(-1) : undefined
   const isStop = finish?.text.startsWith('finished: stopped: ') ?? false
   const state = finish !== undefined ? (isStop ? 'stopped' : 'finished') : isLive ? 'running' : 'gone'
 
@@ -372,11 +405,13 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
   const doneCost = loopCostOf(done.flatMap(r => r.lines).map(l => l.text).join('\n'))
   const cost = loopCostOf(lines.map(l => l.text).join('\n'))
 
-  const last = lines.at(-1)
+  // An explain or end line is the stop's own, and says nothing of what the loop last did.
+  const last = lines.findLast(l => !/^(explain|end): /.test(l.text))
   return {
     slice,
     state,
     reason: finish === undefined ? '' : finish.text.replace(/^finished: (?:stopped: |ended: )?/, '').replace(/ \(\$[\d.]+, \d+ min\)$/, ''),
+    explained: explain === undefined ? null : explainedOf(explain.text),
     startedMs,
     endedMs: finish?.at ?? (isLive ? null : (last?.at ?? startedMs)),
     total,
@@ -664,9 +699,27 @@ function stageRow(loop: BuildLoop, now: number, width: number, isWide: boolean):
   return { left: tries.find(t => lengthOf(t) <= width) ?? row(1, false, 'none') }
 }
 
+/** `text` wrapped in the card: `opener` and `lead` start its first line, and the rest hang under the text. */
+function hangRows(text: string, tone: LoopTone, width: number, lead: LoopSpan[] = [], opener: LoopSpan = gap(6)): LoopRow[] {
+  const indent = lengthOf(lead)
+  return wrapWords(text, width - 6 - indent).map((line, i) => ({ left: [...(i === 0 ? [opener, ...lead] : [gap(6 + indent)]), span(line, tone)] }))
+}
+
 /** Why the loop stands where it does, under the rounds, wrapped in the card. */
-function reasonRows(text: string, tone: LoopTone, width: number): LoopRow[] {
-  return wrapWords(text, width - 6).map((line, i) => ({ left: [i === 0 ? span('   └─ ', 'line') : gap(6), span(line, tone)] }))
+const reasonRows = (text: string, tone: LoopTone, width: number): LoopRow[] => hangRows(text, tone, width, [], span('   └─ ', 'line'))
+
+/** An ended loop in plain words: the TL;DR, the step to take, what else to know, and what the launch cost with its log. */
+function explainedRows(reason: string, said: BuildExplained, width: number): LoopRow[] {
+  // The spend and the log share a line when it holds both.
+  const spent = spentParts(reason)
+  const joined = spent.join(' · ')
+  return [
+    ...hangRows(said.tldr, 'text', width, [span('TL;DR: ', 'text', true)], span('   └─ ', 'line')),
+    ...(said.next === null ? [] : hangRows(said.next, 'live', width, [span('▸ next: ', 'live', true)])),
+    // The chain sentence is the launcher's, so it shows as written, whatever the notes say.
+    ...[...said.notes, ...(/chain incomplete: [^.]+/.exec(reason) ?? [])].flatMap(n => hangRows(n, 'warn', width, [span('⚠ ', 'warn')])),
+    ...(joined.length <= width - 6 ? [joined] : spent).flatMap(l => hangRows(l, 'dim', width)),
+  ]
 }
 
 /**
@@ -746,8 +799,8 @@ export function buildLoopRows(loop: BuildLoop, now: number, width: number, summa
   } else if (loop.state === 'gone') {
     rows.push(...reasonRows('loop gone, no finished line', 'text', width))
     if (loop.lastLogged !== null) {
-      rows.push(...wrapWords(`last logged ${minutesOf(now - loop.lastLogged.ms)} ago: ${loop.lastLogged.text}`, width - 6).map(line => ({ left: [gap(6), span(line, 'faint')] })))
+      rows.push(...hangRows(`last logged ${minutesOf(now - loop.lastLogged.ms)} ago: ${loop.lastLogged.text}`, 'faint', width))
     }
-  } else rows.push(...reasonRows(loop.reason, 'text', width))
+  } else rows.push(...(loop.explained === null ? reasonRows(loop.reason, 'text', width) : explainedRows(loop.reason, loop.explained, width)))
   return rows
 }

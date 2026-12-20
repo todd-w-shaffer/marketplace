@@ -1280,7 +1280,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-26'
+const BOARD_SHAPE = 'board-27'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
