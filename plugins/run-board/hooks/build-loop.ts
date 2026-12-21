@@ -566,7 +566,7 @@ function questionRows(loop: BuildLoop, width: number): LoopRow[] {
   return rows
 }
 
-/** Each answered question on one dim line, cut to the card: it waits on nobody until the sitting that holds it lands. */
+/** Each answered question on one dim line, cut to the card, since it waits on nobody. */
 const answeredRows = (loop: BuildLoop, width: number): LoopRow[] =>
   loop.answered.map(q => ({ left: [span(clipLabel(`✓ answered: ${q.replace(/\s+/g, ' ')}`, width).trimEnd(), 'dim')] }))
 

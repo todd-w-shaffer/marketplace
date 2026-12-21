@@ -346,7 +346,7 @@ exits, so the stage in flight is the newest session log or landing output: `p1/r
 `landing 01`. It never reads a session log, which can pass the 4 MiB read cap.
 
 For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, `answered.json`
-(the answers given since the parked file was written, matched on slice and question), each run
+(the answers no landed sitting has settled, matched on slice and question, since one can be newer than the parked file), each run
 directory's `progress`, and the newest real run's `findings-<slice>.json`, each `review-<n>.json` with the
 `findings-<n>.json` it was given, highest `parked-<n>.json`, file times, the
 live check's test lines and last line, and the live plan's or review's log, read as a running run's is, through a reader

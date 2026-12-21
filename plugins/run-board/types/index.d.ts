@@ -293,7 +293,7 @@ export type BuildLoop = {
   questions: string[] | null
   /** How many parked questions that wait on an answer block nothing, or null when they could not be read. */
   idle: number | null
-  /** The parked questions that are answered and whose sitting has not landed, or none when they could not be read. */
+  /** The parked questions that are answered, or none when they could not be read. The loop's scripts drop one from the parked file once it is settled. */
   answered: string[]
   /** When the live stage's log was last written, once that is QUIET_MS back, else null. */
   quietSinceMs: number | null
