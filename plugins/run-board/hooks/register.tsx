@@ -334,8 +334,12 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
       // A run with no parked file yet has parked nothing.
       parked === null
         ? { questions: [], idle: 0, answered: [] }
-        : Promise.all([$.fs.read(`${run}/${parked}`), $.fs.read(`${dir}/answered.json`).catch(() => '')])
-            .then(([text, answers]) => parkedQuestions(text, answers))
+        : // The answers first: a settle takes a question from the parked file and then its answer from the list, so the
+          // other order can read the question with no answer.
+          $.fs
+            .read(`${dir}/answered.json`)
+            .catch(() => '')
+            .then(async answers => parkedQuestions(await $.fs.read(`${run}/${parked}`), answers))
             .catch(() => null),
       isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
       isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,

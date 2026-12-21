@@ -3568,6 +3568,25 @@ test("reads the log folder's answered list for a parked file written before the 
   await ui.unmount()
 })
 
+test('a question settled while the board reads its files is not drawn as one that waits', async ($, on) => {
+  const files = askedFiles([], JSON.stringify([answerTo('Which lamp?')]))
+  const path = `${PAGELOOP_RUN}/parked-1.json`
+  let text = JSON.stringify([asked('Which lamp?')])
+  // Both files lose the question right after the read of the parked one.
+  Object.defineProperty(files, path, {
+    enumerable: true,
+    get: () => {
+      const before = text
+      text = '[]'
+      files[`${PAGELOOP}/answered.json`] = '[]'
+      return before
+    },
+  })
+  const { ui } = await pollPane($, on, files)
+  expect(await marked(ui, '◇ Which')).toEqual([])
+  await ui.unmount()
+})
+
 for (const answers of ['[{"question":', '{}', '[null, 7, {"question": 7}]']) {
   test(`reads the parked entry alone when the log folder's list does not parse: ${answers}`, async ($, on) => {
     const { ui } = await pollPane($, on, askedFiles([asked('Which lamp?'), asked('Which hook?', { answered: true })], answers))
