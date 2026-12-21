@@ -3140,7 +3140,7 @@ test('a check that hangs says so from its log', async ($, on) => {
   const { ui } = await pollPane($, on, files, argv =>
     argv[0] === 'tail' && (argv.at(-1) ?? '').endsWith('check-shelf-2.log') ? { exitCode: 0, stdout: 'probe: the lamp stays open: never lit\n' } : undefined,
   )
-  expect(await has(ui, '⚠ check hung')).toBe(true)
+  expect(await has(ui, '● check hung')).toBe(true)
   expect(await has(ui, 'the lamp stays open: never lit')).toBe(true)
   await ui.unmount()
 })
@@ -3470,12 +3470,11 @@ for (const [name, more, line] of [
 /** The build loop card's border colour, and the grounds of every band the pane draws. */
 const loopLook = async (ui: Ui): Promise<{ border: string | undefined; grounds: string[] }> => {
   const boxes: { text?: string; props?: { borderColor?: string } }[] = await (ui as unknown as { findAll: (q: { type: string }) => Promise<{ text?: string; props?: { borderColor?: string } }[]> }).findAll({ type: 'Box' })
-  const card = boxes.filter(x => x.props?.borderColor !== undefined && /[◐⚠✗●] build loop/.test(x.text ?? '')).at(-1)
-  // A band's text is its words in capitals or a blank row across the card, on a peach, blue or yellow ground.
-  const isBand = (text: string): boolean => /^\s*[A-Z]{3,}/.test(text) || (text.trim() === '' && text.length >= 20)
+  const card = boxes.filter(x => x.props?.borderColor !== undefined && /[◐✗●] build loop/.test(x.text ?? '')).at(-1)
+  // A loud ground behind any words: a band.
   const grounds = (await ui.findAll({ type: 'Text' })).flatMap(t => {
     const ground = t.props?.backgroundColor
-    return ground !== undefined && [PEACH, SAPPHIRE, YELLOW].includes(ground) && isBand(t.text ?? '') ? [ground] : []
+    return ground !== undefined && [PEACH, SAPPHIRE, YELLOW].includes(ground) ? [ground] : []
   })
   return { border: card?.props?.borderColor, grounds }
 }
@@ -3496,13 +3495,18 @@ test('a loop between sittings draws no band and a quiet border, and keeps its nu
   await ui.unmount()
 })
 
-test('a hung check keeps its band and its yellow border', async ($, on) => {
+test('a hung check draws no band and the quiet border, and says hung once', async ($, on) => {
   const progress = loopProgress(BUILD_STARTED, [NOW - 10 * MIN, `autopilot: ${S758_BRIEF} exited 0 ($20.00)`], [NOW - 9 * MIN, 'check: shelf started'])
-  const { ui } = await mountBoard($, on, heldBoard({ progress, hung: 'the lamp stays open' }))
-  const look = await loopLook(ui)
-  expect(look.border).toBe(YELLOW)
-  expect(look.grounds.length > 0 && look.grounds.every(g => g === YELLOW)).toBe(true)
-  expect(await has(ui, 'CHECK HUNG')).toBe(true)
+  const hung = "expect(locator('#step-code')).toBeVisible stays open: the page is quiet but for a setInterval"
+  const { ui } = await mountBoard($, on, heldBoard({ progress, hung }))
+  expect(await loopLook(ui)).toEqual({ border: SURFACE2, grounds: [] })
+  expect(await has(ui, 'CHECK HUNG')).toBe(false)
+  expect(await has(ui, '◐ build loop')).toBe(true)
+  expect(await has(ui, '● check hung')).toBe(true)
+  expect(await has(ui, 'waiting for #step-code to be visible · a timer holds the page')).toBe(true)
+  // The probe's own line stays in reach, dim.
+  const raw = (await ui.findAll({ type: 'Text' })).filter(t => (t.text ?? '').includes('toBeVisible stays open') && t.props?.color != null)
+  expect(raw.length > 0 && raw.every(t => t.props?.color === OVERLAY0)).toBe(true)
   await ui.unmount()
 })
 

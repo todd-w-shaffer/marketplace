@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, explainedOf, findingCounts, hungLine, launchSlices, liveStepOf, newestParked, parkedQuestions, pageSlices, QUIET_MS, reviewCount, spentParts, wrapWords } from '../hooks/build-loop'
+import { barCells, buildLoopDir, buildLoopOf, buildLoopRows, explainedOf, findingCounts, hungLine, hungWords, launchSlices, liveStepOf, newestParked, parkedQuestions, pageSlices, QUIET_MS, reviewCount, spentParts, wrapWords } from '../hooks/build-loop'
 import type { BuildLoopInput, LoopRow } from '../hooks/build-loop'
+import { foldSummary } from '../hooks/board'
+import type { Board } from '../types'
 
 const T0 = Date.parse('2026-03-02T08:00:00Z')
 const MIN = 60_000
@@ -72,7 +74,7 @@ const textOf = (row: LoopRow, width: number): string => {
   const [left, right] = [join(row.left), join(row.right ?? [])]
   return right === '' ? left.trimEnd() : `${left}${' '.repeat(Math.max(0, width - left.length - right.length))}${right}`
 }
-// The rows under the phase's band and what it does now, which have tests of their own.
+// The rows under the header and what the loop does now, which have tests of their own.
 const calm = (rows: string[]): string[] => {
   const at = rows.findIndex((r, i) => i > 0 && rows[i - 1] === '' && /^(slice \d|checks |findings )|waits on you$/.test(r))
   return at === -1 ? rows : [rows[0] ?? '', '', ...rows.slice(at)]
@@ -195,10 +197,12 @@ test("only a check whose last line says it stays open is hung, with the log's re
   expect(hungLine('probe: waitFor stays open: the lamp never lit\nok 2\n')).toBe(null)
   expect(hungLine('')).toBe(null)
   const checking: [number, string][] = [...ROUND_1, ...ROUND_2.slice(0, 5)]
-  const rows = draw(checking, { now: T0 + 180 * MIN, hung: 'waitFor stays open: the lamp never lit' })
-  expect(rows[0]).toContain('⚠ build loop shelf')
-  expect(rows.some(r => r.includes('⚠ check hung'))).toBe(true)
-  expect(rows.at(-1)).toBe('   └─ waitFor stays open: the lamp never lit')
+  // A line in another form reads as the probe wrote it, once, and nothing is drawn under the stages.
+  const rows = drawAll(checking, { now: T0 + 180 * MIN, hung: 'waitFor stays open: the lamp never lit' })
+  expect(rows[0]).toContain('◐ build loop shelf')
+  expect(rows.some(r => r.includes('● check hung'))).toBe(true)
+  expect(rows.filter(r => r.includes('the lamp never lit'))).toEqual(['waitFor stays open: the lamp never lit'])
+  expect(rows.at(-1)).toContain('└─● plan')
   // Planning has no check log in flight.
   expect(loopOf(PLANNING, { hung: 'x stays open' }).hung).toBe(null)
 })
@@ -423,19 +427,17 @@ test('a live check shows how far its tests are, how many fail, and the last one 
   for (const width of [72, 44]) expect(drawAll(CHECKING, { now: at, checkLog: CHECK_LOG }, width).every(r => r.length <= width)).toBe(true)
 })
 
-test('only a hung check draws a band: a build and the loop between sittings draw none, and keep their numerals', () => {
-  const tones = (lines: [number, string][], extra: Partial<BuildLoopInput> = {}): string[] =>
-    buildLoopRows(loopOf(lines, extra), T0 + 200 * MIN, 72).flatMap(r => r.left.filter(s => s.tone.startsWith('band')).map(s => `${s.tone} ${s.text.length}`))
+test('no state of a live loop draws a band: a build, the loop between sittings and a hung check keep their numerals', () => {
   const building: [number, string][] = [...ROUND_1, ...ROUND_2.slice(0, 3)]
-  expect(tones(building)).toEqual([])
   expect(drawAll(building)[0]).toContain('◐ build loop')
   expect(drawAll(building).join('\n')).not.toContain('BUILDING')
-  expect(tones(PLANNING)).toEqual([])
   expect(drawAll(PLANNING)[0]).toContain('◐ build loop')
   expect(drawAll(PLANNING).join('\n')).not.toContain('PLANNING')
   expect(drawAll(CHECKING, { now: T0 + 174 * MIN, checkLog: CHECK_LOG }).find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing    ~min left')
-  expect(tones(CHECKING, { hung: 'the lamp stays open' })).toEqual(['bandHung 72', 'bandHung 72', 'bandHung 72'])
-  expect(tones(PLANNING, { isLive: false })).toEqual([])
+  const hung = drawAll(CHECKING, { now: T0 + 174 * MIN, checkLog: CHECK_LOG, hung: HUNG })
+  expect(hung[0]).toContain('◐ build loop')
+  expect(hung.find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing')
+  expect(hung.join('\n')).not.toContain('CHECK HUNG')
 })
 
 test("the live step carries its own clock, red past its guess, at every width the joint row tries", () => {
@@ -567,4 +569,143 @@ test('the slices and the launch are read by shape', () => {
   expect(pageSlices('x')).toBe(null)
   expect(launchSlices('bash /src/scripts/pageloop.sh shelf labels\n', PAGE)).toEqual(['shelf', 'labels'])
   expect(launchSlices('7\n', PAGE)).toBe(null)
+})
+
+// ---------- a hung check, as the card drew it on 2026-12-20 ----------
+
+// The probe's line from that check's log, as `hungLine` keeps it.
+const HUNG =
+  "expect(locator('#step-code')).toBeVisible stays open: the page is quiet but for a setTimeout of 3600 s and a setInterval and a setTimeout of 72 s and a setTimeout that is set again each time it runs"
+// Ten slices; this launch builds the fourth alone, and the six after it read `after this launch`.
+const COVER_PAGE = [
+  { name: 'hero', count: 60 },
+  { name: 'title', count: 70 },
+  { name: 'nav', count: 77 },
+  { name: 'cover', count: 32 },
+  { name: 'moving', count: 33 },
+  { name: 'add', count: 164 },
+  { name: 'fold', count: 106 },
+  { name: 'first-visit', count: 22 },
+  { name: 'switch', count: null },
+  { name: 'site-check', count: 2 },
+]
+const coverCheck = (at: number, end: number): [number, string][] => [
+  [at, 'check: cover started'],
+  [end, 'check: cover exited 1: cover: 0 differences, 25 not built'],
+]
+// A relaunch: three checks and reviews before its plan, then the plan, the build, and the check that hung.
+const COVER_HUNG: [number, string][] = [
+  [0, 'check: self started'],
+  [1, 'check: self exited 0: self: 0 differences, 0 not built'],
+  ...coverCheck(1, 3),
+  [3, 'stage: review-1 started'],
+  [10, 'stage: review-1 exited 0 ($2.00)'],
+  ...coverCheck(10, 12),
+  [12, 'stage: review-2 started'],
+  [18, 'stage: review-2 exited 0 ($2.00)'],
+  ...coverCheck(18, 20),
+  [20, 'stage: review-3 started'],
+  [26, 'stage: review-3 exited 0 ($2.00)'],
+  [26, 'stage: plan-4 started'],
+  [33, 'stage: plan-4 exited 0 ($3.00)'],
+  [33, `autopilot: ${brief(9200, 'cover-replace')} started`],
+  [57, `autopilot: ${brief(9200, 'cover-replace')} exited 0 ($11.00)`],
+  [57, 'check: cover started'],
+]
+const COVER_NOW = T0 + 69 * MIN
+const COVER_INPUT: Partial<BuildLoopInput> = {
+  now: COVER_NOW,
+  // An earlier launch counted the slice's 32 rows first.
+  earlier: [progress([[0, 'check: cover started'], [2, 'check: cover exited 1: cover: 0 differences, 32 not built']])],
+  page: COVER_PAGE,
+  launch: ['cover'],
+  checkLog: ['Running 8 tests using 1 worker', '  ✓    1 [chromium] › e2e/page/cover.spec.ts:4:3 › The cover › Replace · phone (3.0s)'].join('\n'),
+  findings: { open: 2, fixed: 0 },
+  reviews: { 'review-1': { found: 2, fixed: 0 }, 'review-2': { found: 0, fixed: 0 }, 'review-3': { found: 0, fixed: 0 } },
+  logs: { 'check-cover-4.log': T0 + 57 * MIN + 30_000 },
+  hung: HUNG,
+}
+
+const coverLoop = () => loopOf(COVER_HUNG, COVER_INPUT)
+
+test('a hung line reads in plain words: what the check waits on, then what holds the page', () => {
+  expect(hungWords(HUNG)).toBe('waiting for #step-code to be visible · 4 timers hold the page')
+  expect(hungWords("locator('#drawn').waitFor stays open: the page is quiet but for a setInterval")).toBe('waiting for #drawn to show · a timer holds the page')
+  expect(hungWords("expect(locator('#lamp')).not.toHaveText stays open: the page is quiet but for a setInterval and an open WebSocket")).toBe(
+    'waiting for #lamp not to have text · a timer and an open WebSocket hold the page',
+  )
+  expect(hungWords("locator('#absent').click stays open: a new window the page asked for has not opened")).toBe('waiting to click #absent · a new window the page asked for has not opened')
+  expect(hungWords('expect.poll(callback).toBe stays open: a request for http://x/stream has not ended')).toBe('waiting for a poll to be · a request for http://x/stream has not ended')
+  expect(hungWords("page.waitForURL('/done') stays open: no page is open")).toBe("waiting for URL '/done' · no page is open")
+  expect(hungWords('expect(page).toHaveURL stays open: the page is quiet but for an open EventSource')).toBe('waiting for the page to have URL · an open EventSource holds the page')
+  // A line in another form reads as the probe wrote it.
+  expect(hungWords('waitFor stays open: the lamp never lit')).toBe('waitFor stays open: the lamp never lit')
+  expect(hungWords('the lamp is out')).toBe('the lamp is out')
+})
+
+test('a hung check draws in the quiet between-sittings style: no band, no warning, hung said once', () => {
+  const loop = coverLoop()
+  const rows = buildLoopRows(loop, COVER_NOW, 72)
+  const text = rows.map(r => textOf(r, 72))
+  expect(text[0]).toBe('◐ build loop                                              1h09m · $20.00')
+  // Big numerals as between sittings, with no minutes left, since a hung check has no pace.
+  expect(text.find(r => r.startsWith('of 8 tests'))).toBe('of 8 tests    failing')
+  expect(text).toContain('waiting for #step-code to be visible · 4 timers hold the page  11:30')
+  expect(text).toContain('after this launch  moving 33 · add 164 · fold 106')
+  expect(text).toContain('                   first-visit 22 · switch · site-check 2')
+  expect(text.find(r => r.startsWith('▸ 1  cover replace'))).toBeDefined()
+  expect(text).toContain('   ├─● prep 25m   ● plan 7m   ● build 24m   ● check hung 12m   ○ review')
+  expect(text.filter(r => /\bhung\b/.test(r))).toEqual(['   ├─● prep 25m   ● plan 7m   ● build 24m   ● check hung 12m   ○ review'])
+  // The probe's own words stay in reach, dim, under the stages.
+  const raw = rows.slice(rows.findIndex(r => r.left.some(s => s.text.startsWith('expect(locator'))))
+  expect(raw.length).toBe(4)
+  expect(raw.every(r => r.left.filter(s => s.text.trim() !== '' && !s.text.includes('└─')).every(s => s.tone === 'dim'))).toBe(true)
+  // Nothing on the card is loud: no warning mark, no yellow, no red.
+  expect(text.join('\n')).not.toContain('⚠')
+  expect(text.join('\n')).not.toContain('HUNG')
+  expect(rows.flatMap(r => [...r.left, ...(r.right ?? [])]).filter(s => ['warn', 'late', 'stop', 'yours'].includes(s.tone))).toEqual([])
+  // Folded, the card keeps its header alone.
+  expect(buildLoopRows(loop, COVER_NOW, 72, 'round 1 · check hung').length).toBe(1)
+  expect(foldSummary('loop', { buildLoop: loop } as Board)).toBe('27 left · round 1 · check hung')
+})
+
+test('a hung check fits a narrow card and keeps its live step and its plain line', () => {
+  for (const width of [60, 44]) {
+    const text = drawAll(COVER_HUNG, COVER_INPUT, width)
+    expect(text.filter(r => r.length > width)).toEqual([])
+    expect(text.some(r => r.includes('● check hung 12m'))).toBe(true)
+    expect(text.some(r => r.startsWith('waiting for #step-code'))).toBe(true)
+    expect(text.join('\n')).not.toContain('⚠')
+  }
+  // Narrower still, the stages keep the live step on, and the plain line is cut to fit.
+  const text = drawAll(COVER_HUNG, COVER_INPUT, 30)
+  expect(text).toContain('  ├─● check hung 12m ○ review')
+  expect(text.find(r => r.startsWith('waiting'))?.length).toBeLessThanOrEqual(30)
+})
+
+test('a list that wraps evenly never draws a line wider than the card', () => {
+  const page = [{ name: 'x', count: 5 }, ...['a'.repeat(17), 'b', 'c'.repeat(16), 'd'.repeat(18)].map(name => ({ name, count: null }))]
+  // `after this launch` and its gap leave the items 20 cells.
+  const text = drawAll([[0, 'check: x started'], [1, 'check: x exited 1: x: 0 differences, 5 not built']], { now: T0 + 2 * MIN, page, launch: ['x'] }, 39)
+  const list = text.slice(text.findIndex(r => r.startsWith('after this launch')))
+  expect(list.slice(0, 4)).toEqual(['after this launch  aaaaaaaaaaaaaaaaa', '                   b · cccccccccccccccc', '                   dddddddddddddddddd', ''])
+})
+
+test('the steps before the plan fold into prep only when two or more are done; a live one stays its own', () => {
+  // One check before the plan keeps its name.
+  expect(drawAll(PLANNING.slice(0, 5)).some(r => r.includes('└─● check 2m'))).toBe(true)
+  // A check that hangs before the plan shows after the prep.
+  const early = COVER_HUNG.slice(0, 13)
+  const text = drawAll([...early, [26, 'check: cover started']], { ...COVER_INPUT, now: T0 + 30 * MIN })
+  expect(text).toContain('   ├─● prep 25m  ● check hung 4m  ○ plan  ○ build  ○ check  ○ review')
+})
+
+test('a hung check turns its clock red past the last check\'s time, and nothing else', () => {
+  const clock = (at: number) => {
+    const rows = buildLoopRows(loopOf(CHECKING, { now: at, hung: HUNG }), at, 72)
+    return rows.flatMap(r => r.left).find(s => /^ \d+m$/.test(s.text) && (s.tone === 'live' || s.tone === 'late'))
+  }
+  // The last check took 2 minutes.
+  expect(clock(T0 + 171 * MIN)).toEqual({ text: ' 1m', tone: 'live' })
+  expect(clock(T0 + 200 * MIN)).toEqual({ text: ' 30m', tone: 'late' })
 })

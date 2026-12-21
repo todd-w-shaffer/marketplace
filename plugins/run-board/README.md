@@ -78,8 +78,9 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
     tall bar and the last test to end; a plan or review shows its minutes and its newest tool call.
     Each of these lines has a timer once it has stood 30 seconds. The loop counts as one in the header's running.
 
-  Loud colour marks only what needs you: a hung check draws a yellow band, `CHECK HUNG`, and a yellow border, and a
-  loop that stopped or is gone a red border. Building and between sittings draw no band and the quiet grey border.
+  Loud colour marks only what needs you: a loop that stopped or is gone draws a red border. Building, between sittings
+  and a hung check draw the quiet grey border. A hung check is routine and asks nothing of you: it draws as
+  between sittings, its line in plain words, `waiting for #step-code to be visible · 4 timers hold the page`.
 
   Then stand the whole page and the slice's rounds:
 
@@ -100,7 +101,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   ```
 
   Each block of the page's bar is a slice, as wide as its checks. A slice that only runs the others' checks again has no
-  number. Slices the loop was not launched with read `after this launch`.
+  number. Slices the loop was not launched with read `after this launch`. A list that wraps splits into even lines.
 
   The slice's two lines say where it stands, one cell a check or a finding on both, shrunk together when the longer
   would not fit. The checks' total is the first failing count the slice ever had, so the line keeps its length and
@@ -112,9 +113,13 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   The joint row holds the round in flight: stages done with their time, the live one with its own clock,
   `build S9102 1h15m`, red past its guess, and those to come with a guess after a `~`: the median of earlier rounds,
   the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. Where the row
-  has no room it drops the guesses but the next one, then the done stages' times, then the last guess, never the live clock. A check, plan or review whose
-  log has been silent for 5 minutes reads `quiet 6m`. Only a check log whose last line says a wait `stays open` reads
-  `check hung`, with that line. A question the loop parked that blocks shows whole in red and counts in the header's
+  has no room it drops the guesses but the next one, then the done stages' times, then the last guess, then the done
+  stages, never the live clock. Two or more stages done before the round's plan, re-checks and the opening review,
+  fold into one, `● prep 25m`. A check, plan or review whose
+  log has been silent for 5 minutes reads `quiet 6m`. Only a check log whose last line says a wait `stays open` is
+  hung: the live step reads `check hung 12m`, the one place the card says it, its clock red past the last check's time
+  as any stage's past its guess. The numerals' line says what it waits on in plain words, and the probe's own line
+  follows the stages, dim. A line the board cannot read in plain words shows once, as written. A question the loop parked that blocks shows whole in red and counts in the header's
   yours; one whose `item` is empty blocks nothing, and those draw nothing until there are more than three, then one
   yellow line, `◇ 4 more block nothing  dispatch.sh mine lists them`. An answered question leaves both counts and
   draws one dim line, `✓ answered: <its first words>`, under those that wait; a folded card draws none. While the round's build step is open, the
@@ -304,7 +309,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `r`, `f` and `l` (with the pane focused). The epics, the timeline, failing and the build loop start open and never fold themselves; folded, epics
   keeps `design system 1/3 · nav 0/7`, failing its first row's name and count, `attic-ceiling x 27`, and the queue `3 waiting · 2 not queued · holds 8`. The folded build loop keeps
   its header, its summary after the slice (`16 left · round 3 · build S9102`, cut from its tail before the clock and
-  the cost), the sitting's rows, and what waits on you: its questions and a hung check's band. A folded card keeps a one-line summary. The loop's `left` adds the slice's checks and open findings while either is left; once both are done, or while the
+  the cost), the sitting's rows, and what waits on you: its questions. A hung check's summary ends `check hung`. A folded card keeps a one-line summary. The loop's `left` adds the slice's checks and open findings while either is left; once both are done, or while the
   findings cannot be read, it says the checks closed instead, `40 of 40 checks`. A fold set by hand is kept in `$.store` across sessions;
   otherwise recent folds itself while BLOCKED shows.
 - **Colours.** The pane paints in Catppuccin Macchiato, from the `F` table in `hooks/register.tsx`: the pane

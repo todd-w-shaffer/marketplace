@@ -131,10 +131,9 @@ const LOOP_COLOR: Record<LoopTone, string> = {
   stop: F.red,
   yours: F.red,
   between: F.sapphire,
-  bandHung: F.mantle,
 }
-// The grounds behind the words that sit on one: a step's green, and a hung check's band.
-const LOOP_GROUND: Partial<Record<LoopTone, string>> = { inside: F.green, bandHung: F.yellow }
+// The ground behind the words that sit on one: a step's green.
+const LOOP_GROUND: Partial<Record<LoopTone, string>> = { inside: F.green }
 
 // Each lane's colour, on its card's pill.
 const LANE_COLOR: Record<string, string> = { epic: F.pink, fix: F.teal }
@@ -1261,8 +1260,8 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
-    // The build loop's card's border: yellow for a hung check, red for a loop that stopped or is gone, else the quiet grey.
-    const loopBorder = (l: BuildLoop): string => (l.hung !== null ? F.yellow : l.state === 'stopped' || l.state === 'gone' ? F.red : F.surface2)
+    // The build loop's card's border: red for a loop that stopped or is gone, else the quiet grey.
+    const loopBorder = (l: BuildLoop): string => (l.state === 'stopped' || l.state === 'gone' ? F.red : F.surface2)
     const loopSpan = (s: LoopSpan) => (
       <Text color={LOOP_COLOR[s.tone]} backgroundColor={LOOP_GROUND[s.tone]} bold={s.bold === true}>
         {s.text}

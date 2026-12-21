@@ -134,7 +134,7 @@ One part of the page, with its own design check. The loop works on the newest sl
 One plan, build, check and review of a slice. It is done once the loop writes its `round:` line.
 
 **Phase**:
-What a live build loop is in: building, while a sitting runs and its bar draws at the top of the loop's card, or between sittings, while the loop itself tests, reviews, plans or waits under big numerals. Neither draws a band: only a hung check does.
+What a live build loop is in: building, while a sitting runs and its bar draws at the top of the loop's card, or between sittings, while the loop itself tests, reviews, plans or waits under big numerals. A hung check is between sittings too.
 _Avoid_: stage (one step of a round)
 
 **Checks**:
@@ -153,7 +153,11 @@ A live check, plan or review whose log was last written QUIET_MS ago or more. It
 _Avoid_: hung
 
 **Hung**:
-A live check whose log's last line says a wait `stays open`.
+A live check whose log's last line says a wait `stays open`. Routine, and nothing for Todd to do: the card says it once, on the live step, in its quiet colours.
+
+**Prep**:
+Two or more stages a round finished before its plan, re-checks and the opening review, drawn as one step on the joint row.
+_Avoid_: opening (the review alone)
 
 **Gone**:
 A build loop whose process died with no `finished:` line.
