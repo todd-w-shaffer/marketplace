@@ -206,7 +206,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-27' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-28' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -310,7 +310,7 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
   for (const [i, name] of names.entries()) {
     const progress = texts[i] ?? ''
     const isLive = isLocked && i === 0
-    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, reviews: {}, questions: null, idle: null, logs: {}, hung: null }
+    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, reviews: {}, questions: null, idle: null, answered: [], logs: {}, hung: null }
     if (buildLoopOf(input) === null) continue
     const run = `${dir}/${name}`
     const files = await ls(run)
@@ -332,13 +332,17 @@ async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources)
       $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(findingCounts).catch(() => null),
       reviewed,
       // A run with no parked file yet has parked nothing.
-      parked === null ? { questions: [], idle: 0 } : $.fs.read(`${run}/${parked}`).then(parkedQuestions).catch(() => null),
+      parked === null
+        ? { questions: [], idle: 0, answered: [] }
+        : Promise.all([$.fs.read(`${run}/${parked}`), $.fs.read(`${dir}/answered.json`).catch(() => '')])
+            .then(([text, answers]) => parkedQuestions(text, answers))
+            .catch(() => null),
       isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
       isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,
       // A log that could not be read draws no action.
       stepLog === null ? null : stepLogs.read(filePort($), stepLog, stepLog).then(read => read?.action ?? null),
     ])
-    return buildLoopOf({ ...input, findings, reviews, questions: asked?.questions ?? null, idle: asked?.idle ?? null, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
+    return buildLoopOf({ ...input, ...asked, findings, reviews, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
   }
   stepLogs.keep(new Set())
   return null
@@ -1018,7 +1022,7 @@ export const register: Register = on => {
     // Runs that are not running whose record the board cannot read draw no row, so one line names them.
     const newerLine = b.newer.length === 0 ? null : <Text color={F.yellow}>{`${b.newer.join(', ')}: ${RECORD_NEWER}`}</Text>
 
-    // A question the build loop parked waits on Todd as a node marked `you` does.
+    // A question the build loop parked waits on Todd as a node marked `you` does; `questions` holds no answered one.
     const yours = yoursOf(b) + (b.buildLoop?.questions?.length ?? 0)
     // A live build loop with no sitting of its own in flight is at work itself, so it counts as one run.
     const busy = b.running.length + (b.buildLoop?.state === 'running' && !b.running.some(r => r.sitting === b.buildLoop?.live?.sitting) ? 1 : 0)

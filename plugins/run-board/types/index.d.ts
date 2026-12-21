@@ -289,10 +289,12 @@ export type BuildLoop = {
   findings: FindingCounts | null
   /** What the review before this launch's first plan did, or null when none ran or it could not be read. */
   opening: ReviewCount | null
-  /** The questions parked for Todd that block, or null when they could not be read. */
+  /** The questions parked for Todd that block and wait on an answer, or null when they could not be read. */
   questions: string[] | null
-  /** How many parked questions block nothing, or null when they could not be read. */
+  /** How many parked questions that wait on an answer block nothing, or null when they could not be read. */
   idle: number | null
+  /** The parked questions that are answered and whose sitting has not landed, or none when they could not be read. */
+  answered: string[]
   /** When the live stage's log was last written, once that is QUIET_MS back, else null. */
   quietSinceMs: number | null
   /** Why the live check is hung, as its log says, else null. */

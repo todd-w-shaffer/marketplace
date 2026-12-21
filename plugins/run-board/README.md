@@ -116,7 +116,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   log has been silent for 5 minutes reads `quiet 6m`. Only a check log whose last line says a wait `stays open` reads
   `check hung`, with that line. A question the loop parked that blocks shows whole in red and counts in the header's
   yours; one whose `item` is empty blocks nothing, and those draw nothing until there are more than three, then one
-  yellow line, `◇ 4 more block nothing  dispatch.sh mine lists them`. While the round's build step is open, the
+  yellow line, `◇ 4 more block nothing  dispatch.sh mine lists them`. An answered question leaves both counts and
+  draws one dim line, `✓ answered: <its first words>`, under those that wait; a folded card draws none. While the round's build step is open, the
   loop's cost and the round's add the running sitting's spend, the figure its own card shows; once the loop logs the
   build's end (`autopilot: … exited`, or `waited:` for a build it waited on), its own line counts the build and the
   run's spend is no longer added. The exit line's figure counts this launch's sessions, so the total can move a little
@@ -344,7 +345,8 @@ exits, so the stage in flight is the newest session log or landing output: `p1/r
 `review p1`, `p1/verify-01.log` as `verify 01`, `p1/plan-01.log` as `plan 01`, `p1/plan-01.autopilot` as
 `landing 01`. It never reads a session log, which can pass the 4 MiB read cap.
 
-For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, each run
+For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, `answered.json`
+(the answers given since the parked file was written, matched on slice and question), each run
 directory's `progress`, and the newest real run's `findings-<slice>.json`, each `review-<n>.json` with the
 `findings-<n>.json` it was given, highest `parked-<n>.json`, file times, the
 live check's test lines and last line, and the live plan's or review's log, read as a running run's is, through a reader

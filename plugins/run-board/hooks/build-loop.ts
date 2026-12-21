@@ -60,17 +60,27 @@ export function reviewCount(reviewText: string, givenText: string): ReviewCount 
   }
 }
 
+/** What a `parked-<n>.json` asks: the questions that block, how many block nothing, and those already answered, which are in neither. */
+export type Parked = { questions: string[]; idle: number; answered: string[] }
+
 /**
- * The questions of a `parked-<n>.json` that block, and the count of those that
- * block nothing, or null when it could not be read. A question blocks nothing
- * when its `item` is a string that is empty after a trim; a missing `item`, or
- * one that is not a string, blocks.
+ * The questions of a `parked-<n>.json`, or null when it could not be read. A
+ * question blocks nothing when its `item` is a string that is empty after a
+ * trim; a missing `item`, or one that is not a string, blocks. A question is
+ * answered when its entry says so, or when `answersText`, the log folder's
+ * `answered.json`, holds the same `slice` and `question`. That list can be
+ * newer than the parked file. One that does not parse answers nothing.
  */
-export function parkedQuestions(text: string): { questions: string[]; idle: number } | null {
+export function parkedQuestions(text: string, answersText = ''): Parked | null {
   const asked = jsonList(text)?.filter(p => typeof p.question === 'string' && p.question.trim() !== '')
   if (asked === undefined) return null
+  const answers = jsonList(answersText) ?? []
+  const isAnswered = (p: Record<string, unknown>): boolean =>
+    p.answered === true || (typeof p.slice === 'string' && answers.some(a => a.slice === p.slice && a.question === p.question))
   const isIdle = (p: Record<string, unknown>): boolean => typeof p.item === 'string' && p.item.trim() === ''
-  return { questions: asked.filter(p => !isIdle(p)).map(p => String(p.question).trim()), idle: asked.filter(isIdle).length }
+  const words = (of: readonly Record<string, unknown>[]): string[] => of.map(p => String(p.question).trim())
+  const open = asked.filter(p => !isAnswered(p))
+  return { questions: words(open.filter(p => !isIdle(p))), idle: open.filter(isIdle).length, answered: words(asked.filter(isAnswered)) }
 }
 
 /** The `parked-<n>.json` with the highest number, or null. */
@@ -280,10 +290,12 @@ export type BuildLoopInput = {
   findings: FindingCounts | null
   /** What each `review-<n>.json` of the run folder did, by its stage's name, `review-<n>`. A review missing here could not be read. */
   reviews: Readonly<Record<string, ReviewCount>>
-  /** The parked questions that block. */
+  /** The parked questions that block and wait. */
   questions: readonly string[] | null
-  /** How many parked questions block nothing. */
+  /** How many parked questions that wait block nothing. */
   idle: number | null
+  /** The parked questions that are answered. */
+  answered: readonly string[]
   /** The run folder's files' mtimes by name. */
   logs: Readonly<Record<string, number>>
   /** `hungLine` of the newest check log. */
@@ -437,6 +449,7 @@ export function buildLoopOf(input: BuildLoopInput): BuildLoop | null {
     opening,
     questions: input.questions === null ? null : [...input.questions],
     idle: input.idle,
+    answered: [...input.answered],
     quietSinceMs: logAt !== null && now - logAt >= QUIET_MS ? logAt : null,
     hung: live?.kind === 'check' ? input.hung : null,
     lastLogged: last === undefined ? null : { ms: last.at, text: last.text },
@@ -552,6 +565,10 @@ function questionRows(loop: BuildLoop, width: number): LoopRow[] {
   if (idle > IDLE_QUIET) rows.push({ left: [span(`◇ ${idle} more block nothing  `, 'warn'), span('dispatch.sh mine lists them', 'dim')] })
   return rows
 }
+
+/** Each answered question on one dim line, cut to the card: it waits on nobody until the sitting that holds it lands. */
+const answeredRows = (loop: BuildLoop, width: number): LoopRow[] =>
+  loop.answered.map(q => ({ left: [span(clipLabel(`✓ answered: ${q.replace(/\s+/g, ' ')}`, width).trimEnd(), 'dim')] }))
 
 /** What the loop does this second, under its band: big numerals, a check's tests on a tall bar, and the newest action. */
 function nowRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
@@ -746,7 +763,7 @@ export function buildLoopRows(loop: BuildLoop, now: number, width: number, summa
   const ledger = ledgerRows(loop, width)
   if (head.length > 0 || waits.length > 0 || ledger.length > 0) rows.push(BLANK)
   if (head.length > 0 || waits.length > 0) rows.push(waits.length === 0 ? { left: head } : { left: head, right: waits })
-  rows.push(...ledger, ...questionRows(loop, width))
+  rows.push(...ledger, ...questionRows(loop, width), ...answeredRows(loop, width))
 
   // What each round did: the checks it closed, and the findings its review found and fixed.
   const sizes = isWide ? { closed: 8, found: 7, fixed: 7, time: 7, cost: 6 } : { closed: 7, found: 6, fixed: 6, time: 7, cost: 6 }

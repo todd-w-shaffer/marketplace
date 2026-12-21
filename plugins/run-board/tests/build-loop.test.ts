@@ -57,6 +57,7 @@ const input = (lines: readonly (readonly [number, string])[], extra: Partial<Bui
   reviews: {},
   questions: [],
   idle: 0,
+  answered: [],
   logs: {},
   hung: null,
   ...extra,
@@ -329,7 +330,7 @@ test('a part that could not be read drops its words and nothing else', () => {
 test('findings and parked questions are read by shape, and the newest parked file by number', () => {
   expect(findingCounts('[{"state":"open"},{"state":"fixed"},{"state":"open"}]')).toEqual({ open: 2, fixed: 1 })
   expect(findingCounts('{')).toBe(null)
-  expect(parkedQuestions('[{"item":"a","question":"Which lamp?"},{"item":"b"}]')).toEqual({ questions: ['Which lamp?'], idle: 0 })
+  expect(parkedQuestions('[{"item":"a","question":"Which lamp?"},{"item":"b"}]')).toEqual({ questions: ['Which lamp?'], idle: 0, answered: [] })
   expect(parkedQuestions('nope')).toBe(null)
   expect(newestParked(['parked-9.json', 'parked-10.json', 'plan-11.json'])).toBe('parked-10.json')
   expect(newestParked([])).toBe(null)
@@ -476,7 +477,14 @@ test('a parked question blocks unless its item is a string that trims to empty',
     { question: 'Which shelf?' },
     { item: 7, question: 'Which hook?' },
   ])
-  expect(parkedQuestions(parked)).toEqual({ questions: ['Which lamp?', 'Which shelf?', 'Which hook?'], idle: 2 })
+  expect(parkedQuestions(parked)).toEqual({ questions: ['Which lamp?', 'Which shelf?', 'Which hook?'], idle: 2, answered: [] })
+})
+
+test('a folded card draws no answered question, since it waits on nobody', () => {
+  const loop = loopOf(PLANNING, { questions: ['Which lamp?'], answered: ['Which hook?'] })
+  const lines = buildLoopRows(loop, T0 + 200 * MIN, 72, 'one line').slice(1).map(r => textOf(r, 72))
+  expect(lines).toEqual(['', '◇ Which lamp?'])
+  expect(buildLoopRows(loop, T0 + 200 * MIN, 72).map(r => textOf(r, 72))).toContain('✓ answered: Which hook?')
 })
 
 test("a live check is late by its own pace, not by a faster round's time", () => {

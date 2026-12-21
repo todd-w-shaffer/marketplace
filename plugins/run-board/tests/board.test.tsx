@@ -1280,7 +1280,7 @@ test('a handoff question reads both the bare and the addressed label', () => {
 })
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-const BOARD_SHAPE = 'board-27'
+const BOARD_SHAPE = 'board-28'
 const FOLDS_SHAPE = 'folds-2'
 
 type Ui = {
@@ -3187,7 +3187,7 @@ test("a running run's log and the plan's log are each read once, and a poll over
 
 test('the build loop puts nothing on the hint line', () => {
   const raw = statusOf({})
-  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: { open: 1, fixed: 0 }, reviews: {}, questions: ['Which lamp?'], idle: 0, logs: {}, hung: null })
+  const buildLoop = buildLoopOf({ name: '2026-10-31-1500', progress: PAGELOOP_PROGRESS, earlier: [], isLive: true, now: NOW, page: null, launch: null, checkLog: null, tool: null, findings: { open: 1, fixed: 0 }, reviews: {}, questions: ['Which lamp?'], idle: 0, answered: ['Which hook?'], logs: {}, hung: null })
   expect(buildLoop?.questions).toEqual(['Which lamp?'])
   expect(statusLine(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(statusLine(buildBoard(raw, new Set(), NOW)))
   expect(inFlight(buildBoard(raw, new Set(), NOW, { buildLoop }))).toBe(0)
@@ -3271,6 +3271,7 @@ function heldBoard(more: { progress?: string; page?: { name: string; count: numb
     reviews: {},
     questions: more.questions ?? ['Should the lamp stay lit?'],
     idle: more.idle ?? 0,
+    answered: [],
     logs: {},
     hung: more.hung ?? null,
   })
@@ -3525,6 +3526,75 @@ for (const [name, parked, red, line] of [
     await ui.unmount()
   })
 }
+
+type Asked = { item: string; question: string; slice: string | null; answered: boolean }
+const asked = (question: string, more: Partial<Asked> = {}): Asked => ({ item: 'lamp', question, slice: 'shelf', answered: false, ...more })
+const answerTo = (question: string, slice = 'shelf') => ({ question, slice, by: 'Todd', at: '2026-10-31', where: 'Lamp' })
+/** The loop's log folder: `parked` in the newest run's folder, and `answers`, as text, beside the run folders. */
+const askedFiles = (parked: readonly Asked[], answers?: string): Record<string, string> =>
+  pageloopFiles({ [`${PAGELOOP_RUN}/parked-1.json`]: JSON.stringify(parked), ...(answers === undefined ? {} : { [`${PAGELOOP}/answered.json`]: answers }) })
+/** The card's spans that start with `mark`, each with its colour; the row around a span has none. */
+const marked = async (ui: Ui, mark: string): Promise<string[]> =>
+  (await ui.findAll({ type: 'Text' })).filter(t => t.props?.color !== undefined && (t.text ?? '').startsWith(mark)).map(t => `${t.text} ${t.props?.color}`)
+
+test('counts only unanswered questions in wait on you', async ($, on) => {
+  const idle = ['a', 'b', 'c', 'd'].map(q => asked(q, { item: '' }))
+  const parked = [asked('Which lamp?'), asked('Which hook?', { answered: true }), ...idle, asked('e', { item: '', answered: true })]
+  const { ui } = await pollPane($, on, askedFiles(parked))
+  expect(await has(ui, '1 waits on you')).toBe(true)
+  expect(await marked(ui, '◇ Which')).toEqual([`◇ Which lamp? ${RED}`])
+  // The answered one of the five that block nothing leaves their count.
+  expect(await has(ui, '◇ 4 more block nothing')).toBe(true)
+  await ui.unmount()
+})
+
+test('draws an answered question as one dim line', async ($, on) => {
+  const long = `Which lamp\nstands ${'over the till '.repeat(20)}at night?`
+  const { ui } = await pollPane($, on, askedFiles([asked(long, { answered: true }), asked('Which hook?'), asked('Felt or cork?', { item: '', answered: true })]))
+  const lines = await marked(ui, '✓ answered: ')
+  expect(lines.length).toBe(2)
+  expect(lines[0]).toMatch(new RegExp(`^✓ answered: Which lamp stands over the till .*… ${OVERLAY0}$`))
+  expect(lines[1]).toBe(`✓ answered: Felt or cork? ${OVERLAY0}`)
+  expect((await marked(ui, '')).filter(t => t.includes('over the till')).length).toBe(1)
+  expect(await firstAt(ui, '✓ answered: ')).toBeGreaterThan(await firstAt(ui, '◇ Which hook?'))
+  await ui.unmount()
+})
+
+test("reads the log folder's answered list for a parked file written before the answer", async ($, on) => {
+  const { ui } = await pollPane($, on, askedFiles([asked('Which lamp?'), asked('Which hook?')], JSON.stringify([answerTo('Which lamp?')])))
+  expect(await marked(ui, '✓ answered: ')).toEqual([`✓ answered: Which lamp? ${OVERLAY0}`])
+  expect(await marked(ui, '◇ Which')).toEqual([`◇ Which hook? ${RED}`])
+  expect(await has(ui, '1 waits on you')).toBe(true)
+  await ui.unmount()
+})
+
+for (const answers of ['[{"question":', '{}', '[null, 7, {"question": 7}]']) {
+  test(`reads the parked entry alone when the log folder's list does not parse: ${answers}`, async ($, on) => {
+    const { ui } = await pollPane($, on, askedFiles([asked('Which lamp?'), asked('Which hook?', { answered: true })], answers))
+    expect(await marked(ui, '✓ answered: ')).toEqual([`✓ answered: Which hook? ${OVERLAY0}`])
+    expect(await marked(ui, '◇ Which')).toEqual([`◇ Which lamp? ${RED}`])
+    expect(await has(ui, '1 waits on you')).toBe(true)
+    await ui.unmount()
+  })
+}
+
+test('an answer on one slice leaves the same words on another slice waiting', async ($, on) => {
+  const parked = [asked('Which lamp?'), asked('Which lamp?', { slice: 'labels' }), asked('Which lamp?', { slice: null })]
+  const { ui } = await pollPane($, on, askedFiles(parked, JSON.stringify([answerTo('Which lamp?', 'labels')])))
+  expect((await marked(ui, '✓ answered: ')).length).toBe(1)
+  expect((await marked(ui, '◇ Which lamp?')).length).toBe(2)
+  expect(await has(ui, '2 wait on you')).toBe(true)
+  await ui.unmount()
+})
+
+test('yours counts only unanswered questions', async ($, on) => {
+  const parked = ['a', 'b', 'c'].map(q => asked(q))
+  const { ui } = await pollPane($, on, askedFiles([...parked, asked('d', { answered: true })], JSON.stringify([answerTo('a')])))
+  // A 2 and a 3 share their top half.
+  expect(await coloursOf(ui, tileFace('2', 'yours').top)).toContain(RED)
+  expect(await coloursOf(ui, tileFace('2', 'yours').bottom)).toContain(RED)
+  await ui.unmount()
+})
 
 test('the hint line and the toasts read the same with the loop holding its sitting', () => {
   const b = heldBoard()
