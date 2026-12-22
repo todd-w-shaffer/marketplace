@@ -838,7 +838,7 @@ const RUNNING = [
   { sitting: 'S403', slug: 'dashboard-groups', lane: 'epic' },
   { sitting: 'S396', slug: 'prune-test-overlaps', lane: 'fix' },
 ]
-const waits = (entry: number, sitting: string, lane: string, after: string[], reason = '') => ({ entry, sitting, slug: sitting.toLowerCase(), lane, reason, after, next: 'machine', mode: 'autopilot', stop: null })
+const waits = (entry: number, sitting: string, lane: string, after: string[], reason = '') => ({ entry, sitting, slug: sitting.toLowerCase(), lane, reason, after, next: 'machine', mode: 'autopilot', stop: null, first: false })
 /**
  * The queue card's rows for these runs, entries and unqueued briefs, as a poll
  * builds them: each `after` is the brief's `After:` line on main.
@@ -877,6 +877,24 @@ test('the queue draws as a tree: each entry under what it needs, and one that ne
     'S407 a free slot',
   ])
   expect(treeOf(RUNNING, queued).map(r => r.kind)).toEqual(['run', 'after', 'after', 'after', 'free', 'after', 'free'])
+})
+
+test('a first entry leads the roots and its siblings whatever its number, marked, and its waiters stay under it', async ($, on) => {
+  const queued = [
+    waits(3, 'S9001', '', [], 'a free slot'),
+    waits(4, 'S9002', '', ['S9001']),
+    { ...waits(5, 'S9003', '', ['S9001']), first: true },
+    { ...waits(9, 'S9004', '', [], 'a free slot'), first: true },
+    waits(8, 'S9005', '', ['S9004']),
+    { ...waits(12, 'S9006', '', [], 'a free slot'), first: true },
+  ]
+  expect(drawn(treeOf([], queued))).toEqual(['S9004 a free slot', '└─S9005', 'S9006 a free slot', 'S9001 a free slot', '├─S9003', '└─S9002'])
+  expect(treeOf([], queued).filter(r => r.isFirst).map(r => r.sitting)).toEqual(['S9004', 'S9006', 'S9003'])
+  // A record with no `first` field goes by entry number alone.
+  const plain = queued.map(({ first: _, ...q }) => q as Waiting)
+  expect(drawn(treeOf([], plain))).toEqual(['S9001 a free slot', '├─S9002', '└─S9003', 'S9004 a free slot', '└─S9005', 'S9006 a free slot'])
+  const { ui } = await mountBoard($, on, { ...buildBoard({ dispatcher: 1, running: [], queued: [], finished: [] }, new Set([1]), NOW), tree: treeOf([], queued) })
+  expect((await ui.findAll({ type: 'Text' })).filter(t => t.text === ' first')).toHaveLength(3)
 })
 
 test('an entry with no After line hangs under no run, even one whose lane matches', async () => {
@@ -1919,6 +1937,26 @@ test('the timeline projects a queued entry after the sitting it waits on, whatev
   expect(barsOf(b, 1)).toEqual(['S692 running -30..34 live to 0', 'S702 queued 34..98', 'S701 queued 98..162'])
   expect(barsOf(b, 2)).toEqual(['S683 live -300..-180'])
   expect(b.timeline.held.count).toBe(0)
+})
+
+test('a first entry with the highest number takes the earliest projected bar, and a status with no first field goes by number', () => {
+  const barsWith = (first: object): string[] => {
+    const raw = parseStatus(
+      JSON.stringify({
+        dispatcher: 1,
+        running: [{ entry: 1, brief: `${BRIEFS}s9000-run.md`, lane: '1', pid: 11, started: iso(NOW - 30 * MIN), session_cost: 5, slot: 1, slot_taken: iso(NOW - 30 * MIN), slot_released: null }],
+        queued: [
+          { entry: 2, brief: `${BRIEFS}s9001-a.md`, lane: '', reason: 'a free slot', cause: null },
+          { entry: 3, brief: `${BRIEFS}s9002-b.md`, lane: '', reason: 'a free slot', cause: null, ...first },
+        ],
+        finished: [],
+      }),
+    )
+    if (raw === null) throw new Error('status did not parse')
+    return barsOf(buildBoard(raw, new Set([11]), NOW, { recent: endedOf(PROPOSED_RECENT), utcOffset: '-0500' }), 1)
+  }
+  expect(barsWith({ first: true })).toEqual(['S9000 running -30..34 live to 0', 'S9002 queued 34..98', 'S9001 queued 98..162'])
+  expect(barsWith({})).toEqual(['S9000 running -30..34 live to 0', 'S9001 queued 34..98', 'S9002 queued 98..162'])
 })
 
 test('a run reads its slot from its record, else its stamped slot line, else the lowest slot free over its span', () => {

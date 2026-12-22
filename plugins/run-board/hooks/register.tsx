@@ -1491,6 +1491,7 @@ export const register: Register = on => {
                     </Text>
                     <Text bold color={mine ? mineColor : r.kind === 'block' ? F.yellow : F.text}>{r.sitting}</Text>
                     {r.slug !== '' && <Text color={r.kind === 'block' ? F.yellow : F.subtext0}> {r.slug}</Text>}
+                    {r.isFirst && <Text color={F.lavender}> first</Text>}
                     {(b.splits[r.sitting] ?? 0) > 0 && <Text color={F.overlay0}>{` split ×${b.splits[r.sitting] ?? 0}`}</Text>}
                   </Text>,
                   r.kind === 'run' ? (

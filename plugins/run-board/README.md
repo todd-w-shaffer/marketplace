@@ -163,14 +163,16 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   it waits on that sits deepest in the tree, on a solid blue joint (`└─`). An entry waits on the sittings on its
   brief's `After:` line and, when the dispatcher queued it with `--after`, the run its `after` cause names as
   `waits_on`, each once. A node is a queued entry,
-  or a brief on `origin/main` in `docs/briefs/` that no run holds and the queue does not list; among siblings the
-  unqueued briefs follow the entries, by sitting. A row's note names only
+  or a brief on `origin/main` in `docs/briefs/` that no run holds and the queue does not list; roots
+  and siblings go in the order the dispatcher starts them, each entry queued `first` and then the rest, both by
+  entry number, and a `first` one reads `first` after its name; the unqueued briefs follow the entries, by
+  sitting. A row's note names only
   the waits the tree does not draw: each running, queued, unqueued or held sitting it waits on other than its
   parent (`after S396`), so a row with no other wait has no note. An entry that needs nothing in the tree is a root of
   its own under the dispatcher's reason (`a free slot`). An unqueued brief draws a text `◇` on a grey joint, and
   its note ends in `not queued`, or `needs a decision pass` for a brief with no Mode line or whose facts
   have never been read: `└─◇ S396 board-yours  after S394 · not queued`. One that needs nothing in the tree is a root after the
-  free roots, by sitting. Nodes in a ring of `After:` lines draw under the ring's first in queue
+  free roots, by sitting. Nodes in a ring of `After:` lines draw under the ring's first in that
   order, which stands where it would with no wait, in the queue and in a block alike. One held only because a running run touches the same
   paths hangs under that run on a dashed yellow joint (`└┄`): the hold lifts when that run lands, and orders
   nothing after. When the board does not show that run running, the entry is a root that reads `held · S518`
@@ -203,8 +205,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `held`, over a window from 8h before now to 6h after, under even-hour labels (`2p`, `12a`) and with a peach
   now-line. It draws in braille, 2 dots a cell. A bar is `⣿` cells in its colour with its last dot column blank:
   green for a run that went live, red for one that stopped, and the run in flight green to now and peach to its
-  start plus RECENT's median. Queued entries (blue) and unqueued `**Mode: autopilot.**` briefs (mauve) follow as projected bars:
-  each takes the slot where it can start soonest, no earlier than the projected end of each sitting it waits on.
+  start plus RECENT's median. Queued entries (blue) and unqueued `**Mode: autopilot.**` briefs (mauve) follow as projected bars, the
+  entries in the queue's order: each takes the slot where it can start soonest, no earlier than the projected end of each sitting it waits on.
   Idle slot time is a faint `⣀` track. A sitting's last two digits sit inside its bar, mantle on the bar's colour, where
   it fits, else beside it, else on a row under the lane, and an ended run's digits stay left of the now-line; a bar clipped at the window start reads `◂ 77`. A run's slot comes from status.json's
   `slot`, `slot_taken` and `slot_released`, else from each of its record's `launch_spans`, so a run the finished

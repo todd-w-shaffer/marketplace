@@ -1,6 +1,6 @@
 import type { BarTone, Block, Deck, Run, SittingState, Timeline, TimelineBar } from '../types'
 import type { Ending, RawStatus, RecordRead, RunRecord, SlotSpan } from './board'
-import { afterSittings } from './queue-model'
+import { afterSittings, byStart } from './queue-model'
 import { baseName, sittingOf } from './run-name'
 import { elapsed, finishedAt, HOUR_MS, hour12, hoursMinutes, lineTimes, MINUTE_MS, offsetMinutes, TOTALS } from './times'
 
@@ -234,7 +234,7 @@ export function timelineOf(input: {
     // An entry held off a run's paths starts no earlier than that run's end: the run is one of its waits.
     const pending: Pending[] = [
       ...[...raw.queued]
-        .sort((a, b) => a.entry - b.entry)
+        .sort(byStart)
         .map(q => sittingOf(q.brief).sitting)
         .flatMap(sitting => {
           const k = sittings[sitting]
@@ -268,7 +268,7 @@ export function timelineOf(input: {
       free.set(best.slot, end)
       ends.set(n.sitting, end)
     }
-    // Queue order, then each deck brief, except that a wait projects before what waits on it.
+    // Start order, then each deck brief, except that a wait projects before what waits on it.
     for (const n of pending) project(n)
   }
 

@@ -27,6 +27,10 @@ export const sittingNumber =(sitting: string): number => {
   return m ? Number(m[1]) : Number.POSITIVE_INFINITY
 }
 
+/** The order the dispatcher starts queued entries in: each `first` entry, then the rest, both by entry number. The queue card and the timeline sort by it; a block's holds go by sitting. */
+export const byStart = (a: { entry: number; first?: boolean }, b: { entry: number; first?: boolean }): number =>
+  Number(b.first ?? false) - Number(a.first ?? false) || a.entry - b.entry
+
 /** The sittings an `After:` line names, such as `S390, S393`, in capitals. */
 export const afterSittings = (after: string): string[] => [...after.matchAll(/\bs(\d+)\b/gi)].map(m => `S${m[1] ?? ''}`)
 
@@ -183,8 +187,8 @@ export function queueModel(input: QueueInput): {
     const state: SittingState['state'] = root !== null ? 'held' : stuck.has(s) ? 'stuck' : queued.has(s) ? 'waiting' : 'unqueued'
     sittings[s] = { state, root: state === 'stuck' ? s : root, ...waitsOfSitting(s) }
   }
-  const entryOf = (s: string): number => queued.get(s)?.entry ?? Number.MAX_SAFE_INTEGER
-  const order = [...candidates].sort((a, b) => entryOf(a) - entryOf(b) || sittingNumber(a) - sittingNumber(b) || a.localeCompare(b))
+  const placeOf = (s: string): { entry: number; first?: boolean } => queued.get(s) ?? { entry: Number.MAX_SAFE_INTEGER }
+  const order = [...candidates].sort((a, b) => byStart(placeOf(a), placeOf(b)) || sittingNumber(a) - sittingNumber(b) || a.localeCompare(b))
   for (const [s, parent] of parentsOf(sittings, order, afterOf)) if (sittings[s] !== undefined) sittings[s].parent = parent
   return { sittings, stuck, queued, slugOf, afterOf }
 }

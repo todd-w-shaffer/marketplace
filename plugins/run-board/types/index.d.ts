@@ -70,6 +70,8 @@ export type Waiting = {
   mode: string
   /** The kind a stopped node stopped with, or null on any other entry. */
   stop: string | null
+  /** Whether the dispatcher starts the entry ahead of each one that is not `first`; false when the record has no such field. */
+  first: boolean
 }
 
 export type Done = {
@@ -208,6 +210,8 @@ export type TreeRow = {
   note: string
   /** Who moves the row next, as the dispatcher writes it: the entry's `next`, a block's node's, or `machine` for a run, a block with no node and a brief nothing queues. */
   next: string
+  /** Whether the row is an entry the dispatcher starts ahead of the rest, which draws the `first` mark; false on a block's rows, which cannot start. */
+  isFirst: boolean
   /** Whether the row is Todd's: its `next` is not `machine`, or nothing queues its brief. */
   isTodds: boolean
 }

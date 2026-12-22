@@ -24,6 +24,10 @@ _Avoid_: blocked (used for the root, not what it holds)
 Queued and free to launch once its waits clear, including when the dispatcher holds it off a running run that touches the same paths.
 _Avoid_: held (for a paths hold)
 
+**Start order**:
+The order the dispatcher starts queued entries in: each one queued `first`, then the rest, both by entry number.
+_Avoid_: queue order
+
 **Unqueued**:
 The sitting's brief is on main and nothing queues it; it is Todd's to queue.
 
@@ -37,7 +41,7 @@ Every sitting a sitting launches after: those on its brief's `After:` line, the 
 The one sitting a sitting hangs under: of those it waits on in its own tree, the one that sits deepest, which is the one to ship last. Each block is a tree of its own, under its root; everything else is in the queue's tree. A sitting at the top of a tree has none.
 
 **Ring**:
-Sittings that wait on each other in a circle, so none can launch. The first of them in queue order draws on top and the rest hang under it.
+Sittings that wait on each other in a circle, so none can launch. The first of them in start order draws on top and the rest hang under it.
 
 ## Names
 
