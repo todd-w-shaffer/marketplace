@@ -76,5 +76,5 @@ A plugin in its own repo: list it by URL instead:
 }
 ```
 
-Run `claude plugin validate .` and `claude plugin validate plugins/<name>` before committing.
+Run `claude plugin validate --strict .` and `claude plugin validate --strict plugins/<name>` before committing.
 Add a row to the "Available Plugins" table in `README.md`.

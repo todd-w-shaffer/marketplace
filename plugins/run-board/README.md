@@ -338,6 +338,6 @@ claude plugin install run-board@todd-w-shaffer
 ## Develop
 
 ```bash
-claude plugin validate plugins/run-board
+claude plugin validate --strict plugins/run-board
 claude plugin test plugins/run-board
 ```
