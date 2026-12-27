@@ -67,72 +67,43 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 - **The architecture loop.** While `scripts/archloop.sh` holds its lock, a card and the hint line show the loop's stage,
   `◐ loop review p1 14m`, and a fix run that is one of the loop's landings is tagged
   `(loop)`. The loop's spend counts toward the cost in flight.
-- **The build loop.** One card for the newest run of `scripts/pageloop.sh`, which builds a page slice by slice, a
-  sitting per round. It stays after the loop ends, and puts nothing on the hint line. Its header reads the loop's
-  clock and its cost, `1h32m · $34.64`. A live loop is in one of two phases:
-  - **Building**: the sitting's bar and its newest action draw at the top of the loop's card, under the header, through
-    the one function that draws a run's rows; its own card keeps its header line alone, tagged `(build loop)`. A
-    sitting whose record is newer than the board, or whose launcher is gone, draws that line there instead. A sitting
-    with no record has no phases, so the loop's card draws nothing for it and its own card stays whole.
-  - **Between sittings**: big numerals. A check shows its tests done, how many fail, the minutes left at its own pace, a
-    tall bar and the last test to end; a plan or review shows its minutes and its newest tool call.
-    Each of these lines has a timer once it has stood 30 seconds. The loop counts as one in the header's running.
-
-  Loud colour marks only what needs you: a loop that stopped or is gone draws a red border. Building, between sittings
-  and a hung check draw the quiet grey border. A hung check is routine and asks nothing of you: it draws as
-  between sittings, its line in plain words, `waiting for #step-code to be visible · 4 timers hold the page`.
-
-  Then stand the whole page and the slice's rounds:
+- **The build loop.** One card for the newest run of `scripts/pageloop.sh`, which builds a page slice by slice, or fixes
+  a list of faults, one piece at a time. It stays after the loop ends, puts nothing on the hint line, and counts as one
+  in the header's running while it is live.
 
   ```
-  slice 1 of 5                                     30 of 200 checks · 15%
-  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⣀⣀⣀ ⣀⣀⣀⣀⣀ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ ⣀
-  ahead  labels 12 · search 60 · basket 88 · till
+  ◐ page loop Shelf               9h57m · $83.10
 
-  shelf                                             nothing waits on you
-  checks    ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣀⣀⣀⣀⣀⣀⣀⣀⣀  30 of 40 closed  10 left
-  findings  ⣿⣿⣀                                   2 of 3 fixed      1 left
+  clicks  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣀⣀⣀⣀⣀  51 of 62
 
-       round                             closed  found  fixed   time  cost
-    1  oak planks                             1     +2      ·  1h20m   $25
-    2  brass hooks                           29     +1      2  1h54m   $36
-  ▸ 3  planning                               ·      ·      ·     6m    $1
-     └─● plan 6m   ○ build ~1h10m   ○ check ~4m   ○ review ~15m
+     piece                 clicks  time     cost
+  4  What a drawer holds        5 2h46m   $26.64
+  5  Lift a plank               8 1h27m   $12.54
+  ▸6 Between two planks       6/6 1h35m checking
+  ▸7 Hook rows                2/5   26m building
+  ○  the last review
+
+  nothing waits on you
   ```
 
-  Each block of the page's bar is a slice, as wide as its checks. A slice that only runs the others' checks again has no
-  number. Slices the loop was not launched with read `after this launch`. A list that wraps splits into even lines.
+  The header reads the run's clock and what its sessions cost, with a `+` when one's cost could not be read. The bar counts the items that are live, those that pass or are fixed in
+  a piece that landed, against all of them, those aside included, so a run with anything aside, or with a fault nobody
+  saw, never reads as full. The label is `clicks` for a slice and `faults` for a list. A run of several slices draws the
+  slice in work alone.
 
-  The slice's two lines say where it stands, one cell a check or a finding on both, shrunk together when the longer
-  would not fit. The checks' total is the first failing count the slice ever had, so the line keeps its length and
-  fills. Findings, the faults a review names that the check does not test, have no total: each review adds to them, so
-  that line grows, and `↑` marks it when the newest review found more than it fixed. Each round's row says what that
-  round did, under its brief's name: the checks it closed, and the findings its review found and fixed, blank when
-  the review could not be read. A relaunch opens on a `before round 1` row: what earlier launches closed, and the
-  review it ran before its first plan. The counts move only when a round ends.
-  The joint row holds the round in flight: stages done with their time, the live one with its own clock,
-  `build S9102 1h15m`, red past its guess, and those to come with a guess after a `~`: the median of earlier rounds,
-  the last round's time for a check, since a check slows as rows pass, or nothing with no earlier round. Where the row
-  has no room it drops the guesses but the next one, then the done stages' times, then the last guess, then the done
-  stages, never the live clock. Two or more stages done before the round's plan, re-checks and the opening review,
-  fold into one, `● prep 25m`. A check, plan or review whose
-  log has been silent for 5 minutes reads `quiet 6m`. Only a check log whose last line says a wait `stays open` is
-  hung: the live step reads `check hung 12m`, the one place the card says it, its clock red past the last check's time
-  as any stage's past its guess. The numerals' line says what it waits on in plain words, and the probe's own line
-  follows the stages, dim. A line the board cannot read in plain words shows once, as written. A question the loop parked that blocks shows whole in red and counts in the header's
-  yours; one whose `item` is empty blocks nothing, and those draw nothing until there are more than three, then one
-  yellow line, `◇ 4 more block nothing  dispatch.sh mine lists them`. An answered question leaves both counts and
-  draws one dim line, `✓ answered: <its first words>`, under those that wait; a folded card draws none. While the round's build step is open, the
-  loop's cost and the round's add the running sitting's spend, the figure its own card shows; once the loop logs the
-  build's end (`autopilot: … exited`, or `waited:` for a build it waited on), its own line counts the build and the
-  run's spend is no longer added. The exit line's figure counts this launch's sessions, so the total can move a little
-  when the build exits. A loop that ended shows `finished` or `stopped` with its reason, and one whose
-  process died shows `gone` with the last line it logged. Past five rounds the oldest fold into one row, and under 60
-  cells one bar takes the place of the steps.
+  A row's last column is the cost of a piece that landed, with a `+` when a session's cost could not be read, and the
+  state of any other. What the loop has in hand is blue. A piece that went aside is yellow, and so are the clicks of one
+  that landed with items left. A piece's time runs from its first build to its landing, so two that overlap can add up to
+  more than the run's clock, and a night when the loop was stopped counts. Past ten pieces the oldest that landed fold
+  into one row with their sums.
+
+  A loop that stopped, or whose process is gone, draws a red border and says why under its pieces. One that ended reads
+  `finished 30m ago`, and each says how many things wait on you. A run that maps reads `cutting the pieces`. A
+  `pieces.json` that does not parse leaves the header, and a piece state the board does not know draws its own word.
 - **Header.** The pane opens on a card in the design language of coolant's thermo dashboard: `autopilot`,
   the dispatcher's state and the local time (`date +%z` gives the offset, since the engine gives a mod no
   time zone), then three figures drawn as 3-by-7 dot numerals in braille, running, queued (less the stopped nodes) and yours (the queued
-  records whose `next` is `you`, and the build loop's parked questions that block, in red), each in its section's colour and grey at zero. Each figure sits right-aligned over a thin dim rule as wide
+  records whose `next` is `you`, in red), each in its section's colour and grey at zero. Each figure sits right-aligned over a thin dim rule as wide
   as the tile, with its label under the rule in plain lowercase grey (other surfaces than the terminal draw the label at
   caption size). The cost in flight stays on the hint line. One line under the figures is a spend sparkline: a bar
   per local day for the last 14 days, `▁` to `█`, today's peach, a day with spend grey and an empty day faint, then
@@ -310,9 +281,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
 - **Folding.** The headers of blocked, epics, queued, timeline, recent, failing and the build loop are Buttons on `b`, `e`, `q`, `t`,
   `r`, `f` and `l` (with the pane focused). The epics, the timeline, failing and the build loop start open and never fold themselves; folded, epics
   keeps `design system 1/3 · nav 0/7`, failing its first row's name and count, `attic-ceiling x 27`, and the queue `3 waiting · 2 not queued · holds 8`. The folded build loop keeps
-  its header, its summary after the slice (`16 left · round 3 · build S9102`, cut from its tail before the clock and
-  the cost), the sitting's rows, and what waits on you: its questions. A hung check's summary ends `check hung`. A folded card keeps a one-line summary. The loop's `left` adds the slice's checks and open findings while either is left; once both are done, or while the
-  findings cannot be read, it says the checks closed instead, `40 of 40 checks`. A fold set by hand is kept in `$.store` across sessions;
+  its header with the count, `Shelf · 51 of 62`, cut from its tail before the clock and the cost. A folded card keeps a one-line summary. A fold set by hand is kept in `$.store` across sessions;
   otherwise recent folds itself while BLOCKED shows.
 - **Colours.** The pane paints in Catppuccin Macchiato, from the `F` table in `hooks/register.tsx`: the pane
   on base, each section in a card on mantle (the timeline, the lanes, the epics, the queue, recent, failing), green done, peach in flight, surface grey to come and unqueued, lavender headings,
@@ -352,16 +321,11 @@ exits, so the stage in flight is the newest session log or landing output: `p1/r
 `review p1`, `p1/verify-01.log` as `verify 01`, `p1/plan-01.log` as `plan 01`, `p1/plan-01.autopilot` as
 `landing 01`. It never reads a session log, which can pass the 4 MiB read cap.
 
-For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, `answered.json`
-(the answers no landed sitting has settled, matched on slice and question, since one can be newer than the parked file), each run
-directory's `progress`, and the newest real run's `findings-<slice>.json`, each `review-<n>.json` with the
-`findings-<n>.json` it was given, highest `parked-<n>.json`, file times, the
-live check's test lines and last line, and the live plan's or review's log, read as a running run's is, through a reader
-of its own: the whole log once, then only what it gained. The slices a launch was given come from its process's command line. A run that closed no round and is not live, such as a dry run, is skipped. The page's
-slices are `BUILD_SLICES` in `<main>/scripts/lib/your-page-clicks.mjs`, and their checks the titles
-`your-page-titles.mjs` gives the rows of `<main>/docs/your-page-clicks.md`, read with `node` once per mtimes. A file that is
-missing costs its own part of the card, and a line still being written waits for the next poll. The header of
-`scripts/pageloop.sh` states each file and line.
+For the build loop it reads the folder `shootsfilm-pageloop` beside `archloop_log_dir`: `.lock/pid`, and of the run
+directory written last, `pieces.json`, the card's one source, and `costs`, a line for each session. A relaunch goes on in
+the directory of the run it finishes, so the newest name can be another run. A dry run that is over is skipped, and so is
+a run with no `pieces.json`. The header of `scripts/lib/build-pieces.mjs` states the
+file.
 
 ## Install
 

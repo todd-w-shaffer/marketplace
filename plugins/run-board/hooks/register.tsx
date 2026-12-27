@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BlockKind, Board, BriefCost, BuildLoop, BuildSlice, Checks, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
+import type { BlockKind, Board, BriefCost, BuildLoop, Checks, Ended, EpicCell, EpicRow, EpicState, FoldCard, Folds, Loop, Phase, PhaseSplit, Run, StripCell } from '../types'
 import {
   clipLabel,
   countUp,
@@ -34,7 +34,6 @@ import {
   ledgerSpends,
   phaseGlyphs,
   barLabels,
-  loopHeld,
   phaseLine,
   segmentWidth,
   shortDollars,
@@ -57,7 +56,7 @@ import {
   yoursOf,
   waitingOf,
 } from './board'
-import { buildLoopDir, buildLoopOf, buildLoopRows, buildSliceOf, findingCounts, hungLine, launchSlices, liveStepOf, newestParked, pageSlices, parkedQuestions, reviewCount } from './build-loop'
+import { buildLoopDir, buildLoopOf, buildLoopRows, isDryRun } from './build-loop'
 import type { LoopRow, LoopSpan, LoopTone } from './build-loop'
 import { briefStore } from './brief-store'
 import type { BriefPort, BriefsRead } from './brief-store'
@@ -90,7 +89,6 @@ const F = {
   surface0: '#363a4f',
   teal: '#8bd5ca',
   pink: '#f5bde6',
-  sapphire: '#7dc4e4',
   base: '#24273a',
   mantle: '#1e2030',
   lavender: '#b7bdf8',
@@ -112,8 +110,8 @@ const CARD = {
   paddingX: 1,
 } as const
 
-// Each tone of the build loop's card and the failing card. On the loop's, peach is a build, as it is on a run's card, sapphire
-// the loop's own work, and blue its findings; on the failing card peach is what failed and yellow a flaky count or a slow test's time now.
+// Each tone of the build loop's card and the failing card. On the loop's, blue is
+// what it has in hand; on the failing card peach is what failed and yellow a flaky count or a slow test's time now.
 const LOOP_COLOR: Record<LoopTone, string> = {
   head: F.lavender,
   text: F.text,
@@ -121,19 +119,12 @@ const LOOP_COLOR: Record<LoopTone, string> = {
   dim: F.overlay0,
   faint: F.overlay2,
   line: F.surface2,
-  mark: F.mauve,
   closed: F.green,
-  find: F.blue,
-  inside: F.mantle,
+  work: F.blue,
   live: F.peach,
-  late: F.red,
   warn: F.yellow,
   stop: F.red,
-  yours: F.red,
-  between: F.sapphire,
 }
-// The ground behind the words that sit on one: a step's green.
-const LOOP_GROUND: Partial<Record<LoopTone, string>> = { inside: F.green }
 
 // Each lane's colour, on its card's pill.
 const LANE_COLOR: Record<string, string> = { epic: F.pink, fix: F.teal }
@@ -195,8 +186,6 @@ const POLL_MS = 5000
 // The least time between two health reads. A read costs about a third of a
 // second of CPU in each open session, and a jam lasts for minutes.
 const HEALTH_GAP_MS = 30_000
-// How much of a check's log one read takes, which holds its last line.
-const CHECK_TAIL_BYTES = 4096
 // scripts/dispatch.sh's default LOG_DIR, under $HOME, where the board finds
 // status.json. The main checkout and the archloop's log directory come from
 // its `sources`. The main checkout's `origin/main` holds the briefs; every
@@ -205,7 +194,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-28' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-29' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -259,95 +248,29 @@ async function readLoop($: EngineInterface, dir: string): Promise<Loop | null> {
   return buildLoop(name, files, progress, await $.clock.now())
 }
 
-// The page's slices, under the mtimes of the files they are read from.
-const sliceCache = new Map<string, { key: string; value: BuildSlice[] }>()
-const sliceReads = new Map<string, Promise<BuildSlice[] | null>>()
-// BUILD_SLICES in order, each with the checks its click rows make. Counts that cannot be read leave the names.
-const SLICES_SCRIPT = `
-const [lib, list] = process.argv.slice(1)
-const { BUILD_SLICES, parseClicks } = await import(lib + '/your-page-clicks.mjs')
-let count = () => null
-try {
-  const { readFileSync } = await import('node:fs')
-  const { rowTitlesOf } = await import(lib + '/your-page-titles.mjs')
-  const rows = parseClicks(readFileSync(list, 'utf8'))
-  count = name => rowTitlesOf(rows.filter(r => r.slice === name)).length
-} catch {}
-console.log(JSON.stringify(BUILD_SLICES.map(name => ({ name, count: count(name) }))))`
-
-/** The page's slices from the main checkout, or null when they could not be read. */
-async function readPage($: EngineInterface, ls: Listings, main: string): Promise<BuildSlice[] | null> {
-  const lib = `${main}/scripts/lib`
-  const owners = await Promise.all([mtimeOf(ls, lib, 'your-page-clicks.mjs'), mtimeOf(ls, lib, 'your-page-titles.mjs'), mtimeOf(ls, `${main}/docs`, 'your-page-clicks.md')])
-  if (owners[0] === null) return null
-  return cachedRead(sliceCache, sliceReads, main, JSON.stringify([main, ...owners]), async () => {
-    const r = await $.process.run(['node', '--input-type=module', '-e', SLICES_SCRIPT, lib, `${main}/docs/your-page-clicks.md`], { cwd: main, timeoutMs: 10000 })
-    return r.exitCode === 0 ? pageSlices(r.stdout) : null
-  })
-}
-
 /**
- * The build loop's newest run, live or ended, or null with none. A run that
- * closed no round and is not live, such as a dry run, gives way to the one
- * before it. A file that could not be read costs its own part of the card.
+ * The build loop's run that was last at work, live or ended, or null with none.
+ * A relaunch goes on in the folder of the run it finishes, so the folder's mtime
+ * says which run that is: the loop renames `pieces.json` into it at each step.
+ * A dry run that is not live gives way to the one before it, and so does a run
+ * with no `pieces.json`.
  */
-async function readBuildLoop($: EngineInterface, ls: Listings, sources: Sources): Promise<BuildLoop | null> {
+async function readBuildLoop($: EngineInterface, sources: Sources): Promise<BuildLoop | null> {
   const dir = buildLoopDir(sources.archloopLogDir)
-  const names = loopRunDirs((await $.fs.list(dir).catch(() => [])).filter(e => e.kind === 'dir').map(e => e.name))
-  if (names.length === 0) {
-    stepLogs.keep(new Set())
-    return null
-  }
+  const dirs = (await $.fs.list(dir).catch(() => [])).filter(e => e.kind === 'dir')
+  const mtimes = new Map(dirs.map(e => [e.name, e.mtimeMs]))
+  const names = loopRunDirs(dirs.map(e => e.name)).sort((a, b) => (mtimes.get(b) ?? 0) - (mtimes.get(a) ?? 0))
   const pid = Number((await $.fs.read(`${dir}/.lock/pid`).catch(() => '')).trim())
   const isLocked = Number.isInteger(pid) && pid > 0 && (await alivePids($, [pid]).catch(() => new Set<number>())).has(pid)
-  const texts = await Promise.all(names.map(name => $.fs.read(`${dir}/${name}/progress`).catch(() => '')))
-  const page = await readPage($, ls, sources.main)
-  const output = (argv: string[]): Promise<string | null> =>
-    $.process.run(argv, { timeoutMs: 5000 }).then(r => (r.exitCode === 0 ? r.stdout : null)).catch(() => null)
-  const launch = !isLocked || page === null ? null : launchSlices((await output(['ps', '-o', 'command=', '-p', String(pid)])) ?? '', page)
-  const now = await $.clock.now()
   for (const [i, name] of names.entries()) {
-    const progress = texts[i] ?? ''
-    const isLive = isLocked && i === 0
-    const input = { name, progress, earlier: texts.slice(i + 1).reverse(), isLive, now, page, launch: isLive ? launch : null, checkLog: null, tool: null, findings: null, reviews: {}, questions: null, idle: null, answered: [], logs: {}, hung: null }
-    if (buildLoopOf(input) === null) continue
     const run = `${dir}/${name}`
-    const files = await ls(run)
-    const parked = newestParked([...files.keys()])
-    const checkLog = [...files].filter(([n]) => /^check-.+\.log$/.test(n)).sort((a, b) => b[1] - a[1])[0]?.[0]
-    const step = isLive ? liveStepOf(progress) : null
-    const isCheck = step?.kind === 'check' && checkLog?.startsWith(`check-${step.name}-`) === true
-    const stepLog = step?.kind === 'plan' || step?.kind === 'review' ? `${run}/${step.name}.log` : null
-    stepLogs.keep(new Set(stepLog === null ? [] : [stepLog]))
-    // Each review with the findings the loop handed it; one that could not be read is left out.
-    const reviewed = Promise.all(
-      [...files.keys()].flatMap(f => /^review-(\d+)\.json$/.exec(f)?.[1] ?? []).map(async n => {
-        const [said, given] = await Promise.all([$.fs.read(`${run}/review-${n}.json`), $.fs.read(`${run}/findings-${n}.json`)]).catch(() => [null, null])
-        const count = said === null || given === null ? null : reviewCount(said, given)
-        return count === null ? [] : [[`review-${n}`, count] as const]
-      }),
-    ).then(pairs => Object.fromEntries(pairs.flat()))
-    const [findings, reviews, asked, tail, tests, tool] = await Promise.all([
-      $.fs.read(`${run}/findings-${buildSliceOf(progress)}.json`).then(findingCounts).catch(() => null),
-      reviewed,
-      // A run with no parked file yet has parked nothing.
-      parked === null
-        ? { questions: [], idle: 0, answered: [] }
-        : // The answers first: a settle takes a question from the parked file and then its answer from the list, so the
-          // other order can read the question with no answer.
-          $.fs
-            .read(`${dir}/answered.json`)
-            .catch(() => '')
-            .then(async answers => parkedQuestions(await $.fs.read(`${run}/${parked}`), answers))
-            .catch(() => null),
-      isCheck ? output(['tail', '-c', String(CHECK_TAIL_BYTES), `${run}/${checkLog}`]) : null,
-      isCheck ? output(['grep', '-E', '^Running [0-9]+ test|^ .* › ', `${run}/${checkLog}`]) : null,
-      // A log that could not be read draws no action.
-      stepLog === null ? null : stepLogs.read(filePort($), stepLog, stepLog).then(read => read?.action ?? null),
-    ])
-    return buildLoopOf({ ...input, ...asked, findings, reviews, logs: Object.fromEntries(files), hung: tail === null ? null : hungLine(tail), checkLog: tests, tool })
+    if (!(await $.fs.list(run).catch(() => [])).some(e => e.name === 'pieces.json')) continue
+    const isLive = isLocked && i === 0
+    // A file that is there and does not read costs its own part of the card.
+    const pieces = await $.fs.read(`${run}/pieces.json`).catch(() => '')
+    if (!isLive && isDryRun(pieces)) continue
+    return buildLoopOf({ name, pieces, costs: await $.fs.read(`${run}/costs`).catch(() => ''), isLive, now: await $.clock.now() })
   }
-  stepLogs.keep(new Set())
   return null
 }
 
@@ -361,9 +284,6 @@ const filePort = ($: EngineInterface): FilePort => ({
 // afresh, and its pid is new.
 const runningLogs = growingFile(emptyRunLog(), runLogAfter)
 
-// The build loop's live plan or review log, by path: a reader of its own, so
-// each reader's `keep` forgets only its own logs.
-const stepLogs = growingFile(emptyRunLog(), runLogAfter)
 
 // token-ledger's record of what each /commit and /ship cost, under $HOME.
 const LEDGER = '.claude/token-ledger.jsonl'
@@ -791,7 +711,7 @@ async function poll($: EngineInterface): Promise<void> {
   }))
   const [loop, buildLoop, briefsDone, runsDone, logReads, logFiles] = await Promise.all([
     readLoop($, sources.archloopLogDir).catch(() => null),
-    readBuildLoop($, ls, sources).catch(() => null),
+    readBuildLoop($, sources).catch(() => null),
     briefsRead,
     runsRead,
     logsRead,
@@ -1025,10 +945,9 @@ export const register: Register = on => {
     // Runs that are not running whose record the board cannot read draw no row, so one line names them.
     const newerLine = b.newer.length === 0 ? null : <Text color={F.yellow}>{`${b.newer.join(', ')}: ${RECORD_NEWER}`}</Text>
 
-    // A question the build loop parked waits on Todd as a node marked `you` does; `questions` holds no answered one.
-    const yours = yoursOf(b) + (b.buildLoop?.questions?.length ?? 0)
-    // A live build loop with no sitting of its own in flight is at work itself, so it counts as one run.
-    const busy = b.running.length + (b.buildLoop?.state === 'running' && !b.running.some(r => r.sitting === b.buildLoop?.live?.sitting) ? 1 : 0)
+    const yours = yoursOf(b)
+    // A live build loop runs no sitting, so it counts as one run.
+    const busy = b.running.length + (b.buildLoop?.state === 'running' ? 1 : 0)
     // The header's three figures as dot numerals, each in the colour its
     // section uses below; a zero fades to the to-come grey.
     const tiles: { value: string; label: string; color: string; isZero: boolean }[] = [
@@ -1263,7 +1182,7 @@ export const register: Register = on => {
     // The build loop's card's border: red for a loop that stopped or is gone, else the quiet grey.
     const loopBorder = (l: BuildLoop): string => (l.state === 'stopped' || l.state === 'gone' ? F.red : F.surface2)
     const loopSpan = (s: LoopSpan) => (
-      <Text color={LOOP_COLOR[s.tone]} backgroundColor={LOOP_GROUND[s.tone]} bold={s.bold === true}>
+      <Text color={LOOP_COLOR[s.tone]} bold={s.bold === true}>
         {s.text}
       </Text>
     )
@@ -1281,15 +1200,12 @@ export const register: Register = on => {
           </Box>
         </Box>
       )
-    // The build loop's card: its header, a Button on `l` that folds it, then
-    // the rows of the sitting it holds, opened or folded, then its own rows.
-    const held = loopHeld(b)
+    // The build loop's card: its header, a Button on `l` that folds it, then its rows.
     const buildLoopCard = (l: BuildLoop) => {
-      const [head, ...rest] = buildLoopRows(l, b.checkedAt, e.props.bodyColumns - 4, folded('loop') ? foldSummary('loop', b) : null)
+      const [head, ...rest] = buildLoopRows(l, b.checkedAt, e.props.bodyColumns - 4, folded('loop'))
       return (
         <Box {...CARD} borderColor={loopBorder(l)}>
           {head !== undefined && foldButton('loop', loopRow(head))}
-          {held !== null && runBody(held, segmentWidth(e.props.bodyColumns - 4, held.phases.length), b.checkedAt)}
           {rest.map(loopRow)}
         </Box>
       )
@@ -1446,7 +1362,6 @@ export const register: Register = on => {
                     <Text bold color={F.text}>{r.sitting}</Text>
                     <Text color={F.subtext0}> {r.slug}</Text>
                     {isLoopLanding(b, r) && <Text color={F.overlay2}> (loop landing)</Text>}
-                    {b.buildLoop?.state === 'running' && b.buildLoop.live?.sitting === r.sitting && <Text color={F.overlay2}> (build loop)</Text>}
                   </Text>
                   <Text color={F.overlay2}>
                     <Text color={F.text}>{elapsed(r.startedMs, b.checkedAt)}</Text>
@@ -1455,7 +1370,7 @@ export const register: Register = on => {
                   </Text>
                 </Box>
                 {/* The run the build loop holds draws its rows on the loop's card. */}
-                {r !== held && runBody(r, segmentWidth(e.props.bodyColumns, r.phases.length), b.checkedAt)}
+                {runBody(r, segmentWidth(e.props.bodyColumns, r.phases.length), b.checkedAt)}
               </Box>
             ))}
           </Box>

@@ -531,34 +531,6 @@ export function buildLoop(name: string, files: readonly LoopFile[], progress: st
   }
 }
 
-/** The running sitting the loop's open build step builds, or undefined when no build step is open. */
-function buildingRun(l: BuildLoop | null, running: readonly Run[]): Run | undefined {
-  const sitting = l?.live?.sitting
-  if (sitting == null || l?.stages.find(s => s.state === 'live')?.kind !== 'build') return undefined
-  return running.find(r => r.sitting === sitting)
-}
-
-/**
- * The build loop with its open build's spend: while the round's build step is
- * live, the loop's cost and the round's add the running sitting's `cost`, the
- * figure its own card shows. The loop's line for the build's end closes the
- * step and counts the build itself, so the run's spend is never added twice.
- */
-function withBuildSpend(l: BuildLoop | null, running: readonly Run[]): BuildLoop | null {
-  const run = buildingRun(l, running)
-  return l === null || l.live === null || run === undefined ? l : { ...l, cost: l.cost + run.cost, live: { ...l.live, cost: l.live.cost + run.cost } }
-}
-
-/**
- * The run the build loop holds: the running sitting its open build step builds,
- * when that run has a record or a line of its own to draw. Its bar and action
- * draw on the loop's card, and its own card keeps its header. Null with none.
- */
-export function loopHeld(b: Board): Run | null {
-  const run = b.buildLoop?.state === 'running' ? buildingRun(b.buildLoop, b.running) : undefined
-  return run === undefined || run.source === 'status' ? null : run
-}
-
 export function buildBoard(
   raw: RawStatus,
   alive: ReadonlySet<number>,
@@ -699,7 +671,7 @@ export function buildBoard(
     spend,
     isDispatcherLive: raw.dispatcher !== null && alive.has(raw.dispatcher),
     loop,
-    buildLoop: withBuildSpend(extra.buildLoop ?? null, running),
+    buildLoop: extra.buildLoop ?? null,
     running,
     queued,
     finished,
@@ -1684,8 +1656,8 @@ export const FOLD_KEY: Record<FoldCard, string> = { recent: 'r', queued: 'q', bl
  */
 export const isFolded = (card: FoldCard, folds: Folds, hasBlocked: boolean): boolean => folds[card] ?? (hasBlocked && card === 'recent')
 
-/** The cards whose folded line `foldSummary` words; the failing card words its own in checks.ts. */
-export type SummedCard = Exclude<FoldCard, 'failing'>
+/** The cards whose folded line `foldSummary` words; the failing card and the build loop's word their own, in checks.ts and build-loop.ts. */
+export type SummedCard = Exclude<FoldCard, 'failing' | 'loop'>
 
 /** The one line a folded card keeps. */
 export function foldSummary(card: SummedCard, b: Board): string {
@@ -1715,17 +1687,6 @@ export function foldSummary(card: SummedCard, b: Board): string {
       .join(' · ')
   }
   if (card === 'epics') return b.epics.map(e => `${e.label} ${shippedCount(e)}/${e.cells.length}`).join(' · ')
-  if (card === 'loop') {
-    // The slice is in the header already.
-    const l = b.buildLoop
-    if (l === null) return ''
-    // While the slice has work, its checks and findings left together; else, or with findings unread, the checks it closed.
-    const left = l.left === null || l.findings === null ? null : l.left + l.findings.open
-    const checks =
-      l.total === null ? '' : l.left === null ? `${l.total} checks` : left !== null && left > 0 ? `${left} left` : `${l.total - l.left} of ${l.total} checks`
-    const doing = l.state !== 'running' ? '' : l.now !== null ? l.now.label : l.live?.sitting != null ? `build ${l.live.sitting}` : ''
-    return [checks, l.live === null ? '' : `round ${l.live.n}`, doing].filter(p => p !== '').join(' · ')
-  }
   const last = b.recent[0]
   return last === undefined ? 'none live' : `${b.recent.length} live · last ${last.sitting} ${agoShort(last.endedMs, b.checkedAt)} ago`
 }

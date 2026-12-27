@@ -230,80 +230,49 @@ export type Loop = {
   cost: number
 }
 
-/** A stage of a build loop's round. */
-export type BuildStageKind = 'check' | 'plan' | 'build' | 'review'
-
-/** `ms` is a done stage's time, and `guessMs` what the stage should take: its median over earlier rounds, the last one's for a check, a live check's by its own pace, or null with nothing to go by. */
-export type BuildStage = { kind: BuildStageKind; state: PhaseState; ms: number | null; guessMs: number | null }
-
-/** What one review did: the findings it found with a frame, row or sentence behind them, and the open ones it fixed. */
-export type ReviewCount = { found: number; fixed: number }
-
-/** The findings of a slice: those still open, and those a review fixed. */
-export type FindingCounts = { open: number; fixed: number }
-
-/**
- * A finished round, from its `round:` line; `name` is its brief's slug in
- * words. `found` and `fixed` are its review's, 0 when it ran none, and null
- * when its review could not be read.
- */
-export type BuildRound = { n: number; name: string; closed: number; left: number; ms: number; cost: number; found: number | null; fixed: number | null }
-
-/** A slice of the page and how many checks it holds, or null when it has none of its own. */
-export type BuildSlice = { name: string; count: number | null }
-
-/** A live loop's step: `done` of `of` tests for a check, else null; `text` is the newest thing it did, since `sinceMs`. */
-export type BuildNow = { label: string; done: number | null; of: number | null; failing: number; text: string; sinceMs: number | null }
-
-/** A stop in plain words, from the loop's `explain:` line. */
-export type BuildExplained = { tldr: string; next: string | null; notes: string[] }
+/** A piece of a build loop's run, or its close. */
+export type BuildPiece = {
+  /** Its number, `6`, or `close-1`. */
+  label: string
+  name: string
+  /** As the loop writes it: `waiting`, `building`, `checking`, `mending`, `landing`, `landed`, `aside`, or a word the board does not know. */
+  state: string
+  /** How many of its items pass or are fixed, of `all`. */
+  done: number
+  all: number
+  /** Its first build, and the time it landed or went aside. */
+  startMs: number | null
+  endMs: number | null
+  /** What its sessions cost, or null while none is known. */
+  cost: number | null
+  /** False once a session's cost could not be read. */
+  isCostWhole: boolean
+}
 
 /** The newest run of the build loop, live or ended, as its card draws it. */
 export type BuildLoop = {
-  /** The slice it builds, or empty before its first check. */
-  slice: string
-  /** `gone` when its process died with no `finished:` line. */
-  state: 'running' | 'finished' | 'stopped' | 'gone'
-  /** What the `finished:` line says, or empty without one. */
+  /** The slice in work, or the path of the list of faults. */
+  work: string
+  isFaults: boolean
+  /** `gone` when its process died and wrote no end, `unread` for a run that is over whose `pieces.json` could not be read. */
+  state: 'running' | 'finished' | 'stopped' | 'gone' | 'unread'
+  /** Why the run stopped, or empty. */
   reason: string
-  /** The `explain:` line of an ended run: the stop in plain words, the step to take and what else to know; null without one. */
-  explained: BuildExplained | null
   startedMs: number
   endedMs: number | null
-  /** The first failing count the slice ever had, across launches, or null when none is known. */
-  total: number | null
-  /** The failing rows at the last finished round, or null when unknown. */
-  left: number | null
-  /** This launch's finished rounds of the slice, oldest first. */
-  rounds: BuildRound[]
-  /** The round in flight, or the one a stop cut short; `sitting` once its brief is named. */
-  live: { n: number; name: string; sitting: string | null; startedMs: number; cost: number } | null
-  /** The round's stages, done, live and to come. */
-  stages: BuildStage[]
-  stageSinceMs: number | null
-  /** The loop's spend, its open build's running sitting's included: `buildBoard` adds that until the loop logs the build's end. */
+  /** What the run's sessions cost. */
   cost: number
-  /** What it does this second; null while a sitting builds, whose card shows it, and once the loop ended. */
-  now: BuildNow | null
-  /** Every slice of the page in build order, or null when it could not be read or does not hold `slice`. */
-  page: BuildSlice[] | null
-  /** The slices this launch was given, or null when unknown. */
-  launch: string[] | null
-  /** The slice's findings, or null when they could not be read. */
-  findings: FindingCounts | null
-  /** What the review before this launch's first plan did, or null when none ran or it could not be read. */
-  opening: ReviewCount | null
-  /** The questions parked for Todd that block and wait on an answer, or null when they could not be read. */
-  questions: string[] | null
-  /** How many parked questions that wait on an answer block nothing, or null when they could not be read. */
-  idle: number | null
-  /** The parked questions that are answered, or none when they could not be read. The loop's scripts drop one from the parked file once it is settled. */
-  answered: string[]
-  /** When the live stage's log was last written, once that is QUIET_MS back, else null. */
-  quietSinceMs: number | null
-  /** Why the live check is hung, as its log says, else null. */
-  hung: string | null
-  lastLogged: { ms: number; text: string } | null
+  /** False once a session's cost could not be read. */
+  isCostWhole: boolean
+  /** The items of `work` that are live, of `all` of them, those aside included. */
+  done: number
+  all: number
+  /** The pieces of `work`, or null when `pieces.json` could not be read. */
+  pieces: BuildPiece[] | null
+  /** The run's last close, which reviews what it landed and writes its record, or null before it. */
+  close: BuildPiece | null
+  /** How many reasons wait on Todd. */
+  waits: number
 }
 
 /** A brief on `origin/main` in `docs/briefs/` that no run holds and the queue does not list: an unqueued node in the queue tree. */

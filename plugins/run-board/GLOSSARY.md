@@ -128,43 +128,30 @@ The one reader of what main holds. It owns which blobs are read, how often, what
 hooks/build-loop.ts holds these. The loop is scripts/pageloop.sh in the shootsfilm repo.
 
 **Build loop**:
-The loop that builds a page slice by slice, with a sitting per round. The board draws its newest run on one card, live or ended.
+The loop that builds a page slice by slice, or fixes a list of faults, one piece at a time. The board draws its newest run on one card, live or ended, under the name `page loop`.
 _Avoid_: loop alone (the architecture loop, on the hint line and the fix lane)
 
 **Slice**:
-One part of the page, with its own design check. The loop works on the newest slice its progress names.
+One part of the page. A run can name several, and the card draws the one in work.
 
-**Round**:
-One plan, build, check and review of a slice. It is done once the loop writes its `round:` line.
+**Piece**:
+A few related items of a slice or a list, built, checked and landed together.
+_Avoid_: round, stage
 
-**Phase**:
-What a live build loop is in: building, while a sitting runs and its bar draws at the top of the loop's card, or between sittings, while the loop itself tests, reviews, plans or waits under big numerals. A hung check is between sittings too.
-_Avoid_: stage (one step of a round)
+**Item**:
+One click row of a slice, or one fault of a list. The card's label is `clicks` or `faults`.
 
-**Checks**:
-The slice's rows in its design check. The total is the first failing count the slice ever had, across launches; a count that holds `differences` is no count of rows.
-_Avoid_: check report (what the main checkout's check runs cost and what fails them)
+**Live item**:
+An item that passes or is fixed, in a piece that landed. A fault nobody could see is not live.
 
-**Finding**:
-A fault a review of the built slice names that the check does not test, with the frame, click row or sentence behind it. Findings have no total: each review can add to them, and the loop works them as it works checks, until none is open.
-_Avoid_: check (a row of the design check)
+**Aside**:
+A piece or an item the loop set down with a reason. It counts among all items and never as live.
 
-**Opening review**:
-The review a relaunch runs before its first plan, of what earlier launches built. The card draws it on the row before round 1.
-
-**Quiet**:
-A live check, plan or review whose log was last written QUIET_MS ago or more. It says nothing of why.
-_Avoid_: hung
-
-**Hung**:
-A live check whose log's last line says a wait `stays open`. Routine, and nothing for Todd to do: the card says it once, on the live step, in its quiet colours.
-
-**Prep**:
-Two or more stages a round finished before its plan, re-checks and the opening review, drawn as one step on the joint row.
-_Avoid_: opening (the review alone)
+**Close**:
+The run's last step: it simplifies and reviews what landed and writes the record. The card's row for it is `the last review`, or `the record` for one that reviews nothing.
 
 **Gone**:
-A build loop whose process died with no `finished:` line.
+A build loop whose process died and wrote no end.
 
 ## RECENT
 
