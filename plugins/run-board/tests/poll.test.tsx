@@ -41,6 +41,7 @@ import {
   LEDGER_TEXT,
   deckFiles,
   rowMarks,
+  realWait,
 } from './board-fixtures'
 import type { Argv, RunAnswer } from './board-fixtures'
 
@@ -99,7 +100,7 @@ test('one poll reads the files and the ledger, and writes a board with plan cost
   on('fs.stat', (_: unknown, e: { path: string }) => statOf(files, e.path))
   on('fs.list', (_: unknown, e: { path: string }) =>
     e.path === LOGS
-      ? { value: Object.entries(POLL_MTIMES).map(([name, mtimeMs]) => ({ name, kind: 'file', size: 1, mtimeMs })) }
+      ? { value: Object.entries(POLL_MTIMES).map(([name, mtimeMs]) => ({ name, kind: 'file' as const, size: 1, mtimeMs, isLink: false })) }
       : e.path === `${DEFAULT_SOURCES.main}/scripts`
         ? OWNER_LISTING
         : { deny: 'no such directory' },
@@ -464,7 +465,7 @@ test('a poll that overlaps a push draws the plan costs of the new origin/main, n
     {},
     Promise.resolve(),
   )
-  const settle = () => new Promise(r => setTimeout(r, 30))
+  const settle = () => realWait(30)
   const first = clock.advance(0)
   await settle()
   sha = NEXT_SHA

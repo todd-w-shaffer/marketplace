@@ -29,7 +29,7 @@ node --test plugins/sittings/test/*.test.js
 claude plugin test plugins/run-board     # TypeScript mod; tests in plugins/run-board/tests/
 node --test .github/scripts/check-versions.test.js
 node .github/scripts/check-versions.js   # changed plugins have a new version; compares HEAD with origin/main
-claude plugin validate . && for p in plugins/*/; do claude plugin validate "$p"; done
+claude plugin validate --strict . && for p in plugins/*/; do claude plugin validate --strict "$p"; done   # a type error fails it
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push to `main`.

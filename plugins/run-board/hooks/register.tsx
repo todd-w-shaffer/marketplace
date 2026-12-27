@@ -277,6 +277,13 @@ async function readBuildLoop($: EngineInterface, sources: Sources): Promise<Buil
   return null
 }
 
+declare global {
+  // Claude Code has it; the types it checks a mod against leave it out.
+  interface Uint8ArrayConstructor {
+    fromBase64(text: string): Uint8Array<ArrayBuffer>
+  }
+}
+
 /** The growing files' engine adapter. `$.fs.read` rejects when a file cannot be read; a piped `tail` exits 0. */
 const filePort = ($: EngineInterface): FilePort => ({
   size: async path => (await $.fs.stat(path)).size,

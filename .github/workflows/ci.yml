@@ -25,10 +25,10 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code
       - name: run-board tests
         run: claude plugin test plugins/run-board
-      - name: Validate marketplace and plugins
+      - name: Validate marketplace and plugins # --strict: a type error is only a warning without it
         run: |
-          claude plugin validate .
-          for p in plugins/*/; do claude plugin validate "$p"; done
+          claude plugin validate --strict .
+          for p in plugins/*/; do claude plugin validate --strict "$p"; done
       - name: Changed plugins have a new version
         if: ${{ !cancelled() }}
         env:

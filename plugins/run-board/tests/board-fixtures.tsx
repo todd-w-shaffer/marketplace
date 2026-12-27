@@ -202,6 +202,7 @@ export const FOLDS_SHAPE = 'folds-2'
 export type Ui = {
   find: (q: { type: string; text?: RegExp }) => Promise<unknown>
   findAll: (q: { type: string }) => Promise<{ text?: string; props?: { color?: string; backgroundColor?: string } }[]>
+  unmount: () => Promise<unknown>
 }
 
 /** Mounts the pane over `b`, `bodyColumns` wide, with `folds` as the folds set by hand, and records each write. */
@@ -579,8 +580,21 @@ export const runningStatus = (more: object = {}, run: object = {}) =>
     ...more,
   })
 
+// The test runner has it; the types Claude Code checks a mod against leave it out.
+declare function setTimeout(run: () => void, ms: number): unknown
+
+/** Waits `ms` of real time, which the test clock does not move. */
+export const realWait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+
 export type Argv = readonly string[]
 export type RunAnswer = { exitCode: number; stdout: string } | undefined
+
+declare global {
+  // Claude Code has it; the types it checks a mod against leave it out.
+  interface Uint8Array {
+    toBase64(): string
+  }
+}
 
 /** What `$.fs.read` answers over `files`: the text, or the asked range as base64. */
 export function readOf(files: Record<string, string>, e: { path: string; as?: string; offset?: number; length?: number }) {

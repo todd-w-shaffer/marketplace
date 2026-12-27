@@ -31,6 +31,7 @@ import {
   liveGlyphs,
   headerFigures,
   deckFiles,
+  realWait,
 } from './board-fixtures'
 import type { Ui, Argv } from './board-fixtures'
 
@@ -357,13 +358,13 @@ test('two polls that overlap on one slow --print run it once', async ($, on) => 
   )
   // The test clock does not wait for a poll, so the second starts while the first's --print is held.
   const first = clock.advance(0)
-  await new Promise(r => setTimeout(r, 20))
+  await realWait(20)
   const second = clock.advance(5000)
-  await new Promise(r => setTimeout(r, 20))
+  await realWait(20)
   release()
   await first
   await second
-  await new Promise(r => setTimeout(r, 20))
+  await realWait(20)
   expect(calls.filter(c => isFinPrint(c.argv)).length).toBe(1)
   const ui = await mount()
   expect(await has(ui, '42m')).toBe(true)

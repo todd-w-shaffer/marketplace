@@ -196,7 +196,7 @@ test('a running brief whose Epic line goes while it is on main names no epic, an
 })
 
 test('a brief whose print fails keeps the facts it last printed, unqueued or running, and its waits and split with them', async () => {
-  const main = { ...full(), [RUN]: printed({ cycles: 2, after: ['S899'] }) }
+  const main: Main = { ...full(), [RUN]: printed({ cycles: 2, after: ['S899'] }) }
   const { port, broken } = memoryPort(main)
   const store = briefStore()
   const before = await store.read(port, query(RUNNING))

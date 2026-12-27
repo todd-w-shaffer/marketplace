@@ -88,7 +88,7 @@ test('a first entry leads the roots and its siblings whatever its number, marked
   const plain = queued.map(({ first: _, ...q }) => q as Waiting)
   expect(drawn(treeOf([], plain))).toEqual(['S9001 a free slot', '├─S9002', '└─S9003', 'S9004 a free slot', '└─S9005', 'S9006 a free slot'])
   const { ui } = await mountBoard($, on, { ...buildBoard({ dispatcher: 1, running: [], queued: [], finished: [] }, new Set([1]), NOW), tree: treeOf([], queued) })
-  expect((await ui.findAll({ type: 'Text' })).filter(t => t.text === ' first')).toHaveLength(3)
+  expect((await ui.findAll({ type: 'Text' })).filter((t: Drawn) => t.text === ' first')).toHaveLength(3)
 })
 
 test('an entry with no After line hangs under no run, even one whose lane matches', async () => {
