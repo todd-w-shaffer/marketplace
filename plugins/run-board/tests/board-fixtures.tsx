@@ -196,7 +196,7 @@ export const deckOf = (sitting: string, mode: Deck['mode'], after = ''): Deck =>
 export const BRIEFS = 'docs/briefs/kickoff-sitting-'
 
 // The shapes the pane's board and folds atoms are stored under; each moves with its type.
-export const BOARD_SHAPE = 'board-30'
+export const BOARD_SHAPE = 'board-31'
 export const FOLDS_SHAPE = 'folds-2'
 
 export type Ui = {

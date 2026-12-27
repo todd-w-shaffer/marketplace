@@ -194,7 +194,7 @@ const LOG_DIR = 'Library/Logs/shootsfilm-autopilot'
 
 // Change the tag when Board's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-30' })
+const board = atom({ plugin: 'run-board', key: 'board' } as const, null, { shape: 'board-31' })
 
 // The folds set by hand, mirrored to `$.store` under FOLDS_KEY so they outlast
 // the session; seeded from it at session start.
@@ -270,8 +270,10 @@ async function readBuildLoop($: EngineInterface, sources: Sources): Promise<Buil
     // A file that is there and does not read costs its own part of the card.
     const pieces = await $.fs.read(`${run}/pieces.json`).catch(() => '')
     if (!isLive && isDryRun(pieces)) continue
-    // The loop writes `start.clicks` once the check that a run opens with is done.
-    const start = files.has('start.clicks') ? null : (await $.fs.list(`${run}/start`).catch(() => [])).map(e => e.name)
+    // The loop writes `start.clicks` once the check that a run opens with is done. The rest of that check can run beside the
+    // session that cuts the pieces, whose log is `map-<what>-<n>.log`.
+    const isCutting = files.has('start.clicks') || [...files].some(file => /^map-.*\.log$/.test(file))
+    const start = isCutting ? null : (await $.fs.list(`${run}/start`).catch(() => [])).map(e => e.name)
     return buildLoopOf({ name, pieces, start, costs: await $.fs.read(`${run}/costs`).catch(() => ''), isLive, now: await $.clock.now() })
   }
   return null

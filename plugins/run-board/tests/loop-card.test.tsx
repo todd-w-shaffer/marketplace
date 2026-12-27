@@ -87,6 +87,12 @@ test('a run with no pieces.json draws no card', async ($, on) => {
   await ui.unmount()
 })
 
+test('a run whose session cuts the pieces beside that check says that it cuts them', async ($, on) => {
+  const { ui } = await pollPane($, on, pageloopFiles({ [`${PAGELOOP_RUN}/pieces.json`]: pieceRun(NOW, { state: 'mapping' }), [`${PAGELOOP_RUN}/start/shelf.log`]: '', [`${PAGELOOP_RUN}/map-faults-1.log`]: '' }))
+  expect(await has(ui, 'cutting the pieces')).toBe(true)
+  await ui.unmount()
+})
+
 test('a run cuts its pieces only once the check it opens with is done', async ($, on) => {
   const files = pageloopFiles({ [`${PAGELOOP_RUN}/pieces.json`]: pieceRun(NOW, { state: 'mapping' }), [`${PAGELOOP_RUN}/start/shelf.log`]: '', [`${PAGELOOP_RUN}/start/till.log`]: '', [`${PAGELOOP_RUN}/start/shelf.log.exit`]: '0' })
   const { ui, clock } = await pollPane($, on, files)
