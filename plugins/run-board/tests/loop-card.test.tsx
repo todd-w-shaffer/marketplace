@@ -87,6 +87,16 @@ test('a run with no pieces.json draws no card', async ($, on) => {
   await ui.unmount()
 })
 
+test('a run cuts its pieces only once the check it opens with is done', async ($, on) => {
+  const files = pageloopFiles({ [`${PAGELOOP_RUN}/pieces.json`]: pieceRun(NOW, { state: 'mapping' }), [`${PAGELOOP_RUN}/start/shelf.log`]: '', [`${PAGELOOP_RUN}/start/till.log`]: '', [`${PAGELOOP_RUN}/start/shelf.log.exit`]: '0' })
+  const { ui, clock } = await pollPane($, on, files)
+  expect(await has(ui, 'checking the page before it starts, 1 of 2')).toBe(true)
+  files[`${PAGELOOP_RUN}/start.clicks`] = 'a'
+  await clock.advance(5000)
+  expect(await has(ui, 'cutting the pieces')).toBe(true)
+  await ui.unmount()
+})
+
 test('a dry run that is over gives way to the run before it', async ($, on) => {
   const dry = pieceRun(NOW, { args: ['--dry-run', 'till'], state: 'ended', pieces: [piece(NOW, 1, 'Coin tray', 'waiting', [], 0, 3)] })
   const { ui } = await pollPane($, on, pageloopFiles({ [`${PAGELOOP}/.lock/pid`]: '99\n', [`${PAGELOOP}/2026-10-31-1640/pieces.json`]: dry }))

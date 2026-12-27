@@ -136,6 +136,14 @@ test('a run that maps, its first slice or a later one, says it cuts the pieces',
   expect(draw(two, { minutes: 5 }).slice(0, 3)).toEqual(['◐ page loop Edit drawer             5m · $1.00', '', 'cutting the pieces'])
 })
 
+test('a run that still checks the page says so, with how far it is', () => {
+  const at = (start: string[]) => buildLoopRows(buildLoopOf({ name: NAME, pieces: pieceRun(START, { state: 'mapping' }), costs: '', isLive: true, now: START, start }), START, WIDTH).map(r => textOf(r))[2]
+  expect(at(['shelf.log', 'shelf.log.exit', 'till.log', 'edit-drawer.log', 'shelf.json'])).toBe('checking the page before it starts, 1 of 3')
+  // A slice on its second try is one slice, and is not done.
+  expect(at(['shelf.log', 'shelf.log.exit', 'till-1.log', 'till.log'])).toBe('checking the page before it starts, 1 of 2')
+  expect(at([])).toBe('checking the page before it starts')
+})
+
 test('a run of several slices draws the pieces of the slice in work alone', () => {
   const now = START + 600 * MIN
   const pieces = [piece(now, 1, 'Oak planks', 'landed', [300, 200], 3, 3, { cost: 2 }), piece(now, 2, 'Pull a drawer', 'building', [20], 0, 4, { of: 'edit-drawer' })]

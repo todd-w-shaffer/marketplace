@@ -98,7 +98,8 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   into one row with their sums.
 
   A loop that stopped, or whose process is gone, draws a red border and says why under its pieces. One that ended reads
-  `finished 30m ago`, and each says how many things wait on you. A run that maps reads `cutting the pieces`. A
+  `finished 30m ago`, and each says how many things wait on you. A run opens with a check of the page as it stands, which can
+  take an hour, and reads `checking the page before it starts, 3 of 10`; then it reads `cutting the pieces`. A
   `pieces.json` that does not parse leaves the header, and a piece state the board does not know draws its own word.
 - **Header.** The pane opens on a card in the design language of coolant's thermo dashboard: `autopilot`,
   the dispatcher's state and the local time (`date +%z` gives the offset, since the engine gives a mod no

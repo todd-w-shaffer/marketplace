@@ -91,6 +91,14 @@ export type BuildLoopInput = {
   /** Whether the lock names a live process and this is the run it works on. */
   isLive: boolean
   now: number
+  /** The names in the run's `start` folder while the check of the page that it opens with runs, else null. */
+  start?: readonly string[] | null
+}
+
+/** The slices whose first check ended, of all that it reads: a `.log` each, then its `.log.exit`. A second try moves the first log to `<slice>-1.log`. */
+function firstCheckOf(names: readonly string[]): { done: number; all: number } {
+  const slices = names.filter(n => n.endsWith('.log') && !/-\d+\.log$/.test(n))
+  return { done: slices.filter(n => names.includes(`${n}.exit`)).length, all: slices.length }
 }
 
 /** Whether a run folder's `pieces.json` is a dry run's, which builds nothing. */
@@ -104,12 +112,12 @@ function costsOf(text: string): Pick<BuildLoop, 'cost' | 'isCostWhole'> {
 }
 
 /** The loop as its card draws it. A `pieces.json` that could not be read leaves the header its clock and its cost. */
-export function buildLoopOf({ name, pieces: text, costs, isLive, now }: BuildLoopInput): BuildLoop {
+export function buildLoopOf({ name, pieces: text, costs, isLive, now, start = null }: BuildLoopInput): BuildLoop {
   const file = piecesFile(text)
   const startedMs = runStartedMs(name) ?? now
   const spent = costsOf(costs)
   if (file === null) {
-    return { work: '', isFaults: false, state: isLive ? 'running' : 'unread', reason: '', startedMs, endedMs: null, ...spent, done: 0, all: 0, pieces: null, close: null, waits: 0 }
+    return { work: '', isFaults: false, state: isLive ? 'running' : 'unread', reason: '', startedMs, endedMs: null, ...spent, done: 0, all: 0, pieces: null, close: null, firstCheck: null, waits: 0 }
   }
   // A loop that stopped keeps its lock while a close of the record alone runs. Any other live lock beats an end that an
   // earlier launch of the same run wrote.
@@ -131,6 +139,7 @@ export function buildLoopOf({ name, pieces: text, costs, isLive, now }: BuildLoo
     all: pieces.reduce((n, p) => n + p.all, 0) + file.aside.filter(a => a.of === work).length,
     pieces,
     close: file.closes.findLast(c => c.isFinal) ?? null,
+    firstCheck: start === null ? null : firstCheckOf(start),
     waits: file.waits,
   }
 }
@@ -263,6 +272,10 @@ function pieceRows(loop: BuildLoop, pieces: readonly BuildPiece[], now: number, 
   return rows
 }
 
+/** What a run with no pieces does: it checks the page as it stands, which can take an hour, then cuts the work into pieces. */
+const openingWords = ({ firstCheck }: BuildLoop): string =>
+  firstCheck === null ? 'cutting the pieces' : `checking the page before it starts${firstCheck.all === 0 ? '' : `, ${firstCheck.done} of ${firstCheck.all}`}`
+
 /** How the run ended, in plain words, and what waits on Todd. */
 function footRows(loop: BuildLoop, now: number, width: number): LoopRow[] {
   const ago = `${minutesOf(now - (loop.endedMs ?? now))} ago`
@@ -288,6 +301,6 @@ export function buildLoopRows(loop: BuildLoop, now: number, width: number, isFol
     const titles = `${(loop.isFaults ? 'faults' : 'clicks').padStart(COLUMNS.clicks)}${'time'.padStart(COLUMNS.time)}${'cost'.padStart(COLUMNS.last)}`
     rows.push(BLANK, { left: [span(`${'   piece'.padEnd(width - titles.length)}${titles}`, 'dim')] }, ...pieceRows(loop, loop.pieces, now, width))
   } else if (loop.all > 0) rows.push(BLANK, ...pieceRows(loop, [], now, width))
-  else if (loop.state === 'running') rows.push(BLANK, { left: [span('cutting the pieces', 'work')] })
+  else if (loop.state === 'running') rows.push(BLANK, { left: [span(openingWords(loop), 'work')] })
   return [...rows, BLANK, ...footRows(loop, now, width)]
 }

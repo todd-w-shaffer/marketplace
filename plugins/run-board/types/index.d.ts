@@ -271,6 +271,8 @@ export type BuildLoop = {
   pieces: BuildPiece[] | null
   /** The run's last close, which reviews what it landed and writes its record, or null before it. */
   close: BuildPiece | null
+  /** How far the check of the page that a run opens with is, or null once it is done. */
+  firstCheck: { done: number; all: number } | null
   /** How many reasons wait on Todd. */
   waits: number
 }
