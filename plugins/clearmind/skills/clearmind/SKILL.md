@@ -32,8 +32,10 @@ you can directly measure:
 - **Memory files** — read `MEMORY.md` and every file it references, sum sizes
 - **CLAUDE.md** — read all CLAUDE.md files (project, global, local), sum sizes
 - **Skills** — count registered skills visible in the system prompt
-- **MCP servers** — count connected MCP tools visible in deferred tool lists
-  (tool count is a proxy for schema weight — more tools = heavier context)
+- **MCP servers** — for each server, count its tools in two groups: **loaded**
+  (full schema in context) and **deferred** (only the name is listed, and the
+  schema loads on use). Only loaded tools carry schema weight. Count a server's
+  instructions too, if it has any: they are in context either way.
 
 Run the full audit with these estimates. At the end of the Phase 3 report,
 add:
@@ -142,11 +144,13 @@ doesn't act on these, just flags them.
 
 ### MCP servers
 
-MCP tool schemas are the single largest context consumer — one server with
-20+ tools can outweigh all memory and CLAUDE.md combined. Note which MCP
-servers are connected and their approximate tool count. If `/context` output
-is available, call out MCP's share of total context. Recommend the user
-review whether all connected servers are needed for this project.
+List the connected servers with their loaded and deferred tool counts. If
+`/context` output is available, use its MCP figure instead of estimating.
+
+Suggest reviewing a server only when it costs real context: many loaded tools,
+or long instructions. A server whose tools are all deferred costs little more
+than their names, so don't suggest removing it to save context. If nothing
+stands out, say so in one line.
 
 ### CLAUDE.md
 
