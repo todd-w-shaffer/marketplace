@@ -261,7 +261,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   `After:` lines instead. A brief held upstream is a line under its cause, never a block of its own, and never
   appears in the tree as unqueued. A red deploy's strip reads its latest attempt with `gh run view`: once for a run older than the
   newest live run, and again each minute for one that still blocks, so a re-run that passes clears its block.
-- **Failing.** After the running cards, a card shows what fails the checks, how long they take, and which test files are
+- **Failing.** The last card, under RECENT, shows what fails the checks, how long they take, and which test files are
   flaky, got slower and cost the most push time. At 50 columns:
 
   ```
@@ -315,7 +315,7 @@ dispatcher writes and never starts a model turn, so it costs no tokens.
   findings cannot be read, it says the checks closed instead, `40 of 40 checks`. A fold set by hand is kept in `$.store` across sessions;
   otherwise recent folds itself while BLOCKED shows.
 - **Colours.** The pane paints in Catppuccin Macchiato, from the `F` table in `hooks/register.tsx`: the pane
-  on base, each section in a card on mantle (the timeline, the lanes, failing, the epics, the queue, recent), green done, peach in flight, surface grey to come and unqueued, lavender headings,
+  on base, each section in a card on mantle (the timeline, the lanes, the epics, the queue, recent, failing), green done, peach in flight, surface grey to come and unqueued, lavender headings,
   blue queued, mauve for an unqueued brief's projected bar, yellow for a block's chain in the queue, a Todd node's `◇` and id in text, yellow or red by its `next`, and peach
   for a recent run over twice the median. The colours are fixed hex values and do not follow the terminal theme; the
   pane's ground is set when it opens, so a change shows after `/board` closes and opens again. The hint

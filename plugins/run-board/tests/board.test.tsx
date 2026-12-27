@@ -5035,12 +5035,11 @@ for (const [columns, card] of [[100, CARD_100], [50, CARD_50]] as const) {
     expect((await drawnBy($, on, CHECKS_LINE, columns)).card).toEqual(card)
   })
 
-  test(`the failing card sits after a run's card and before the epics, at ${columns} columns`, async ($, on) => {
-    const { ui } = await mountBoard($, on, { ...epicBoard(), checks: { report: checksOf(CHECKS_LINE), offset: -300 } }, {}, columns)
+  test(`the failing card sits last, after recent, at ${columns} columns`, async ($, on) => {
+    const { ui } = await mountBoard($, on, { ...epicBoard(), checks: { report: checksOf(CHECKS_LINE), offset: -300 } }, { recent: false }, columns)
     const at = await firstAt(ui, '▾ failing')
-    const run = await firstAt(ui, 'S693 token-export')
-    expect(run >= 0 && run < at).toBe(true)
-    expect(at < (await firstAt(ui, '▾ epics'))).toBe(true)
+    const recent = await firstAt(ui, '▾ recent')
+    expect(recent >= 0 && recent < at).toBe(true)
     expect(await failingLines(ui)).toEqual(card)
     await ui.unmount()
   })

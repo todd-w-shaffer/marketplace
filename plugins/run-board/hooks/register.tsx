@@ -1461,8 +1461,6 @@ export const register: Register = on => {
           </Box>
         ))}
 
-        {b.checks !== null && failingCard(b.checks)}
-
         {b.epics.length > 0 && (
           <Box {...CARD}>
             {cardHead('epics', 'epics', F.lavender)}
@@ -1588,6 +1586,8 @@ export const register: Register = on => {
             )}
           </Box>
         )}
+
+        {b.checks !== null && failingCard(b.checks)}
       </Box>
     )
   })
