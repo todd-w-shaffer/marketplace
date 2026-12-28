@@ -102,7 +102,7 @@ for goes to a reviewer as a raw hit.
 
 Pick the contextual personas and check the historical reviewer's trigger first (§ Phase 2b), then launch every reviewer **in one message**: systems and integration always, testing strategy whenever the spec proposes tests (see Agent 3's trigger), and the Phase 2b picks. Each gets the spec path and a brief of what files to read. No agent sees another's findings — independent perspectives are the point.
 
-Every reviewer brief in this skill ends with the **reviewer footer**: "Report as a numbered list. Do not suggest scope changes. Keep it under 400 words."
+Every reviewer brief in this skill ends with the **reviewer footer**: "Report as a numbered list. Do not suggest scope changes. Keep it under 800 words."
 
 **Reviewer models:** launch testing strategy and the historical reviewer with the Agent tool's `model: "sonnet"`. Launch systems, integration and every other contextual persona with no `model`, so they run on the session's own model. This holds in full mode, launch mode and the delta pass.
 

@@ -104,6 +104,6 @@
 >   Phase 3 classification decision — fix-in-spec, code-comment, or
 >   discard?" If the answer is "no, this is a vague historical
 >   observation," drop it.
-> - **Budget:** the 400-word cap excludes `investigation_notes`. Over it,
+> - **Budget:** the 800-word cap excludes `investigation_notes`. Over it,
 >   drop the weakest findings first; never truncate SHAs or quoted commit
 >   bodies mid-finding.
